@@ -29,6 +29,8 @@ import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
 import { PURPOSES, defaultConsent, contributionWeight, allocate } from '../shared/economy.js';
 import { hrvstPublicConfig } from './hrvst.js';
+import { fetchPreview } from './linkpreview.js';
+import { createSocial } from './social.js';
 import { openStore } from './store.js';
 import { backupFromEnv, createBackup } from './backup.js';
 import { defaultLimits, MAX_SOCKETS_PER_IP, DAILY_CAPS } from './limits.js';
@@ -198,6 +200,7 @@ export async function createRelay({
     }
   };
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
+  const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.
@@ -1017,6 +1020,30 @@ export async function createRelay({
             const r = msg.type === 'ads_fetch' ? ads.serve(me.handle, { placement: msg.placement, sid: msg.sid }) : ads.click(me.handle, msg.id);
             return send(ws, { type: msg.type, ref: msg.ref, ...r });
           } catch (e) { if (!e.status) throw e; return fail(e.message); }
+        }
+        case 'link_preview': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          try {
+            const preview = await fetchPreview(msg.url);
+            return send(ws, { type: 'link_preview', ref: msg.ref, preview });
+          } catch (e) { return fail(e.status ? e.message : 'no preview', { status: e.status || 400 }); }
+        }
+        case 'report': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          try { return send(ws, { type: 'report', ref: msg.ref, ...social.report(me.handle, msg) }); }
+          catch (e) { if (!e.status) throw e; return fail(e.message, { status: e.status }); }
+        }
+        case 'presence_set': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          return send(ws, { type: 'presence_set', ref: msg.ref, ...social.setPresence(me.handle, msg) });
+        }
+        case 'presence_get': {
+          if (!me) return fail('register first');
+          if (limited(limits.lookup, me.addr)) return;
+          return send(ws, { type: 'presence_get', ref: msg.ref, ...social.getPresence(msg.handle) });
         }
         default:
           if (/^space_/.test(String(msg.type))) {

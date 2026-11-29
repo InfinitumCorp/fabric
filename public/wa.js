@@ -53,6 +53,10 @@ export function installWa(api) {
     if ($('poll-btn')) item('Poll', 'Ask the chat to vote', () => $('poll-btn').click());
     if (api.openEvent) item('Event', 'Plan something, collect answers', () => api.openEvent(to));
     if (api.openStickers) item('Sticker', 'From your sticker tray', () => api.openStickers(to));
+    if (api.shareLive) item('Live location', 'Updates for up to 8 hours', () => api.shareLive(to));
+    if (api.recordNote) item('Video note', 'A short clip, encrypted', () => api.recordNote(to));
+    if (api.openGifs) item('GIF', 'From your tray', () => api.openGifs(to));
+    if (api.openEmoji) item('Custom emoji', 'A picture with a short name', () => api.openEmoji(to));
     d.append(grid, actions(button('Cancel', 'ghost', () => d.close())));
     d.showModal();
   }

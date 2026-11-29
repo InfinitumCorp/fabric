@@ -21,11 +21,15 @@ export function locOf(payload) {
   if (Number.isFinite(acc) && acc > 0 && acc < 1e6) out.acc = Math.round(acc);
   const label = oneLine(l.label, 80);
   if (label) out.label = label;
+  if (l.live === true) {
+    const until = Number(l.until);
+    if (Number.isFinite(until) && until > 0) { out.live = true; out.until = Math.round(until); }
+  }
   return out;
 }
 /** A link that opens the spot on a map. Nothing is fetched until the person taps it. */
 export const mapsUrl = (l) => `https://www.openstreetmap.org/?mlat=${l.lat}&mlon=${l.lon}#map=17/${l.lat}/${l.lon}`;
-export const locFallback = (l) => `📍 ${l.label ? l.label + ' · ' : ''}Location: ${l.lat}, ${l.lon}\n${mapsUrl(l)}`;
+export const locFallback = (l) => `📍 ${l.live ? 'Live · ' : ''}${l.label ? l.label + ' · ' : ''}Location: ${l.lat}, ${l.lon}\n${mapsUrl(l)}`;
 
 // ---------- contact cards ----------
 /** A shared contact: { handle, name? }, or null. */
@@ -96,5 +100,29 @@ export function waExtrasOf(payload) {
   const loc = locOf(payload); if (loc) out.loc = loc;
   const card = cardOf(payload); if (card) out.card = card;
   if (payload?.once === true && payload?.media?.type === 'image') out.once = true;
+  if (payload?.note === true && payload?.media?.type === 'video') out.note = true;
+  const transcript = oneLine(payload?.transcript, 500);
+  if (transcript && payload?.media?.type === 'audio') out.transcript = transcript;
+  const preview = previewOf(payload?.preview);
+  if (preview) out.preview = preview;
+  const emoji = emojiOf(payload?.emoji);
+  if (emoji) out.emoji = emoji;
+  if (payload?.noforward === true) out.noforward = true;
   return out;
+}
+
+const PREVIEW_HOST = /^[a-z0-9.-]{1,253}$/i;
+/** A link card the sender already fetched: { title, description?, site }. No URL is stored. */
+export function previewOf(p) {
+  if (!p || typeof p !== 'object') return null;
+  const title = oneLine(p.title, 140);
+  const site = oneLine(p.site, 253).toLowerCase();
+  if (!title || !PREVIEW_HOST.test(site) || site.includes('..')) return null;
+  const description = oneLine(p.description, 280);
+  return { title, site, ...(description ? { description } : {}) };
+}
+const EMOJI_NAME = /^:[a-z0-9_]{1,24}:$/;
+export function emojiOf(s) {
+  const name = String(s || '');
+  return EMOJI_NAME.test(name) ? name : null;
 }

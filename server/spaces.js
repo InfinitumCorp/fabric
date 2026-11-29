@@ -8,6 +8,7 @@ import { TIERS } from '../shared/tiers.js';
 import {
   SPACE_ID_RE, INVITE_RE, KINDS, TOPICS, REACTIONS, MAX_ADMINS, can, postBody, cleanName, cleanAbout, channelHandle,
 } from '../shared/spaces.js';
+import { slowAllows, cleanSlow, communityName, COMMUNITY_ID_RE } from '../shared/parity.js';
 
 const MAX_CHANNEL_SUBSCRIBERS = 5_000_000;
 const PAGE = 50;
@@ -38,6 +39,19 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   if (!db.prepare('PRAGMA table_info(space_posts)').all().some((c) => c.name === 'bytes')) {
     db.exec('ALTER TABLE space_posts ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0; UPDATE space_posts SET bytes = length(CAST(body AS BLOB)) WHERE deleted = 0;');
   }
+  const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
+  for (const [name, ddl] of [
+    ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
+    ['protected', 'protected INTEGER NOT NULL DEFAULT 0'],
+    ['requests', 'requests INTEGER NOT NULL DEFAULT 0'],
+    ['discussion', 'discussion TEXT'],
+    ['community', 'community TEXT'],
+  ]) if (!spaceCols.has(name)) db.exec(`ALTER TABLE spaces ADD COLUMN ${ddl}`);
+  db.exec(`
+CREATE TABLE IF NOT EXISTS space_requests (sid TEXT NOT NULL, handle TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sid, handle));
+CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL, announce TEXT NOT NULL, owner TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (community, sid));
+`);
   const q = (sql) => db.prepare(sql);
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
@@ -64,6 +78,11 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
       epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
       e2ee: s.visibility === 'private',
+      slow: Number(s.slow_seconds) || 0,
+      protected: Boolean(s.protected),
+      requests: Boolean(s.requests),
+      discussion: s.discussion || null,
+      community: s.community || null,
     };
   }
 
@@ -80,6 +99,13 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   }
 
   function membersOf(sid) { return q('SELECT handle FROM space_members WHERE sid = ?').all(sid).map((r) => r.handle); }
+
+  function communityOut(id, me) {
+    const c = q('SELECT * FROM communities WHERE id = ?').get(id);
+    if (!c) return null;
+    const groups = q('SELECT sid FROM community_groups WHERE community = ?').all(id).map((r) => r.sid);
+    return { id: c.id, name: c.name, announce: c.announce, owner: c.owner === me ? c.owner : undefined, groups, createdAt: c.created_at };
+  }
 
   // ---------- operations (me = the caller's handle) ----------
   const ops = {
@@ -145,6 +171,11 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
       }
       if (q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, me)) throw err('you were removed from this space', 403);
       if (!roleOf(s.id, me)) {
+        if (Number(s.requests) === 1) {
+          q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now());
+          push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          return { requested: true, space: summary(s, me) };
+        }
         const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;
         if (count(s.id) >= cap) throw err(`this group is full (${cap.toLocaleString('en-US')} members on its owner's plan)`, 409);
         store.tx(() => {
@@ -164,13 +195,81 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
       return { left: true, rotate: s.visibility === 'private' };
     },
 
-    edit(me, { sid, name, about, topic, ads }) {
+    edit(me, { sid, name, about, topic, ads, slow, protected: locked, requests: ask, discussion }) {
       const { s } = need(sid, me, 'edit');
       if (topic !== undefined && topic !== null && !TOPICS.includes(topic)) throw err('unknown topic');
-      q('UPDATE spaces SET name = ?, about = ?, topic = ?, ads = ? WHERE id = ?').run(
+      let discussionId = s.discussion || null;
+      if (discussion !== undefined) {
+        if (discussion === null || discussion === '') discussionId = null;
+        else {
+          const d = space(discussion);
+          const role = d && roleOf(d.id, me);
+          if (!d || d.kind !== 'group' || (role !== 'owner' && role !== 'admin')) throw err('discussion is a large group you admin');
+          discussionId = d.id;
+        }
+      }
+      const slowSeconds = slow === undefined ? (Number(s.slow_seconds) || 0) : cleanSlow(slow);
+      if (slowSeconds === null) throw err('slow mode is 0 to 3600 seconds');
+      q('UPDATE spaces SET name = ?, about = ?, topic = ?, ads = ?, slow_seconds = ?, protected = ?, requests = ?, discussion = ? WHERE id = ?').run(
         name !== undefined ? cleanName(name) || s.name : s.name, about !== undefined ? cleanAbout(about) : s.about,
-        topic !== undefined ? topic : s.topic, ads !== undefined ? (ads ? 1 : 0) : s.ads, s.id);
+        topic !== undefined ? topic : s.topic, ads !== undefined ? (ads ? 1 : 0) : s.ads,
+        slowSeconds, locked === undefined ? (s.protected ? 1 : 0) : (locked ? 1 : 0),
+        ask === undefined ? (s.requests ? 1 : 0) : (ask ? 1 : 0), discussionId, s.id);
       return { space: summary(space(s.id), me) };
+    },
+
+    requests(me, { sid }) {
+      const { s } = need(sid, me, 'invite');
+      return { requests: q('SELECT handle, at FROM space_requests WHERE sid = ? ORDER BY at').all(s.id) };
+    },
+
+    request_decide(me, { sid, handle, accept }) {
+      const { s } = need(sid, me, 'invite');
+      if (!isValidHandle(handle)) throw err('bad handle');
+      const row = q('SELECT 1 FROM space_requests WHERE sid = ? AND handle = ?').get(s.id, handle);
+      if (!row) throw err('no such request', 404);
+      q('DELETE FROM space_requests WHERE sid = ? AND handle = ?').run(s.id, handle);
+      if (accept === true) {
+        if (!roleOf(s.id, handle)) q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, handle, now());
+        push(membersOf(s.id), { type: 'space_member', sid: s.id, handle, op: 'join' });
+      }
+      return { handle, accepted: accept === true };
+    },
+
+    community_create(me, { name, announce }) {
+      const { s } = need(announce, me, 'edit');
+      if (s.kind !== 'channel') throw err('a community is announced by a channel');
+      const n = communityName(name);
+      if (!n) throw err('name required');
+      const id = `c${rid(12)}`;
+      store.tx(() => {
+        q('INSERT INTO communities (id, name, announce, owner, created_at) VALUES (?, ?, ?, ?, ?)').run(id, n, s.id, me, now());
+        q('UPDATE spaces SET community = ? WHERE id = ?').run(id, s.id);
+      });
+      return { community: communityOut(id, me) };
+    },
+
+    community_link(me, { id, sid }) {
+      if (!COMMUNITY_ID_RE.test(String(id))) throw err('bad community');
+      const c = q('SELECT * FROM communities WHERE id = ?').get(id);
+      if (!c) throw err('unknown community', 404);
+      const announceRole = roleOf(c.announce, me);
+      if (announceRole !== 'owner' && announceRole !== 'admin') throw err('not allowed', 403);
+      const { s } = need(sid, me, 'edit');
+      if (s.kind !== 'group') throw err('link a large group');
+      q('INSERT OR IGNORE INTO community_groups (community, sid) VALUES (?, ?)').run(id, s.id);
+      return { community: communityOut(id, me) };
+    },
+
+    community_get(me, { id }) {
+      if (!COMMUNITY_ID_RE.test(String(id))) throw err('bad community');
+      const c = q('SELECT * FROM communities WHERE id = ?').get(id);
+      if (!c) throw err('unknown community', 404);
+      const inAnnounce = roleOf(c.announce, me);
+      const groups = q('SELECT sid FROM community_groups WHERE community = ?').all(id).map((r) => r.sid);
+      const inGroup = groups.some((sid) => roleOf(sid, me));
+      if (!inAnnounce && !inGroup) throw err('not a member', 403);
+      return { community: communityOut(id, me) };
     },
 
     remove_space(me, { sid }) {
@@ -260,7 +359,9 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
     },
 
     post(me, { sid, id, body }) {
-      const { s } = need(sid, me, 'post');
+      const { s, role } = need(sid, me, 'post');
+      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? AND deleted = 0 ORDER BY at DESC LIMIT 1').get(s.id, me);
+      if (!slowAllows(last?.at, now(), s.slow_seconds, role !== 'member')) throw err('slow mode: wait before posting again', 429);
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw err('bad post id');
       const b = postBody(body, s.visibility, entitlements(me).uploadBytes);
       if (!b) throw err(s.visibility === 'public' ? 'empty post' : `post too large for your plan or malformed (up to ${Math.round(entitlements(me).uploadBytes / 1048576)} MB)`, 413);

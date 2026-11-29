@@ -44,7 +44,7 @@ const SVG = {
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
 };
 
-export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, sendKey, translation: tl = null }) {
+export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, sendKey, forwardText, translation: tl = null }) {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const btn = (cls, text, onclick, title) => { const b = el('button', cls, text); b.type = 'button'; if (onclick) b.onclick = onclick; if (title) { b.title = title; b.setAttribute('aria-label', title); } return b; };
@@ -213,6 +213,63 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     renderList();
   }
 
+  function spaceTools(s) {
+    const d = el('dialog', 'fwd-dialog desk-dialog');
+    d.setAttribute('aria-label', 'Channel tools');
+    d.append(el('h3', '', 'Channel tools'));
+    const slow = el('input', 'text-input'); slow.type = 'number'; slow.min = '0'; slow.max = '3600'; slow.value = String(s.slow || 0);
+    const locked = el('input'); locked.type = 'checkbox'; locked.checked = Boolean(s.protected);
+    const ask = el('input'); ask.type = 'checkbox'; ask.checked = Boolean(s.requests);
+    const discussion = el('input', 'text-input'); discussion.placeholder = 'Large group id for comments'; discussion.value = s.discussion || '';
+    const cname = el('input', 'text-input'); cname.placeholder = 'Community name';
+    const groupId = el('input', 'text-input'); groupId.placeholder = 'Large group id to link';
+    const row = (...n) => { const r = el('div', 'dialog-actions'); r.append(...n); return r; };
+    const b = (text, cls, fn) => { const x = el('button', cls, text); x.type = 'button'; x.onclick = fn; return x; };
+    d.append(
+      el('p', 'eyebrow', 'Slow mode (seconds)'), slow,
+      el('label', 'pref', ''), 
+    );
+    d.querySelector('label').append(locked, el('span', '', 'Don’t allow forwarding'));
+    const askLabel = el('label', 'pref'); askLabel.append(ask, el('span', '', 'Join requests'));
+    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), cname, groupId,
+      row(
+        b('Cancel', 'ghost', () => d.close()),
+        b('Save', 'primary', async () => {
+          try {
+            await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null });
+            if (cname.value.trim()) {
+              const made = await request({ type: 'space_community_create', name: cname.value.trim(), announce: s.id });
+              if (groupId.value.trim() && made.community?.id) await request({ type: 'space_community_link', id: made.community.id, sid: groupId.value.trim() });
+            } else if (s.community && groupId.value.trim()) {
+              await request({ type: 'space_community_link', id: s.community, sid: groupId.value.trim() });
+            }
+            d.close();
+            toast('Saved.');
+            refresh();
+          } catch (e) { toast(e.message || 'Could not save.'); }
+        }),
+      ));
+    const pending = el('ul', 'fwd-list');
+    d.append(el('p', 'eyebrow', 'Join requests'), pending);
+    request({ type: 'space_requests', sid: s.id }).then((r) => {
+      for (const row of r.requests || []) {
+        const li = el('li');
+        li.append(el('span', 'contact-name', row.handle), btn('ghost small', 'Accept', async () => {
+          await request({ type: 'space_request_decide', sid: s.id, handle: row.handle, accept: true });
+          li.remove();
+        }), btn('ghost small', 'Refuse', async () => {
+          await request({ type: 'space_request_decide', sid: s.id, handle: row.handle, accept: false });
+          li.remove();
+        }));
+        pending.append(li);
+      }
+      if (!pending.childElementCount) pending.append(el('li', 'muted small', 'No requests.'));
+    }).catch(() => {});
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+    document.body.append(d);
+    d.showModal();
+  }
+
   function renderHead() {
     const s = cur(); if (!s) return;
     $('sp-title').textContent = s.name;
@@ -226,6 +283,16 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const mayPost = can(s.role, 'post', s.kind);
     $('sp-composer').classList.toggle('hidden', !mayPost);
     $('sp-readonly').classList.toggle('hidden', mayPost);
+    if (can(s.role, 'edit', s.kind) && !$('sp-tools')) {
+      const tools = el('button', 'ghost small', 'Channel tools');
+      tools.id = 'sp-tools'; tools.type = 'button';
+      $('sp-sub').after(tools);
+    }
+    const tools = $('sp-tools');
+    if (tools) {
+      tools.classList.toggle('hidden', !can(s.role, 'edit', s.kind));
+      tools.onclick = () => spaceTools(s);
+    }
   }
 
   async function decryptAll(list) {
@@ -276,6 +343,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     views.title = `${p.views.toLocaleString('en-US')} views`;
     foot.append(reacts, views);
     if (p.author === me() || can(s.role, 'delete_post', s.kind)) foot.append(btn('sp-del ghost small', 'Delete', () => delPost(p)));
+    if (s.discussion) foot.append(btn('ghost small', 'Comments', () => openSpace(s.discussion)));
+    if (p.plain?.t) foot.append(btn('ghost small', s.protected ? 'Can’t forward' : 'Forward', () => {
+      if (s.protected) { toast('This channel does not allow forwarding.'); return; }
+      forwardText?.(p.plain.t);
+    }));
     li.append(foot);
     return li;
   }

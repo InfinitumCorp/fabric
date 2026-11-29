@@ -53,6 +53,7 @@ import { createAds } from './ads.js';
 import { MAX_UPLOAD_BYTES, TIERS } from '../shared/tiers.js';
 import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
 import { netblock, isLoopback } from './netblock.js';
+import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -165,6 +166,7 @@ export async function createRelay({
   queueBytes = queueBytesFromEnv(),
   accountQueueBytes = accountQueueBytesFromEnv(),
   newAddressesPerDay = newAddressesFromEnv(),
+  dataSales = dataSalesFromEnv(), // buyer side of the data economy: off unless FABRIC_DATA_SALES=1
   registerPowBits = powBitsFromEnv(),
   heartbeatMs = HEARTBEAT_MS,
   phone = phoneFromEnv(),
@@ -202,6 +204,9 @@ export async function createRelay({
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
   const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
+  // dataSales.noise is for tests only; without it releases use Laplace noise.
+  const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock, noise: dataSales.noise }) : null;
+  data?.releaseFinishedDays(); // catch up after a restart, before older raw counts are pruned
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.
   // `ai` is either a config from aiFromEnv or (tests) anything with ask(handle, text).
@@ -540,6 +545,22 @@ export async function createRelay({
         }
         return json(200, phoneSvc.poolState());
       }
+      if (url.pathname === '/api/data/buyers') {
+        // operator: licensed data buyers (see server/data-sales.js)
+        if (!isOperator(req)) return json(403, { error: 'operator only' });
+        if (!data) return json(404, { error: 'data sales are off' });
+        if (req.method === 'GET') return json(200, { buyers: data.buyers() });
+        if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+        const b = await readJson(req);
+        if (b?.revoke === true) return data.revokeBuyer(b.id) ? json(200, { revoked: String(b.id) }) : json(404, { error: 'no such buyer' });
+        try { return json(200, data.addBuyer(b || {})); } catch (e) { return json(e.status || 500, { error: e.message }); }
+      }
+      if (url.pathname === '/api/data/aggregate' && req.method === 'GET') {
+        // a licensed buyer's download: noised daily totals, never per account
+        if (!data) return json(404, { error: 'data sales are off' });
+        const r = data.aggregate(req.headers.authorization, Object.fromEntries(url.searchParams));
+        return json(r.status, r.body, { 'cache-control': 'no-store' });
+      }
       if (url.pathname === '/api/phone/bundles' && req.method === 'POST') {
         // operator: someone bought a burner bundle (payment is handled outside the relay)
         if (!isOperator(req)) return json(403, { error: 'operator only' });
@@ -646,6 +667,7 @@ export async function createRelay({
     }, 60_000),
     setInterval(() => {
       const dropped = store.expireQueues(Date.now() - QUEUE_TTL_MS);
+      data?.releaseFinishedDays(); // noised daily totals first: the raw per-day counts go next
       store.pruneDaily();
       phoneSvc?.expire();
       if (dropped) log(`[relay] expired ${dropped} undelivered envelopes`);
@@ -1133,6 +1155,7 @@ export async function createRelay({
     bots: botHub,
     botsReady,
     expirePhone: () => phoneSvc?.expire(),
+    releaseData: () => data?.releaseFinishedDays() ?? 0,
     verifyLedger: () => store.verifyLedger(),
     close: () => new Promise((r) => {
       for (const t of timers) clearInterval(t);

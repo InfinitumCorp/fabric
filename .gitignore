@@ -5,6 +5,7 @@ android/out/
 android/dist/
 *.env
 app/node_modules/
+/data/geo/
 *.log
 .expo/
 server/data/

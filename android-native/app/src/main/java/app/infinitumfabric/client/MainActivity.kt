@@ -13,11 +13,22 @@ import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import app.infinitumfabric.client.data.PrefsSessionStore
+import app.infinitumfabric.client.domain.GeoLists
+import app.infinitumfabric.client.domain.GeoRoutingSettings
+import app.infinitumfabric.client.domain.SharedPrefsStore
 import app.infinitumfabric.client.ui.FabricApp
 import app.infinitumfabric.client.ui.FabricTheme
+import java.io.File
 
 class MainActivity : ComponentActivity() {
-    private val model: FabricViewModel by viewModels { FabricViewModelFactory(PrefsSessionStore(applicationContext)) }
+    private val model: FabricViewModel by viewModels {
+        val geoDir = File(filesDir, "geo")
+        FabricViewModelFactory(
+            store = PrefsSessionStore(applicationContext),
+            geoSettings = GeoRoutingSettings(SharedPrefsStore(getSharedPreferences("fabric_settings", MODE_PRIVATE))),
+            geoLoader = { GeoLists.loadDirectory(geoDir) },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

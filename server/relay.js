@@ -200,7 +200,8 @@ export async function createRelay({
   };
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
-  const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock }) : null;
+  // dataSales.noise is for tests only; without it releases use Laplace noise.
+  const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock, noise: dataSales.noise }) : null;
   data?.releaseFinishedDays(); // catch up after a restart, before older raw counts are pruned
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.

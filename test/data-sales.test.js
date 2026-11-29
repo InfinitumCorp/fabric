@@ -37,7 +37,8 @@ test('release: clipping, suppression under k', () => {
 
 test('relay: daily releases, licensed buyers, ledger', async (t) => {
   let now = T0 - DAY; // starts on 2026-11-19, while that day is still being counted
-  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op', clock: () => now, dataSales: { k: 3, epsilon: 1, clip: 50 } });
+  // Fixed noise: real Laplace noise (scale 2 here) would now and then lift an empty day over k and fail the test.
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op', clock: () => now, dataSales: { k: 3, epsilon: 1, clip: 50, noise: () => 0.4 } });
   t.after(() => relay.close());
   const base = `http://127.0.0.1:${relay.port}`;
   const op = (body) => fetch(`${base}/api/data/buyers`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer op' }, ...(body ? { body: JSON.stringify(body) } : {}) });

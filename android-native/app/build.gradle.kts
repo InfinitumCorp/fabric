@@ -24,6 +24,9 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
+        // Ads stay off until ADS_ENABLED is flipped to true.
+        buildConfigField("boolean", "ADS_ENABLED", "false")
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         // Cumulus ID. Override with -PcidIssuer=https://<mirror> for a Russia-reachable issuer.
         val cidIssuer = (project.findProperty("cidIssuer") as String?) ?: "https://id.cumuluscloud.app"
         require(cidIssuer.startsWith("https://")) { "cidIssuer must be HTTPS" }
@@ -59,6 +62,8 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
+            buildConfigField("boolean", "ADS_ENABLED", "false")
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         }
         release {
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -68,6 +73,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Flip ADS_ENABLED to true to serve the real banner in release. Off until then.
+            buildConfigField("boolean", "ADS_ENABLED", "false")
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-7308175971826620/9581724893\"")
         }
     }
 
@@ -114,6 +122,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.google.android.gms:play-services-ads:24.7.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
     // Amplitude analytics (official SDK). Page views/sessions only; see FabricApplication.
     implementation("com.amplitude:analytics-android:1.37.1")
 

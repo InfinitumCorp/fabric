@@ -342,12 +342,16 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     return b64(globalThis.crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, (x) => ({ '+': '-', '/': '_', '=': '' })[x]);
   }
 
+  const deviceTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
+
   async function joinSfu(c, room) {
     if (c.sfu?.room === room || call !== c) return;
     if (c.sfu) leaveSfu(c, false);
     const S = c.sfu = { room, pc: null, up: null, streams: {}, peers: new Map(), inRoom: new Set(), goneTimers: new Map(), levels: new Map(), view: '' };
     try {
-      await relay.request({ type: 'sfu_join', room });
+      // with nodes in several regions, the time zone picks a node near this device (not stored)
+      const tz = (await relayInfo(c)).sfuRegions ? deviceTimeZone() : null;
+      await relay.request({ type: 'sfu_join', room, ...(tz ? { tz } : {}) });
       if (c.sfu !== S) return;
       await publishSfu(c, S);
     } catch (e) {

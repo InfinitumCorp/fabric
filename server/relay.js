@@ -418,7 +418,7 @@ export async function createRelay({
       if (url.pathname === '/api/purposes') return json(200, PURPOSES);
       // TURN logins are only handed out over a signed-in socket ('ice'), never here
       if (url.pathname === '/api/models') return json(200, { available: Boolean(modelProxy) });
-      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), turn: Boolean(turn) });
+      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), turn: Boolean(turn) });
       if (url.pathname === '/api/bots/info') {
         const h = normalizeHandle(url.searchParams.get('handle') || '');
         if (!isValidHandle(h)) return json(400, { error: 'bad handle' });
@@ -535,9 +535,10 @@ export async function createRelay({
           if (bad !== undefined) return json(400, { error: `not E.164: ${String(bad).slice(0, 20)}` });
           const skipped = add.filter((n) => !store.addToPool(n));
           for (const n of remove) store.removeFromPool(n); // a number already lent stays with its owner until burned
-          return json(200, { ...store.poolStats(), skipped });
+          phoneSvc.checkPool();
+          return json(200, { ...phoneSvc.poolState(), skipped });
         }
-        return json(200, store.poolStats());
+        return json(200, phoneSvc.poolState());
       }
       if (url.pathname === '/api/phone/bundles' && req.method === 'POST') {
         // operator: someone bought a burner bundle (payment is handled outside the relay)
@@ -954,7 +955,7 @@ export async function createRelay({
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;
           const servers = turn ? [...iceServers, turnCredentials(turn)] : iceServers;
-          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc) });
+          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}) });
         }
         case 'cid_status':
           if (limited(limits.misc, me.addr)) return;

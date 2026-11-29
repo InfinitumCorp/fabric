@@ -1,13 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// Google sample units until FabriC++ has its own. Do not copy another app's units.
-val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
-val admobTestBannerId = "ca-app-pub-3940256099942544/9214589741"
-fun fromEnv(property: String, env: String): String? =
-    (findProperty(property) as String?)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
-val admobAppId = fromEnv("fabricAdmobAppId", "FABRIC_ADMOB_APP_ID") ?: admobTestAppId
-val admobBannerId = fromEnv("fabricAdmobBannerId", "FABRIC_ADMOB_BANNER_ID") ?: admobTestBannerId
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -32,6 +24,9 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
+        // Ads stay off until ADS_ENABLED is flipped to true.
+        buildConfigField("boolean", "ADS_ENABLED", "false")
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         // Cumulus ID. Override with -PcidIssuer=https://<mirror> for a Russia-reachable issuer.
         val cidIssuer = (project.findProperty("cidIssuer") as String?) ?: "https://id.cumuluscloud.app"
         require(cidIssuer.startsWith("https://")) { "cidIssuer must be HTTPS" }
@@ -45,8 +40,6 @@ android {
         // Plans and billing are hidden on MIL/defense builds: -Pedition=mil.
         val edition = ((project.findProperty("edition") as String?) ?: "commercial").lowercase()
         buildConfigField("boolean", "BILLING_ENABLED", (!edition.startsWith("mil") && edition != "defense").toString())
-        buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
-        manifestPlaceholders["admobAppId"] = admobAppId
     }
 
     // Release signing: keystore and password files stay outside the repo.
@@ -69,6 +62,8 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
+            buildConfigField("boolean", "ADS_ENABLED", "false")
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         }
         release {
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -78,6 +73,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Flip ADS_ENABLED to true to serve the real banner in release. Off until then.
+            buildConfigField("boolean", "ADS_ENABLED", "false")
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-7308175971826620/9581724893\"")
         }
     }
 
@@ -124,11 +122,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.google.android.gms:play-services-ads:24.7.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
     // Amplitude analytics (official SDK). Page views/sessions only; see FabricApplication.
     implementation("com.amplitude:analytics-android:1.37.1")
     implementation("androidx.fragment:fragment-ktx:1.8.8")
-    implementation("com.google.android.gms:play-services-ads:24.4.0")
-    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
@@ -140,12 +138,4 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-}
-
-tasks.matching { it.name == "assembleRelease" }.configureEach {
-    doFirst {
-        check(findProperty("fabricAllowTestAds") == "true" || (admobAppId != admobTestAppId && admobBannerId != admobTestBannerId)) {
-            "Release builds need FabriC++ AdMob IDs: -PfabricAdmobAppId=... -PfabricAdmobBannerId=... (or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID)"
-        }
-    }
 }

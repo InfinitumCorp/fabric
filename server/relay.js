@@ -52,6 +52,7 @@ import { createSpaces } from './spaces.js';
 import { createAds } from './ads.js';
 import { MAX_UPLOAD_BYTES, TIERS } from '../shared/tiers.js';
 import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
+import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
@@ -167,6 +168,7 @@ export async function createRelay({
   accountQueueBytes = accountQueueBytesFromEnv(),
   newAddressesPerDay = newAddressesFromEnv(),
   dataSales = dataSalesFromEnv(), // buyer side of the data economy: off unless FABRIC_DATA_SALES=1
+  peers = peersFromEnv(), // { urls, secret }: other relay processes on the same database (server/peers.js)
   registerPowBits = powBitsFromEnv(),
   heartbeatMs = HEARTBEAT_MS,
   phone = phoneFromEnv(),
@@ -186,20 +188,37 @@ export async function createRelay({
   clock = () => Date.now(), // tests: plans, spaces and ads read the time from here
 } = {}) {
   const store = openStore(dataFile, { importJson: dataFile ? legacyJson : null });
+  // other processes on the same database: wake the one holding a device's socket (server/peers.js)
+  const peerSvc = peers ? createPeers({ ...peers, log }) : null;
   // phone rows written before sealing are ciphertext from here on, or gone if they can't be sealed
   await migratePlainPhone(store);
   // plans, large groups and channels, sponsored posts (server/plus.js, spaces.js, ads.js)
-  const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => { for (const w of socketsOf(h)) send(w, plus.status(h)); } });
+  const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)) });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
-  /** Send to every online device of these accounts; `msg` may be a function of the handle. */
-  const push = (handles, msg) => {
+  /** Send to every online device of these accounts on this process; `msg` may be a function of the handle. */
+  const localPush = (handles, msg) => {
     const want = new Set(handles);
     for (const [addr, w] of online) {
       const h = parseAddr(addr).handle;
       if (want.has(h)) send(w, typeof msg === 'function' ? msg(h) : msg);
     }
+  };
+  /** The same, and on the peer processes too. */
+  const push = (handles, msg) => {
+    localPush(handles, msg);
+    if (!peerSvc || !handles.length) return;
+    if (typeof msg === 'function') for (const h of new Set(handles)) peerSvc.toAccounts([h], msg(h));
+    else peerSvc.toAccounts([...new Set(handles)], msg);
+  };
+  const notifyAccount = (h, msg) => push([h], msg);
+  /** Deliver to one device: here if it is connected here, else on whichever peer holds it. */
+  const deliverTo = (addr, msg) => {
+    const w = online.get(addr);
+    if (w) send(w, msg);
+    else peerSvc?.toDevices([addr], msg);
+    return Boolean(w);
   };
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
   const social = createSocial({ store, now: clock });
@@ -230,15 +249,14 @@ export async function createRelay({
     return t;
   };
 
-  const socketsOf = (handle) => [...online.entries()].filter(([a]) => parseAddr(a).handle === handle).map(([, w]) => w);
   const phoneSvc = phone
-    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: (h, msg) => { for (const w of socketsOf(h)) send(w, msg); } })
+    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount })
     : null;
   // linked phone numbers: dev mode (codes in the log) only when every allowed origin is local
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
   if (links?.mode === 'dev' && !localOnly) { log('FABRIC_NUMBER_VERIFY=dev ignored: a non-local origin is allowed'); links = null; }
   const linksSvc = links
-    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: (h, msg) => { for (const w of socketsOf(h)) send(w, msg); } })
+    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: notifyAccount })
     : null;
   // large calls: on separate media nodes when FABRIC_SFU_NODES lists them, else in this process
   const toMember = (addr, msg) => send(online.get(addr), msg);
@@ -291,7 +309,7 @@ export async function createRelay({
     const fab = {};
     for (const [h, cents] of Object.entries(result.allocations)) fab[h] = (cents / 100) * FAB_PER_USD;
     const entry = store.recordSettlement({ kind: 'settlement', ...result, fabPerUsd: FAB_PER_USD, fab });
-    for (const h of Object.keys(result.allocations)) for (const w of socketsOf(h)) send(w, accountFor(h));
+    for (const h of Object.keys(result.allocations)) notifyAccount(h, accountFor(h));
     return entry;
   }
 
@@ -308,6 +326,7 @@ export async function createRelay({
     for (const addr of removed) {
       online.get(addr)?.close(4001, 'device removed');
       online.delete(addr);
+      peerSvc?.close(addr, 4001, 'device removed');
       log(`[relay] ${addr} removed`);
     }
   }
@@ -355,7 +374,7 @@ export async function createRelay({
     // them only gets bundles without one. The session still works (X3DH without the OPK).
     const allowOpk = !limits.opkPair.take(`${requester}>${addr}`) && !limits.opkTarget.take(addr);
     const opk = allowOpk ? store.popOpk(addr) : null;
-    if (opk) send(online.get(addr), { type: 'prekey_count', count: store.opkCount(addr), hasSpk: true });
+    if (opk) deliverTo(addr, { type: 'prekey_count', count: store.opkCount(addr), hasSpk: true });
     return { identity: { dh: dev.dh, sig: dev.sig }, spk, opk };
   }
 
@@ -412,6 +431,24 @@ export async function createRelay({
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
       res.end(JSON.stringify(obj));
     };
+
+    // another relay process on the same database: deliver, push or close here (server/peers.js)
+    if (peerSvc && url.pathname === peerSvc.path) {
+      if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+      if (!sameSecret(req.headers['x-fabric-peer'] || '', peers.secret)) return json(403, { error: 'not a peer' });
+      let b;
+      try { b = await readJson(req, Math.ceil(MAX_UPLOAD_BYTES * 4 / 3) + 128 * 1024); } catch (e) { return json(e.status || 400, { error: e.message }); }
+      const addrs = (v) => (Array.isArray(v) ? v.filter((a) => typeof a === 'string').slice(0, 10_000) : []);
+      const isMsg = b?.msg && typeof b.msg === 'object' && !Array.isArray(b.msg);
+      let n = 0;
+      if (isMsg) for (const a of addrs(b.to)) { const w = online.get(a); if (w) { send(w, b.msg); n++; } }
+      if (isMsg && Array.isArray(b.handles)) localPush(addrs(b.handles), b.msg);
+      if (typeof b?.close === 'string' && [4000, 4001].includes(b.code)) {
+        const w = online.get(b.close);
+        if (w) { online.delete(b.close); w.close(b.code, b.code === 4001 ? 'device removed' : 'signed in elsewhere'); n++; }
+      }
+      return json(200, { ok: true, here: n });
+    }
 
     // Bot API: /bot<token>/<method>, limited per bot (server/bots.js), not per IP
     if (botHub && url.pathname.startsWith('/bot') && await botHub.handleHttp(req, res, url)) return;
@@ -484,7 +521,7 @@ export async function createRelay({
           }
           store.putBackup(t.handle, JSON.stringify({ format: f.format, v: f.v, createdAt: String(f.createdAt || '').slice(0, 40), handle: f.handle, salt: f.salt, box: { iv: f.box.iv, ct: f.box.ct } }));
           const info = store.backupInfo(t.handle);
-          for (const w of socketsOf(t.handle)) send(w, cidStatus(t.handle));
+          notifyAccount(t.handle, cidStatus(t.handle));
           return json(200, info);
         }
         if (req.method === 'GET') {
@@ -725,7 +762,7 @@ export async function createRelay({
       const outcome = store.enqueue(addr, envelope, MAX_QUEUE, { maxBytes: queueBytes, accountMaxBytes: accountQueueBytes });
       if (outcome === 'full' || outcome === 'account full') return fail('recipient queue full');
       const target = online.get(addr);
-      if (outcome === 'queued' && target) send(target, { type: 'deliver', envelope });
+      if (outcome === 'queued') deliverTo(addr, { type: 'deliver', envelope });
       return send(ws, { type: 'sealed_ack', ref: msg.ref, queued: !target });
     }
 
@@ -765,7 +802,7 @@ export async function createRelay({
           if (owner && owner !== me.handle) return fail('This Cumulus://ID is already linked to another FabriC++ address.');
           if (mine && mine.key !== r.key) return fail('This address is linked to a different Cumulus://ID. Unlink it first.');
           if (!mine) store.linkCid(r.key, me.handle);
-          for (const w of socketsOf(me.handle)) send(w, cidStatus(me.handle));
+          notifyAccount(me.handle, cidStatus(me.handle));
           log(`[relay] ${me.handle} linked a CID`);
           return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'link', ...who, idToken: r.idToken });
         }
@@ -858,6 +895,7 @@ export async function createRelay({
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };
         online.get(me.addr)?.close(4000, 'signed in elsewhere');
         online.set(me.addr, ws);
+        peerSvc?.close(me.addr, 4000, 'signed in elsewhere');
         send(ws, { type: 'registered', handle, deviceId, list: store.getList(handle), deliveryKey: deliveryKeyOf(handle) });
         send(ws, accountFor(handle));
         send(ws, plus.status(handle));
@@ -893,7 +931,7 @@ export async function createRelay({
           if (outcome === 'full' || outcome === 'account full') return send(ws, { type: 'error', error: 'recipient queue full', ...ref });
           const target = online.get(addr);
           if (outcome === 'queued') {
-            if (target) send(target, { type: 'deliver', envelope });
+            deliverTo(addr, { type: 'deliver', envelope });
             if (e.count === true && e.to !== me.handle) { // one count per message, not per device copy
               bump(me.handle, 'usage');
               bump(me.handle, 'network');
@@ -918,7 +956,7 @@ export async function createRelay({
           if (limited(limits.misc, me.addr)) return;
           const key = newDeliveryKey();
           store.setDeliveryKey(me.handle, key);
-          for (const w of socketsOf(me.handle)) send(w, { type: 'delivery_key', key });
+          notifyAccount(me.handle, { type: 'delivery_key', key });
           return send(ws, { type: 'delivery_key_rotated', ref: msg.ref });
         }
         case 'tally': {
@@ -956,7 +994,7 @@ export async function createRelay({
             if (over) return fail(over);
           } catch (e) { return fail(e.message); }
           applyList(me.handle, msg.list);
-          for (const w of socketsOf(me.handle)) send(w, { type: 'devices', list: msg.list });
+          notifyAccount(me.handle, { type: 'devices', list: msg.list });
           return send(ws, { type: 'devices_updated', ref: msg.ref });
         }
         case 'consent': {
@@ -967,7 +1005,7 @@ export async function createRelay({
             store.setConsent(me.handle, next);
             store.appendLedger({ kind: 'consent', handle: me.handle, consent: next });
           });
-          for (const w of socketsOf(me.handle)) send(w, accountFor(me.handle));
+          notifyAccount(me.handle, accountFor(me.handle));
           return;
         }
         case 'feature':
@@ -986,7 +1024,7 @@ export async function createRelay({
           if (limited(limits.misc, me.addr)) return;
           if (!cidSvc) return fail('Cumulus://ID is not set up on this relay');
           store.unlinkCid(me.handle); // the cloud backup goes with it
-          for (const w of socketsOf(me.handle)) send(w, cidStatus(me.handle));
+          notifyAccount(me.handle, cidStatus(me.handle));
           return send(ws, { type: 'cid_unlinked', ref: msg.ref });
         }
         case 'cid_backup_ticket': {

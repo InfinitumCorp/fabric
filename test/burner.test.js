@@ -89,7 +89,7 @@ test('relay: burner numbers lent from the pool, routed, rotated and burned', asy
 
   // the pool and bundles are the operator's
   assert.equal((await op('/api/phone/pool', null, 'Bearer nope')).status, 403);
-  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 2, free: 2, lent: 0 });
+  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 2, free: 2, lent: 0, lowWater: 0, low: false });
   assert.equal((await op('/api/phone/pool', { add: ['bad'] })).status, 400);
   assert.equal((await op('/api/phone/bundles', { handle: '@ana.veil', size: 3, period: 'month' })).status, 400);
   assert.equal((await op('/api/phone/bundles', { handle: '@nobody.veil', size: 1, period: 'month' })).status, 400);
@@ -106,7 +106,7 @@ test('relay: burner numbers lent from the pool, routed, rotated and burned', asy
   assert.deepEqual(made.burners.lines.map((l) => l.number), ['+15550003001']);
   await assert.rejects(ana.ask({ type: 'burner_create' }, 'burner_created'), /no free burner slots/);
   assert.equal((await ana.ask({ type: 'phone_token' }, 'phone_token')).identity, 'ana');
-  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 1, free: 1, lent: 1 });
+  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 1, free: 1, lent: 1, lowWater: 0, low: false });
   assert.equal((await op('/api/phone/numbers', { number: '+15550003001', handle: '@ben.veil' })).status, 409, 'a lent burner cannot be reassigned');
 
   // calls and texts to the burner ring ana, marked with the line they came in on
@@ -137,7 +137,7 @@ test('relay: burner numbers lent from the pool, routed, rotated and burned', asy
   assert.deepEqual(rot.burners.lines, [{ number: '+15550003002', createdAt: rot.burners.lines[0].createdAt, rotatedFrom: '+15550003001' }]);
   assert.match((await webhook(port, '/api/phone/incoming', { To: '+15550003001', From: '+15557654321' })).body, /not in service/);
   assert.equal((await ana.ask({ type: 'phone_log' }, 'phone_log')).events.length, 0, 'the old line’s calls and texts are gone from the relay');
-  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 1, free: 0, lent: 1 }, 'the burned number rests before anyone gets it');
+  assert.deepEqual(await (await op('/api/phone/pool')).json(), { total: 1, free: 0, lent: 1, lowWater: 0, low: false }, 'the burned number rests before anyone gets it');
   await assert.rejects(ana.ask({ type: 'burner_rotate', number: '+15550003002' }, 'burner_rotated'), /no numbers are free/);
   assert.deepEqual((await ana.ask({ type: 'phone_status' }, 'phone_status')).burners.lines.map((l) => l.number), ['+15550003002'], 'a failed rotate keeps the number');
 

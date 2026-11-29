@@ -13,6 +13,9 @@
 //
 // v0.21 adds events (an `event` field; `rsvp` by anyone in the chat, `cancel` by its author, see
 // shared/events.js) and stickers (an image message with `sticker: true`).
+//
+// v0.22 adds quiz mode to polls: an optional `quiz` field holding the index of the right option
+// (one answer only). Older clients ignore it and show the plain-text fallback, as with any poll.
 
 import { eventOf, applyRsvp } from './events.js';
 
@@ -73,12 +76,15 @@ export function pollOf(payload) {
   const q = clip(p.q, MAX_POLL_Q).trim();
   const options = p.options.slice(0, MAX_POLL_OPTIONS).map((o) => clip(o, MAX_POLL_OPTION).trim());
   if (!q || options.length < 2 || options.some((o) => !o) || new Set(options).size !== options.length) return null;
-  return { q, options, ...(p.multi === true ? { multi: true } : {}) };
+  // A quiz is a one-answer poll with a right option (Telegram's quiz mode). multi wins over a
+  // stray quiz index; an out-of-range index is dropped so the poll still works.
+  const quiz = Number.isInteger(p.quiz) && p.quiz >= 0 && p.quiz < options.length && p.multi !== true ? p.quiz : undefined;
+  return { q, options, ...(p.multi === true ? { multi: true } : {}), ...(quiz !== undefined ? { quiz } : {}) };
 }
 
 /** The text older clients show for a poll. */
 export function pollFallback(poll) {
-  return `📊 ${poll.q}\n${poll.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n(A poll: update FabriC++ to vote.)`;
+  return `📊 ${poll.q}\n${poll.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n(A ${poll.quiz != null ? 'quiz' : 'poll'}: update FabriC++ to ${poll.quiz != null ? 'answer' : 'vote'}.)`;
 }
 
 /** Votes counted for display: { counts: [n per option], voters, mine: [indexes], closed }. */
@@ -89,7 +95,18 @@ export function pollSummary(m, me) {
     voters++;
     for (const i of choices) if (i < counts.length) counts[i]++;
   }
-  return { counts, voters, mine: m?.votes?.[me] || [], closed: Boolean(m?.pollClosed) };
+  const mine = m?.votes?.[me] || [];
+  const closed = Boolean(m?.pollClosed);
+  const quiz = Number.isInteger(m?.poll?.quiz) ? m.poll.quiz : null;
+  const answered = quiz !== null && mine.length > 0;
+  return {
+    counts, voters, mine, closed,
+    // Quiz extras: null for an ordinary poll. Your own result shows as soon as you answer;
+    // the right answer shows for everyone once the quiz ends (as in Telegram).
+    quiz,
+    quizCorrect: answered ? mine[0] === quiz : null,
+    quizRevealed: answered || closed ? quiz : null,
+  };
 }
 
 /** Disappearing messages whose time is up are removed. Returns the number removed. */

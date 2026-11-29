@@ -165,7 +165,7 @@ test('polls: checked on arrival, one ballot each, author closes', () => {
   assert.equal(vote('@b.veil', [0, 1]), null); // single choice
   assert.equal(vote('@b.veil', [7]), null);
   assert.ok(vote('@c.veil', [2])); // changed their mind
-  assert.deepEqual(pollSummary(t[0], '@c.veil'), { counts: [1, 1, 1], voters: 3, mine: [2], closed: false });
+  assert.deepEqual(pollSummary(t[0], '@c.veil'), { counts: [1, 1, 1], voters: 3, mine: [2], closed: false, quiz: null, quizCorrect: null, quizRevealed: null });
   assert.ok(vote('@c.veil', [])); // took it back
   assert.equal(pollSummary(t[0], '@c.veil').voters, 2);
   assert.equal(applyAction(t, '@b.veil', actionPayload('close', 'poll0001')), null); // not the author
@@ -175,6 +175,31 @@ test('polls: checked on arrival, one ballot each, author closes', () => {
   const multi = [{ id: 'poll0002', from: '@a.veil', text: '', ts: 1, poll: { q: 'Q', options: ['x', 'y'], multi: true } }];
   assert.ok(applyAction(multi, '@b.veil', actionPayload('vote', 'poll0002', { choices: [1, 0, 1] })));
   assert.deepEqual(multi[0].votes['@b.veil'], [0, 1]);
+});
+
+test('quizzes: one right answer, my result on answering, revealed when ended', () => {
+  assert.deepEqual(pollOf({ poll: { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 } }),
+    { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 });
+  // multi wins over a stray quiz index; an out-of-range index is dropped so the poll still works
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: 0, multi: true } }), { q: 'Q', options: ['a', 'b'], multi: true });
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: 5 } }), { q: 'Q', options: ['a', 'b'] });
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: -1 } }), { q: 'Q', options: ['a', 'b'] });
+  const quiz = pollOf({ poll: { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 } });
+  assert.match(pollFallback(quiz), /A quiz: update FabriC\+\+ to answer\./);
+  assert.match(pollFallback(quiz), /📊 Capital of France\?\n1\. Lyon\n2\. Paris\n3\. Nice/);
+  const t = [{ id: 'quiz0001', from: '@a.veil', text: pollFallback(quiz), ts: 1, poll: quiz }];
+  const before = pollSummary(t[0], '@b.veil');
+  assert.equal(before.quiz, 1);
+  assert.equal(before.quizRevealed, null, 'not revealed before answering');
+  assert.ok(applyAction(t, '@b.veil', actionPayload('vote', 'quiz0001', { choices: [0] })));
+  const wrong = pollSummary(t[0], '@b.veil');
+  assert.equal(wrong.quizCorrect, false);
+  assert.equal(wrong.quizRevealed, 1, 'the right answer shows once you answer');
+  assert.ok(applyAction(t, '@c.veil', actionPayload('vote', 'quiz0001', { choices: [1] })));
+  assert.equal(pollSummary(t[0], '@c.veil').quizCorrect, true);
+  assert.equal(pollSummary(t[0], '@d.veil').quizRevealed, null, 'a non-voter sees nothing yet');
+  assert.ok(applyAction(t, '@a.veil', actionPayload('close', 'quiz0001'), 99));
+  assert.equal(pollSummary(t[0], '@d.veil').quizRevealed, 1, 'ending reveals it for everyone');
 });
 
 test('disappearing messages: only the listed timers, removed when due', () => {

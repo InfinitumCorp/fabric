@@ -10,6 +10,7 @@ import {
 } from '/shared/devices.js';
 import { qrMatrix } from '/shared/qr.js';
 import { autoBackupState, AUTO_BACKUP_RETRY_MS } from '/shared/auto-backup.js';
+import { solvePow } from '/shared/pow.js';
 import { startHandleDisplay } from '/handle-display.js';
 import { linkChannelKey, sealJson, openJson, newRecoveryKey, parseRecoveryKey, sealBackup, openBackup } from '/shared/channel.js';
 import { Vault, MIN_PASSPHRASE } from '/shared/vault.js';
@@ -329,10 +330,21 @@ function request(obj) {
   });
 }
 
-async function register() {
+async function register(pow = undefined) {
   if (!db.self || !identity) return; // still opening or upgrading the vault; opened() registers
   const proof = await ownershipProof(privateOf(identity.dh), hello.relayKey, hello.nonce);
-  wsSend({ type: 'register', handle: db.handle, deviceId: db.deviceId, list: db.self.list, proof });
+  wsSend({ type: 'register', handle: db.handle, deviceId: db.deviceId, list: db.self.list, proof, ...(pow ? { pow } : {}) });
+}
+
+// A new address costs a little work (shared/pow.js); the relay says so, and how much, the first time.
+let powFor = null; // the hello it was solved for, so it is done at most once per connection
+async function registerWithWork(bits) {
+  if (powFor === hello) return false;
+  powFor = hello;
+  const here = hello;
+  const pow = await solvePow({ nonce: here.nonce, handle: db.handle, bits });
+  if (hello === here) register(pow); // not if the connection changed meanwhile
+  return true;
 }
 
 let spacesUi = null; // public/spaces.js, mounted with the other controls below
@@ -358,6 +370,8 @@ async function handle(msg) {
         request,
         inCall: () => Boolean(calls?.active),
         vault: { get: () => (db.burners ??= { records: [], byPeer: {} }), save: () => persist() },
+        accountKey: () => (db.primary ? identity?.account?.privateKey || null : null),
+        handle: () => db.handle,
         openEvent: (view) => openSeal({ box: view.box, handle: db.handle, seq: view.seq, deviceId: db.deviceId, privateKey: privateOf(identity.dh) }),
         openAudio: (view) => openSeal({
           box: view.box, handle: db.handle, seq: view.seq, deviceId: db.deviceId, privateKey: privateOf(identity.dh),
@@ -392,6 +406,8 @@ async function handle(msg) {
       account = msg;
       renderEarn();
       return;
+    case 'storage':
+      return renderStorage(msg);
     case 'cid_status':
       cidState = msg;
       if (!msg.linked && (db.cid || db.cloudAuto)) { delete db.cid; delete db.cloudAuto; persist(); }
@@ -412,6 +428,7 @@ async function handle(msg) {
       return onMailbox(msg.from, msg.payload);
     case 'error': {
       if (msg.ref && msg.toDevice) return settleCopy({ id: msg.ref, to: msg.to, toDevice: msg.toDevice }, 'failed', msg.error);
+      if (msg.error === 'proof of work needed' && Number.isInteger(msg.powBits) && await registerWithWork(msg.powBits)) return;
       if (onboardWait) {
         onboardWait.reject(new Error(msg.error === 'handle taken' ? 'That address is taken.' : msg.error));
         onboardWait = null;
@@ -1957,8 +1974,10 @@ function svgIcon(d) {
   return svg;
 }
 
+let storageAskedAt = 0;
 function renderSettings() {
   if (!db?.handle) return;
+  if (Date.now() - storageAskedAt > 30_000) { storageAskedAt = Date.now(); wsSend({ type: 'storage' }); }
   $('settings-avatar').replaceWith(Object.assign(avatarEl(db.handle, 'avatar big'), { id: 'settings-avatar' }));
   const hasPhoto = Boolean(db.profile?.data);
   $('photo-pick').textContent = hasPhoto ? 'Change photo' : 'Add photo';
@@ -3175,6 +3194,17 @@ $('cid-restore').onclick = async () => {
     $('restore-error').textContent = err.message;
   }
 };
+
+/** Settings: what the relay keeps for this account (the `storage` op), each against its cap. */
+function renderStorage(u) {
+  const of = (x) => (x?.used ? (x.max ? `${fmtSize(x.used)} of ${fmtSize(x.max)}` : fmtSize(x.used)) : 'None');
+  const rows = [['Waiting for your devices', of(u.waiting)], ['Your posts in large groups and channels', of(u.posts)]];
+  if (u.backup?.used) rows.push(['Cumulus backup', of(u.backup)]);
+  if (u.voicemail?.used) rows.push(['Voicemail', of(u.voicemail)]);
+  const tb = $('storage-status');
+  tb.replaceChildren();
+  for (const [k, v] of rows) { const tr = el('tr'); tr.append(el('th', '', k), el('td', '', v)); tb.append(tr); }
+}
 
 function renderCid() {
   const on = Boolean(cidState?.enabled ?? cidCfg.enabled);

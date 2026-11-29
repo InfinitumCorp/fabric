@@ -48,12 +48,17 @@ import { createPlus, paymentsFromEnv } from './plus.js';
 import { createSpaces } from './spaces.js';
 import { createAds } from './ads.js';
 import { MAX_UPLOAD_BYTES, TIERS } from '../shared/tiers.js';
+import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
+import { netblock, isLoopback } from './netblock.js';
+import { Buckets } from './limits.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
 const MAX_QUEUE = 1000;
 // total size of the envelopes waiting for one device (FABRIC_QUEUE_MAX_MB); 1000 full envelopes would be ~500 MB
 const MAX_QUEUE_BYTES = 100 * 1024 * 1024;
+// the same, for all devices of one account together (FABRIC_ACCOUNT_QUEUE_MAX_MB)
+const MAX_ACCOUNT_QUEUE_BYTES = 250 * 1024 * 1024;
 const MAX_OPKS = 200;
 const MAILBOX_TTL_MS = 10 * 60 * 1000;
 const QUEUE_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -117,9 +122,30 @@ function sameSecret(given, expected) {
   return timingSafeEqual(a, b);
 }
 
+/** Leading zero bits of work a new address costs (FABRIC_REGISTER_POW_BITS, default 16; 0 = none). */
+function powBitsFromEnv(env = process.env) {
+  if (env.FABRIC_REGISTER_POW_BITS === undefined || env.FABRIC_REGISTER_POW_BITS === '') return 16;
+  const n = Number(env.FABRIC_REGISTER_POW_BITS);
+  if (!Number.isInteger(n) || n < 0 || n > POW_MAX_BITS) throw new Error(`FABRIC_REGISTER_POW_BITS must be 0-${POW_MAX_BITS}`);
+  return n;
+}
+
+/** New addresses one network (/24 or /48) may make per day (FABRIC_NEW_ADDRESSES_PER_DAY, default 50; 0 = no cap). */
+function newAddressesFromEnv(env = process.env) {
+  if (env.FABRIC_NEW_ADDRESSES_PER_DAY === undefined || env.FABRIC_NEW_ADDRESSES_PER_DAY === '') return 50;
+  const n = Number(env.FABRIC_NEW_ADDRESSES_PER_DAY);
+  if (!Number.isInteger(n) || n < 0) throw new Error('FABRIC_NEW_ADDRESSES_PER_DAY must be a whole number, 0 for no cap');
+  return n;
+}
+
 function queueBytesFromEnv(env = process.env) {
   const mb = Number(env.FABRIC_QUEUE_MAX_MB);
   return Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : MAX_QUEUE_BYTES;
+}
+
+function accountQueueBytesFromEnv(env = process.env) {
+  const mb = Number(env.FABRIC_ACCOUNT_QUEUE_MAX_MB);
+  return Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : MAX_ACCOUNT_QUEUE_BYTES;
 }
 
 export async function createRelay({
@@ -134,6 +160,9 @@ export async function createRelay({
   trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
   limits = defaultLimits(),
   queueBytes = queueBytesFromEnv(),
+  accountQueueBytes = accountQueueBytesFromEnv(),
+  newAddressesPerDay = newAddressesFromEnv(),
+  registerPowBits = powBitsFromEnv(),
   heartbeatMs = HEARTBEAT_MS,
   phone = phoneFromEnv(),
   links = linksFromEnv(),
@@ -157,6 +186,8 @@ export async function createRelay({
   // plans, large groups and channels, sponsored posts (server/plus.js, spaces.js, ads.js)
   const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => { for (const w of socketsOf(h)) send(w, plus.status(h)); } });
   const entitlements = (h) => plus.entitlements(h);
+  // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
+  const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
   /** Send to every online device of these accounts; `msg` may be a function of the handle. */
   const push = (handles, msg) => {
     const want = new Set(handles);
@@ -603,6 +634,7 @@ export async function createRelay({
       for (const [id, t] of tickets) if (t.expires < now) tickets.delete(id);
       cidSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
+      newAddressNet?.sweep();
     }, 60_000),
     setInterval(() => {
       const dropped = store.expireQueues(Date.now() - QUEUE_TTL_MS);
@@ -639,7 +671,7 @@ export async function createRelay({
       }
       return mailbox;
     };
-    send(ws, { type: 'hello', relayKey: publicOnly(relayIdentity.publicJwk), nonce });
+    send(ws, { type: 'hello', relayKey: publicOnly(relayIdentity.publicJwk), nonce, ...(registerPowBits ? { powBits: registerPowBits } : {}) });
 
     const deliverQueued = () => {
       for (const env of store.queued(me.addr)) send(ws, { type: 'deliver', envelope: env });
@@ -660,8 +692,8 @@ export async function createRelay({
       if (limited(limits.sealedTarget, addr, 1, { ref: msg.ref })) return;
       // no sender fields; the relay's own clock instead of the sender's
       const envelope = { id, ts: Date.now(), sealed: { v: 1, ek: publicOnly(sealed.ek), iv: sealed.iv, ct: sealed.ct } };
-      const outcome = store.enqueue(addr, envelope, MAX_QUEUE, { maxBytes: queueBytes });
-      if (outcome === 'full') return fail('recipient queue full');
+      const outcome = store.enqueue(addr, envelope, MAX_QUEUE, { maxBytes: queueBytes, accountMaxBytes: accountQueueBytes });
+      if (outcome === 'full' || outcome === 'account full') return fail('recipient queue full');
       const target = online.get(addr);
       if (outcome === 'queued' && target) send(target, { type: 'deliver', envelope });
       return send(ws, { type: 'sealed_ack', ref: msg.ref, queued: !target });
@@ -775,9 +807,20 @@ export async function createRelay({
         // with FABRIC_CID_REQUIRED=1 a new address needs a CID that has none yet (sybil resistance)
         const needsCid = !existing && cidSvc && cid.required;
         if (needsCid && (!cidProof || store.cidHandle(cidProof.key))) return fail('Sign in with Cumulus://ID first.');
+        // otherwise a new address costs a little work (shared/pow.js), unless a CID that has none yet backs it
+        const cidBacked = Boolean(cidSvc && cidProof && !store.cidHandle(cidProof.key));
+        if (!existing && registerPowBits && !cidBacked
+          && !(await checkPow({ nonce, handle, counter: msg.pow, bits: registerPowBits }))) {
+          return fail('proof of work needed', { powBits: registerPowBits });
+        }
         let expected;
         try { expected = await ownershipProof(relayIdentity.privateJwk, dev.dh, nonce); } catch { return fail('bad key'); }
         if (typeof proof !== 'string' || !timingSafeEqualB64(proof, expected)) return fail('proof failed');
+        // checked last, so failed attempts don't use it up; a CID that has no address yet is scarce enough
+        if (!existing && !cidBacked && newAddressNet && !isLoopback(ip)) {
+          const wait = newAddressNet.take(netblock(ip));
+          if (wait) return fail('too many new addresses from this network today; try again later', { retryAfter: wait });
+        }
 
         if (!existing || payload.version > existing.payload.version) applyList(handle, list);
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
@@ -816,8 +859,8 @@ export async function createRelay({
           };
           const addr = deviceAddr(e.to, e.toDevice);
           // stored (and committed) before anything is acknowledged; removed when the device acks it
-          const outcome = store.enqueue(addr, envelope, MAX_QUEUE, { maxBytes: queueBytes });
-          if (outcome === 'full') return send(ws, { type: 'error', error: 'recipient queue full', ...ref });
+          const outcome = store.enqueue(addr, envelope, MAX_QUEUE, { maxBytes: queueBytes, accountMaxBytes: accountQueueBytes });
+          if (outcome === 'full' || outcome === 'account full') return send(ws, { type: 'error', error: 'recipient queue full', ...ref });
           const target = online.get(addr);
           if (outcome === 'queued') {
             if (target) send(target, { type: 'deliver', envelope });
@@ -921,6 +964,18 @@ export async function createRelay({
           if (!cidSvc) return fail('Cumulus://ID is not set up on this relay');
           if (!store.cidOf(me.handle)) return fail('Link a Cumulus://ID first.');
           return send(ws, { type: 'cid_backup_ticket', ref: msg.ref, ticket: newTicket('up', me.handle), maxBytes: MAX_BACKUP_BYTES });
+        }
+        case 'storage': {
+          // what the relay keeps for this account, against each cap
+          if (limited(limits.misc, me.addr)) return;
+          const u = store.storageUsage(me.handle);
+          return send(ws, {
+            type: 'storage', ref: msg.ref,
+            waiting: { used: u.waiting, max: accountQueueBytes },
+            posts: { used: spaces.postBytes(me.handle), max: entitlements(me.handle).storageBytes ?? TIERS.free.storageBytes },
+            backup: { used: u.backup, max: MAX_BACKUP_BYTES },
+            voicemail: { used: u.voicemail },
+          });
         }
         case 'account':
           if (limited(limits.misc, me.addr)) return;

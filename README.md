@@ -197,6 +197,11 @@ In the Phone tab, each one-tap action does one thing:
 - The **From** list on the dialer shows, and sets, which number each conversation uses. Someone who reached you on a
   burner gets answered from that burner.
 - Labels are only on your devices.
+- **Burn all burner numbers** burns every one at once, from any of your devices.
+- **Emergency burn code** (primary device only) is for a lost or taken phone. It is 32 letters and digits, shown once. With your handle, it burns every burner number from any browser at `/burn.html`, without signing in.
+  - The relay keeps only a hash of the code. It accepts that hash only in a message signed by the account key, so a linked device or a stolen session can't set a code of its own.
+  - The code works once. A wrong handle and a wrong code get the same answer.
+  - Tries are limited to 5 an hour per address and 10 a day per account.
 
 When a bundle runs out, the relay burns the lines it no longer covers.
 
@@ -468,6 +473,7 @@ Two plans, enforced by the relay (`shared/tiers.js`, `server/plus.js`):
 | | FabriC++ (free) | FabriC++ Plus |
 |---|---|---|
 | Post size in large groups and channels | 1 MB | 8 MB |
+| Storage for your posts there (all together; deleting a post frees its space) | 1 GB | 20 GB |
 | Devices on one account | 5 | 10 |
 | Members in a large group you own | 1,000 | 20,000 |
 | Channels you own | 10 | 100 |
@@ -529,7 +535,10 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
 | `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy). |
+| `FABRIC_REGISTER_POW_BITS` | Work a new address costs (`shared/pow.js`): leading zero bits of SHA-256 over the connection's nonce, the handle and a counter. Default 16 (about 65,000 hashes, under a second in a browser); 0 turns it off; at most 28. Signing in to an existing address, or registering with a Cumulus://ID that has no address yet, costs nothing. |
+| `FABRIC_NEW_ADDRESSES_PER_DAY` | How many new addresses one network may make per day (default 50, refilled evenly; `0` = no cap). Set it with mobile carrier NAT in mind: many phones can share one address. A network is an IPv4 /24 or an IPv6 /48, so moving across neighbouring addresses doesn't help. Signing back in, and new addresses backed by a Cumulus://ID that has none yet, don't count. Loopback is exempt, so behind a proxy it only works with `FABRIC_TRUST_PROXY=1`. Counts are in memory and reset when the relay restarts. |
 | `FABRIC_QUEUE_MAX_MB` | Most megabytes of undelivered envelopes kept for one device (default 100; also at most 1,000 envelopes). Past that, senders get `recipient queue full` until the device comes online and acknowledges. |
+| `FABRIC_ACCOUNT_QUEUE_MAX_MB` | Most megabytes of undelivered envelopes kept for all devices of one account together (default 250), so adding devices doesn't multiply the per-device cap. Past that, senders get `recipient queue full`. Settings → Storage on the relay shows each account what the relay keeps for it. |
 | `FABRIC_ICE_SERVERS` | STUN/TURN list for calls (see above). |
 | `FABRIC_SFU`, `FABRIC_SFU_PUBLIC_IP`, `FABRIC_SFU_PORTS` | Large-call media server (see Large calls). |
 | `FABRIC_SFU_NODES`, `FABRIC_SFU_NODE_SECRET`, `FABRIC_SFU_NODE_CAP` | Separate SFU media nodes (see Several SFU nodes per room). |
@@ -669,8 +678,8 @@ Current status and the open question about this branch versus the Matrix build o
 4. **$FAB on Solana**: SPL token, payouts to FIRM Wallet, settlement hashes anchored on Firmament.
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: approved-buyer licensing, aggregation with k-anonymity or differential privacy before any sale.
-7. **Relay scale & privacy**: sybil resistance for handle registration, several relay processes sharing one database (Postgres), and per-account storage quotas.
-8. **Burner numbers, further**: real checkout and billing (Stripe or the Infinitum plan) wired to `/api/phone/bundles`, buying pool numbers from Twilio automatically when the pool runs low, a signed remote "burn all" for a lost device, and numbers outside +1.
+7. **Relay scale & privacy**: stronger sybil resistance than the registration work, the per-network cap on new addresses and `FABRIC_CID_REQUIRED` already give, and several relay processes sharing one database (Postgres). Per-account storage caps are built: posts in large groups and channels by plan, and envelopes waiting for all of an account's devices together (`FABRIC_ACCOUNT_QUEUE_MAX_MB`).
+8. **Burner numbers, further**: real checkout and billing (Stripe or the Infinitum plan) wired to `/api/phone/bundles`, buying pool numbers from Twilio automatically when the pool runs low, and numbers outside +1.
 
 ## Repository layout: two client lines
 

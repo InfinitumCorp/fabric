@@ -412,7 +412,7 @@ export async function createRelay({
       if (url.pathname === '/api/purposes') return json(200, PURPOSES);
       // TURN logins are only handed out over a signed-in socket ('ice'), never here
       if (url.pathname === '/api/models') return json(200, { available: Boolean(modelProxy) });
-      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), turn: Boolean(turn) });
+      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), turn: Boolean(turn) });
       if (url.pathname === '/api/bots/info') {
         const h = normalizeHandle(url.searchParams.get('handle') || '');
         if (!isValidHandle(h)) return json(400, { error: 'bad handle' });
@@ -947,7 +947,7 @@ export async function createRelay({
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;
           const servers = turn ? [...iceServers, turnCredentials(turn)] : iceServers;
-          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc) });
+          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}) });
         }
         case 'cid_status':
           if (limited(limits.misc, me.addr)) return;

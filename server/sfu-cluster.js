@@ -8,6 +8,13 @@
 //   FABRIC_SFU_NODES=wss://sfu1.example.com:8800,wss://sfu2.example.com:8800
 //   FABRIC_SFU_NODE_SECRET=<the same on the relay and every node>
 //   FABRIC_SFU_NODE_CAP=25
+//
+// Regions: a node may carry a label (`eu=wss://sfu1…`). A device joining a large call sends its time
+// zone (`Europe/Moscow`, nothing else, never stored), which FABRIC_SFU_REGION_ZONES maps to a region
+// (default: eu = Europe/ and Africa/, us = America/, asia = Asia/, Australia/ and Pacific/). The
+// newcomer goes to a node in its region: one already hosting the room if it has room, else a fresh
+// one there linked to the others, so people far apart each talk to a node near them and only the
+// node-to-node link crosses the distance.
 
 import WebSocket from 'ws';
 import { nodeToken } from './sfu-link.js';
@@ -15,19 +22,51 @@ import { ROOM_RE, MAX_ROOM } from './sfu.js';
 
 const REQUEST_MS = 20_000;
 
+export const REGION_RE = /^[a-z0-9-]{1,16}$/;
+export const DEFAULT_ZONES = { eu: ['Europe/', 'Africa/'], us: ['America/'], asia: ['Asia/', 'Australia/', 'Pacific/'] };
+
+/** 'eu:Europe/,Africa/;us:America/' -> { eu: ['Europe/', 'Africa/'], us: ['America/'] } */
+export function parseZones(text) {
+  const out = {};
+  for (const part of String(text).split(';').map((s) => s.trim()).filter(Boolean)) {
+    const [region, list = ''] = part.split(':');
+    if (!REGION_RE.test(region.trim())) throw new Error(`FABRIC_SFU_REGION_ZONES: bad region "${region}"`);
+    out[region.trim()] = list.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return out;
+}
+
+/** The region a time zone falls in: the longest matching prefix wins; null when none does. */
+export function regionOfZone(tz, zones) {
+  if (typeof tz !== 'string' || tz.length > 64) return null;
+  let best = null, len = -1;
+  for (const [region, prefixes] of Object.entries(zones)) {
+    for (const p of prefixes) if (tz.startsWith(p) && p.length > len) { best = region; len = p.length; }
+  }
+  return best;
+}
+
 export function clusterFromEnv(env = process.env) {
-  const urls = (env.FABRIC_SFU_NODES || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!urls.length) return null;
-  for (const u of urls) if (!/^wss?:\/\/[^\s/]+\/?$/.test(u)) throw new Error(`FABRIC_SFU_NODES: not a ws:// or wss:// origin: ${u}`);
+  const entries = (env.FABRIC_SFU_NODES || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!entries.length) return null;
+  const urls = [], regions = [];
+  for (const e of entries) {
+    const m = /^(?:([a-z0-9-]{1,16})=)?(wss?:\/\/[^\s/]+\/?)$/.exec(e);
+    if (!m) throw new Error(`FABRIC_SFU_NODES: not a ws:// or wss:// origin (optionally region=…): ${e}`);
+    regions.push(m[1] || null);
+    urls.push(m[2]);
+  }
   const secret = env.FABRIC_SFU_NODE_SECRET || '';
   if (secret.length < 16) throw new Error('FABRIC_SFU_NODES needs FABRIC_SFU_NODE_SECRET (16+ characters)');
   const cap = Number(env.FABRIC_SFU_NODE_CAP || 25);
   if (!Number.isInteger(cap) || cap < 1) throw new Error('FABRIC_SFU_NODE_CAP must be a positive whole number');
-  return { urls: urls.map((u) => u.replace(/\/$/, '')), secret, cap };
+  const zones = env.FABRIC_SFU_REGION_ZONES ? parseZones(env.FABRIC_SFU_REGION_ZONES) : DEFAULT_ZONES;
+  return { urls: urls.map((u) => u.replace(/\/$/, '')), regions, zones, secret, cap };
 }
 
-export function createSfuCluster({ urls, secret, cap = 25, maxRoom = MAX_ROOM, send, log = () => {} }) {
-  const nodes = urls.map((url) => ({ url, ws: null, up: false, seq: 0, waiting: new Map(), retry: 1000, timer: null }));
+export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, secret, cap = 25, maxRoom = MAX_ROOM, send, log = () => {} }) {
+  const nodes = urls.map((url, i) => ({ url, region: regions[i] || null, ws: null, up: false, seq: 0, waiting: new Map(), retry: 1000, timer: null }));
+  const regional = nodes.some((n) => n.region);
   const memberNode = new Map(); // addr → node
   const memberRoom = new Map(); // addr → room
   const rooms = new Map();      // room → Map(node → members there)
@@ -95,14 +134,19 @@ export function createSfuCluster({ urls, secret, cap = 25, maxRoom = MAX_ROOM, s
     if (n && room) setCount(room, n, Math.max(0, count(room, n) - 1));
   }
 
-  /** The node for a newcomer to `room`, and the nodes it has to be linked to. */
-  function place(room) {
+  /**
+   * The node for a newcomer to `room`, and the nodes it has to be linked to. With a `region`, nodes
+   * there come first: a hosting node in the region if one has room, else a fresh node in the region
+   * (linked to the rest) before a hosting node elsewhere.
+   */
+  function place(room, region = null) {
     const up = nodes.filter((n) => n.up);
     if (!up.length) return null;
+    const far = (n) => (region && n.region !== region ? 1 : 0);
     const hosting = up.filter((n) => count(room, n) > 0);
-    const fit = hosting.filter((n) => count(room, n) < cap).sort((a, b) => count(room, b) - count(room, a));
-    if (fit.length) return { node: fit[0], linkTo: [] };
-    const fresh = up.filter((n) => count(room, n) === 0).sort((a, b) => load(a) - load(b));
+    const fit = hosting.filter((n) => count(room, n) < cap).sort((a, b) => far(a) - far(b) || count(room, b) - count(room, a));
+    const fresh = up.filter((n) => count(room, n) === 0).sort((a, b) => far(a) - far(b) || load(a) - load(b));
+    if (fit.length && (!fresh.length || far(fit[0]) <= far(fresh[0]))) return { node: fit[0], linkTo: [] };
     if (!fresh.length) return { node: hosting.sort((a, b) => count(room, a) - count(room, b))[0], linkTo: [] }; // every node is full: overfill the emptiest
     return { node: fresh[0], linkTo: hosting };
   }
@@ -113,7 +157,7 @@ export function createSfuCluster({ urls, secret, cap = 25, maxRoom = MAX_ROOM, s
     const prev = memberNode.get(addr);
     if (prev) { tell(prev, { t: 'gone', addr }); forget(addr); } // a rejoin starts clean, maybe elsewhere
     if (total(room) >= maxRoom) return 'room full';
-    const where = place(room);
+    const where = place(room, regional ? regionOfZone(msg.tz, zones) : null);
     if (!where) return 'large calls are not available right now';
     const { node, linkTo } = where;
     for (const other of linkTo) {
@@ -123,7 +167,8 @@ export function createSfuCluster({ urls, secret, cap = 25, maxRoom = MAX_ROOM, s
     memberNode.set(addr, node);
     memberRoom.set(addr, room);
     setCount(room, node, count(room, node) + 1);
-    const r = await request(node, { t: 'ws', addr, msg });
+    const { tz, ...forNode } = msg; // the time zone only picks the node; the node never sees it
+    const r = await request(node, { t: 'ws', addr, msg: forNode });
     if (typeof r === 'string' && memberNode.get(addr) === node) forget(addr);
     return r;
   }
@@ -151,6 +196,8 @@ export function createSfuCluster({ urls, secret, cap = 25, maxRoom = MAX_ROOM, s
     },
     /** Which node each member is on (for tests and diagnostics). */
     nodeOf: (addr) => memberNode.get(addr)?.url ?? null,
+    /** Whether nodes carry regions, so devices should send their time zone with sfu_join. */
+    regional,
     stats: () => ({ rooms: rooms.size, members: memberNode.size, nodes: nodes.map((n) => ({ url: n.url, up: n.up, members: load(n) })) }),
     close() {
       closed = true;

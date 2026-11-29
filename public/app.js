@@ -1210,7 +1210,7 @@ function renderContacts() {
       : 'No chats yet. Type an address like +alex above and press +.';
     ul.append(el('li', 'contacts-empty', hint));
   }
-  spacesUi?.chatListAd(ul); // free plan: one sponsored row, labelled
+  spacesUi?.renderStatusAd(ul); // free plan: one sponsored card under the status strip, labelled
   renderSearchHits(q);
 }
 const searchQuery = () => ($('add-handle')?.value || '').trim().toLowerCase().replace(/^[+]/, '@').replace(/^@$/, '');

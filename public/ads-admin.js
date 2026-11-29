@@ -54,7 +54,7 @@ async function load() {
   for (const c of list) {
     const tr = el('tr');
     const name = el('td'); name.append(el('strong', '', c.name), el('div', 'muted small', `${c.advertiser} · ${c.headline}`));
-    const place = c.placement === 'chatlist' ? 'Chat list' : `Channels${c.topics.length ? `: ${c.topics.join(', ')}` : ' (any topic)'}`;
+    const place = c.placement === 'status' ? 'Status/Updates' : `Channels${c.topics.length ? `: ${c.topics.join(', ')}` : ' (any topic)'}`;
     const act = el('td');
     const toggle = el('button', 'ghost small', c.status === 'active' ? 'Pause' : 'Start');
     toggle.type = 'button';

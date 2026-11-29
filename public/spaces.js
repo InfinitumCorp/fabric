@@ -54,7 +54,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   let openSid = null;       // the space on screen
   let posts = [];           // posts of the open space
   let plan = null;          // plus_status from the relay
-  let chatAd = null; let chatAdAt = 0; let chatAdHidden = false;
+  let statusAd = null; let statusAdAt = 0; let statusAdHidden = false;
   const keysOf = (sid) => ((vault.get().spaceKeys ??= {})[sid] ??= {});
   const keyFor = (sid, e) => keysOf(sid)[e];
   const saveKey = (sid, e, k) => { keysOf(sid)[e] = k; vault.save(); };
@@ -705,7 +705,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   function renderPlus() {
     const p = plan?.plan || { ...TIERS.free, tier: 'free' };
     $('pl-current').textContent = p.tier === 'plus' ? 'You have FabriC++ Plus' : 'You are on the free plan';
-    $('pl-until').textContent = p.expiresAt ? `Until ${new Date(p.expiresAt).toLocaleDateString()}${p.source === 'stub' ? ' · test activation, no payment' : p.source === 'stripe-test' ? ' · Stripe test mode' : ''}` : 'Free, with one sponsored slot in your chat list.';
+    $('pl-until').textContent = p.expiresAt ? `Until ${new Date(p.expiresAt).toLocaleDateString()}${p.source === 'stub' ? ' · test activation, no payment' : p.source === 'stripe-test' ? ' · Stripe test mode' : ''}` : 'Free, with one sponsored slot in Status/Updates.';
     const rows = $('pl-rows'); rows.replaceChildren();
     for (const [label, f, pl] of compareRows((n) => `${Math.round(n / MB)} MB`)) {
       const tr = el('tr'); tr.append(el('th', '', label), el('td', p.tier === 'free' ? 'cur' : '', f), el('td', p.tier === 'plus' ? 'cur' : '', pl)); rows.append(tr);
@@ -740,22 +740,25 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     }
   }
 
-  // ---------- sponsored slot in the chat list (free plan only) ----------
-  async function loadChatAd() {
-    if (!plan?.plan?.ads || chatAdHidden) { chatAd = null; return; }
-    if (Date.now() - chatAdAt < 30 * 60_000) return;
-    chatAdAt = Date.now();
-    try { chatAd = (await request({ type: 'ads_fetch', placement: 'chatlist' })).ad; } catch { chatAd = null; }
-    const ul = $('contacts'); if (ul) chatListAd(ul);
+  // ---------- sponsored slot in Status/Updates (free plan only) ----------
+  async function loadStatusAd() {
+    if (!plan?.plan?.ads || statusAdHidden) { statusAd = null; return; }
+    if (Date.now() - statusAdAt < 30 * 60_000) return;
+    statusAdAt = Date.now();
+    try { statusAd = (await request({ type: 'ads_fetch', placement: 'status' })).ad; } catch { statusAd = null; }
+    const ul = $('contacts'); if (ul) renderStatusAd(ul);
   }
-  function chatListAd(ul) {
+  // WhatsApp keeps sponsored posts out of the chats: the card sits right under
+  // the status strip (the Updates area), never between or inside conversations.
+  // While searching or in the archived/locked lists there is no strip, and so no ad.
+  function renderStatusAd(ul) {
     ul.querySelector('.sp-ad')?.remove();
-    if (!chatAd || chatAdHidden || !plan?.plan?.ads) return;
-    const li = adEl(chatAd, () => { chatAdHidden = true; ul.querySelector('.sp-ad')?.remove(); });
+    if (!statusAd || statusAdHidden || !plan?.plan?.ads) return;
+    const stripRow = ul.querySelector('.st-strip-row');
+    if (!stripRow) return;
+    const li = adEl(statusAd, () => { statusAdHidden = true; ul.querySelector('.sp-ad')?.remove(); });
     li.classList.add('sp-ad-list');
-    const rows = [...ul.children].filter((c) => !c.classList.contains('archived-row'));
-    const at = rows[Math.min(2, rows.length - 1)];
-    if (at) at.after(li); else ul.append(li);
+    stripRow.after(li);
   }
 
   // ---------- relay events ----------
@@ -763,7 +766,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     switch (msg.type) {
       case 'plus_status':
         plan = msg; renderPlus();
-        if (!plan.plan.ads) { chatAd = null; $('contacts')?.querySelector('.sp-ad')?.remove(); } else loadChatAd();
+        if (!plan.plan.ads) { statusAd = null; $('contacts')?.querySelector('.sp-ad')?.remove(); } else loadStatusAd();
         return true;
       case 'space_post': {
         const s = spaces.find((x) => x.id === msg.post.sid);
@@ -824,7 +827,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
 
   return {
-    connected, onRelay, onKey, chatListAd, show, openCreate,
+    connected, onRelay, onKey, renderStatusAd, show, openCreate,
     retranslate() { if (openSid) renderPosts(); },
     onShow(name) { if (name === 'spaces') refresh(); if (name === 'plus') { renderPlus(); request({ type: 'plus_status' }).then((p) => { plan = p; renderPlus(); }).catch(() => {}); } },
   };

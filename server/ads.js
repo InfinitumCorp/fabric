@@ -1,7 +1,7 @@
 // Sponsored posts: contextual only, first-party, no ad network.
 //
 // What an ad may be chosen by:
-//   chat list slot      nothing about the person: every free-plan account is eligible alike.
+//   Status/Updates slot nothing about the person: every free-plan account is eligible alike.
 //   public channels     the channel's topic (set by its owner) — the page, not the reader.
 // What it is never chosen by: message content (the relay can't read it), contacts, groups,
 // private spaces (no ads there at all), activity in other apps, device identifiers.
@@ -14,7 +14,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { TOPICS } from '../shared/spaces.js';
 
-export const PLACEMENTS = ['chatlist', 'channel'];
+// WhatsApp keeps ads out of the chat list: they live in Status/Updates and public channels only.
+// 'chatlist' was this product's earlier name for the same everyone-alike slot; old campaign rows
+// are migrated below so a relay that ran the earlier build keeps serving them in the new place.
+export const PLACEMENTS = ['status', 'channel'];
 export const DAILY_PER_ACCOUNT = 8; // all sponsored posts together, per account per day
 const day = (t) => new Date(t).toISOString().slice(0, 10);
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, '').trim().slice(0, n);
@@ -30,6 +33,7 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS ad_caps (day TEXT NOT NULL, viewer TEXT NOT NULL, campaign TEXT NOT NULL, n INTEGER NOT NULL, clicked INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, viewer, campaign));
 `);
+  db.exec(`UPDATE ad_campaigns SET placement = 'status' WHERE placement = 'chatlist'`);
   const q = (sql) => db.prepare(sql);
   const viewer = (handle, d) => createHash('sha256').update(`${secret}|ads|${d}|${handle}`).digest('base64url').slice(0, 22);
   const row = (id) => q('SELECT * FROM ad_campaigns WHERE id = ?').get(String(id));
@@ -54,7 +58,7 @@ CREATE TABLE IF NOT EXISTS ad_caps (day TEXT NOT NULL, viewer TEXT NOT NULL, cam
     v.url = u.toString();
     if (!PLACEMENTS.includes(v.placement)) throw err(`placement: ${PLACEMENTS.join(' or ')}`);
     if (v.topics.some((t) => !TOPICS.includes(t))) throw err(`topics from: ${TOPICS.join(', ')}`);
-    if (v.placement === 'chatlist' && v.topics.length) throw err('the chat list slot has no topics: it is the same for everyone');
+    if (v.placement === 'status' && v.topics.length) throw err('the status slot has no topics: it is the same for everyone');
     if (!['active', 'paused', 'ended'].includes(v.status)) throw err('status: active, paused or ended');
     for (const k of ['startsAt', 'endsAt', 'maxImpressions']) if (v[k] !== null && !(Number.isFinite(v[k]) && v[k] > 0)) throw err(`${k}: a positive number or null`);
     if (!(Number.isInteger(v.freqCap) && v.freqCap >= 1 && v.freqCap <= 10)) throw err('freqCap: 1 to 10 per person per day');
@@ -105,7 +109,7 @@ CREATE TABLE IF NOT EXISTS ad_caps (day TEXT NOT NULL, viewer TEXT NOT NULL, cam
         AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at > ?)
         AND (max_impressions IS NULL OR impressions < max_impressions)`).all(placement, t, t)
       .filter((c) => (seen[c.id] || 0) < c.freq_cap)
-      .filter((c) => placement === 'chatlist' || JSON.parse(c.topics).length === 0 || JSON.parse(c.topics).includes(topic));
+      .filter((c) => placement === 'status' || JSON.parse(c.topics).length === 0 || JSON.parse(c.topics).includes(topic));
     if (!eligible.length) return { ad: null, reason: 'none eligible' };
     // least-shown first, so a small campaign isn't starved by a large one
     eligible.sort((a, b) => a.impressions - b.impressions || (a.id < b.id ? -1 : 1));
@@ -115,8 +119,8 @@ CREATE TABLE IF NOT EXISTS ad_caps (day TEXT NOT NULL, viewer TEXT NOT NULL, cam
       q('INSERT INTO ad_caps (day, viewer, campaign, n) VALUES (?, ?, ?, 1) ON CONFLICT (day, viewer, campaign) DO UPDATE SET n = n + 1').run(d, v, c.id);
     });
     const topics = JSON.parse(c.topics);
-    const why = placement === 'chatlist'
-      ? ['You are on the free plan, which has one sponsored slot in the chat list.', 'Every free account can see this ad; nothing about you picked it.']
+    const why = placement === 'status'
+      ? ['You are on the free plan, which has one sponsored slot in Status/Updates.', 'Every free account can see this ad; nothing about you picked it.']
       : [`This is a public channel about ${topic || 'any topic'}${topics.length ? `, and the advertiser chose ${topics.join(', ')}` : ''}.`, `Sponsored posts here depend on the channel (“${channel}”), not on you.`];
     return {
       ad: {

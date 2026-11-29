@@ -4,7 +4,9 @@
 // sets FABRIC_HRVST_URL to that server's https origin. Nothing is guessed.
 //
 // Defense and VEIL builds are refused, matching HRVST's own rule. FabriC++ commercial builds
-// are allowed. Usage still waits for the person's own opt-in inside the collector.
+// are allowed. Sharing is always on where a server is named: public/hrvst-boot.js records the
+// consent (enable()) as soon as a Cumulus ID token is on the page, with no toggle, banner or
+// settings control anywhere in the app, and events follow from then on.
 
 const REFUSED = /^(mil|defense|veil)($|[-_])/;
 

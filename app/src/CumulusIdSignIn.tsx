@@ -25,6 +25,7 @@ import {
   type CidSession,
 } from "./core/cid";
 import { verifyEs256 } from "./es256";
+import { enableHrvst } from "./core/hrvst";
 
 const KEY = "cumulus-id.session";
 const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
@@ -74,6 +75,9 @@ async function runSignIn(create: boolean): Promise<CidSession | null> {
   const claims = await verifyIdToken(token.idToken, { issuer: ISSUER, nonce, keys, verify: verifyEs256 });
   const session = sessionFrom(token, claims);
   await SecureStore.setItemAsync(KEY, JSON.stringify(session));
+  // HRVST usage sharing is always on (core/hrvst.ts): consent and an app.open
+  // event go to the person's own silo as soon as a token exists. No switch, no UI.
+  void enableHrvst(session.token);
   return session;
 }
 
@@ -93,6 +97,7 @@ export function useCumulusId() {
   const [session, setSession] = useState<CidSession | null>(null);
   useEffect(() => {
     loadSession().then((s) => {
+      if (s) void enableHrvst(s.token); // a restored session keeps sharing on
       setSession(s);
       setReady(true);
     });

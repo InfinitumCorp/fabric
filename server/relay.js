@@ -240,12 +240,11 @@ export async function createRelay({
   const mailboxes = new Map(); // id -> { ws, expires }
   const socketsPerIp = new Map();
   let cidSvc = null; // made once the port is known (the redirect address includes it)
-  const tickets = new Map(); // backup upload/download tickets: id -> { kind, handle, expires }
-  const newTicket = (kind, handle) => { const id = randomId(); tickets.set(id, { kind, handle, expires: Date.now() + TICKET_TTL_MS }); return id; };
+  // backup upload/download tickets, in the database so any relay process can take them (one use)
+  const newTicket = (kind, handle) => { const id = randomId(); store.putTicket(id, kind, handle, Date.now() + TICKET_TTL_MS); return id; };
   const takeTicket = (id, kind) => {
-    const t = typeof id === 'string' && tickets.get(id);
+    const t = typeof id === 'string' && id ? store.takeTicket(id) : null;
     if (!t || t.kind !== kind || t.expires < Date.now()) return null;
-    tickets.delete(id); // one use
     return t;
   };
 
@@ -443,6 +442,10 @@ export async function createRelay({
       let n = 0;
       if (isMsg) for (const a of addrs(b.to)) { const w = online.get(a); if (w) { send(w, b.msg); n++; } }
       if (isMsg && Array.isArray(b.handles)) localPush(addrs(b.handles), b.msg);
+      if (isMsg && typeof b.mailbox === 'string') {
+        const m = mailboxes.get(b.mailbox);
+        if (m && m.expires >= Date.now()) { send(m.ws, b.msg); n++; }
+      }
       if (typeof b?.close === 'string' && [4000, 4001].includes(b.code)) {
         const w = online.get(b.close);
         if (w) { online.delete(b.close); w.close(b.code, b.code === 4001 ? 'device removed' : 'signed in elsewhere'); n++; }
@@ -697,7 +700,7 @@ export async function createRelay({
     setInterval(() => {
       const now = Date.now();
       for (const [id, m] of mailboxes) if (m.expires < now) mailboxes.delete(id);
-      for (const [id, t] of tickets) if (t.expires < now) tickets.delete(id);
+      store.sweepTickets(now);
       cidSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
       newAddressNet?.sweep();
@@ -842,10 +845,13 @@ export async function createRelay({
           return list ? send(ws, { type: 'directory', handle: msg.handle, list, ref: msg.ref }) : fail('unknown handle');
         }
         if (msg.type === 'mailbox_open') return send(ws, { type: 'mailbox_id', id: openMailbox(), ref: msg.ref });
-        const target = typeof msg.to === 'string' && mailboxes.get(msg.to);
-        if (!target || target.expires < Date.now()) return fail('link code expired');
+        if (typeof msg.to !== 'string') return fail('link code expired');
         if (!msg.payload || typeof msg.payload !== 'object') return fail('bad payload');
-        send(target.ws, { type: 'mailbox', from: openMailbox(), payload: msg.payload });
+        const target = mailboxes.get(msg.to);
+        const out = { type: 'mailbox', from: openMailbox(), payload: msg.payload };
+        if (target && target.expires >= Date.now()) send(target.ws, out);
+        // the other device may be connected to another relay process on this database
+        else if (!(peerSvc && !target && await peerSvc.toMailbox(msg.to, out))) return fail('link code expired');
         return send(ws, { type: 'mailbox_sent', ref: msg.ref });
       }
 

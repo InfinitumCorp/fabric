@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS burn_codes (handle TEXT PRIMARY KEY, hash TEXT NOT NU
 CREATE INDEX IF NOT EXISTS burner_bundles_handle ON burner_bundles (handle);
 CREATE TABLE IF NOT EXISTS cid_links (key TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, linked_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_backups (handle TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tickets (id_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, handle TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_links (number_mac TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, verified_at INTEGER NOT NULL, discoverable INTEGER NOT NULL DEFAULT 0);
 `;
 
@@ -224,6 +225,11 @@ export function openStore(file = null, { importJson = null } = {}) {
     },
     ack: (addr, id) => st.ack.run(addr, id).changes,
     expireQueues: (before) => st.expire.run(before).changes,
+    // ----- backup upload/download tickets: one use, shared by every relay process on this database -----
+    putTicket: (id, kind, handle, expires) => db.prepare('INSERT INTO tickets (id_hash, kind, handle, expires) VALUES (?, ?, ?, ?)').run(createHash('sha256').update(id).digest('hex'), kind, handle, expires),
+    /** Removes it as it reads it, so two processes can't both use one ticket. */
+    takeTicket: (id) => db.prepare('DELETE FROM tickets WHERE id_hash = ? RETURNING kind, handle, expires').get(createHash('sha256').update(String(id)).digest('hex')) || null,
+    sweepTickets: (now = Date.now()) => db.prepare('DELETE FROM tickets WHERE expires < ?').run(now).changes,
 
     // ----- economy -----
     getConsent: (handle) => parse(st.getConsent.get(handle), 'consent'),

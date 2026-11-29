@@ -9,9 +9,10 @@
 // x-fabric-peer header. Keep these addresses private (loopback or a private network): the bodies
 // are envelopes and pushes the relay already sees (ciphertext for messages), never keys.
 //
-// What stays per process: live calls (SFU), device-link mailboxes, backup tickets, Cumulus://ID
-// sign-ins and rate limits. Put the processes behind a load balancer with sticky sessions (by
-// client IP), and expect each process to apply the limits on its own.
+// Device-link mailboxes reach across peers too, and backup tickets live in the database.
+// What stays per process: live calls (SFU), Cumulus://ID sign-ins and rate limits. Put the
+// processes behind a load balancer with sticky sessions (by client IP), and expect each process
+// to apply the limits on its own.
 
 const PATH = '/internal/peer';
 const TIMEOUT_MS = 2000;
@@ -46,10 +47,12 @@ export function createPeers({ urls, secret, fetchImpl = globalThis.fetch, log = 
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return Number((await r.json())?.here) || 0;
       } catch (e) {
         if (failures++ % 100 === 0) log(`[peers] ${u} unreachable: ${e.message}`);
+        return 0;
       }
-    }));
+    })).then((ns) => ns.reduce((a, b) => a + b, 0));
   }
   return {
     path: PATH,
@@ -59,5 +62,7 @@ export function createPeers({ urls, secret, fetchImpl = globalThis.fetch, log = 
     toAccounts: (handles, msg) => tell({ handles, msg }),
     /** Close a peer's socket for this device ("signed in elsewhere", 4000) or ("device removed", 4001). */
     close: (addr, code, reason) => tell({ close: addr, code, reason }),
+    /** Hand `msg` to a device-link mailbox open on a peer; resolves true if one had it. */
+    toMailbox: async (id, msg) => (await tell({ mailbox: id, msg })) > 0,
   };
 }

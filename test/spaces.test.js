@@ -266,9 +266,10 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
     method, body: body && JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {},
   });
   assert.equal((await api('/api/ads/campaigns', null, 'GET', null)).status, 403, 'operator only');
-  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'http://plain.example', placement: 'chatlist' })).status, 400, 'https only');
-  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'chatlist', topics: ['tech'] })).status, 400, 'no targeting in the chat list');
-  const list = await (await api('/api/ads/campaigns', { name: 'Notebooks', advertiser: 'Paper Co', headline: 'Paper that lasts', body: 'Made slowly.', url: 'https://paper.example/', placement: 'chatlist', status: 'active', freqCap: 2 })).json();
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'http://plain.example', placement: 'status' })).status, 400, 'https only');
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'status', topics: ['tech'] })).status, 400, 'no targeting in the status slot');
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'chatlist' })).status, 400, 'ads stay out of the chat list');
+  const list = await (await api('/api/ads/campaigns', { name: 'Notebooks', advertiser: 'Paper Co', headline: 'Paper that lasts', body: 'Made slowly.', url: 'https://paper.example/', placement: 'status', status: 'active', freqCap: 2 })).json();
   const tech = await (await api('/api/ads/campaigns', { name: 'Keyboards', advertiser: 'Keys Inc', headline: 'Quiet keys', url: 'https://keys.example/', placement: 'channel', topics: ['tech'], status: 'active' })).json();
   await api('/api/ads/campaigns', { name: 'Recipes', advertiser: 'Cook', headline: 'Soup', url: 'https://cook.example/', placement: 'channel', topics: ['food'], status: 'active' });
 
@@ -276,15 +277,15 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
   const a = await signIn(relay.port, A); const o = await signIn(relay.port, O);
   t.after(() => { a.close(); o.close(); });
 
-  // chat list: labelled, explained, and capped per day
-  const first = await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
+  // Status/Updates: labelled, explained, and capped per day
+  const first = await a.ask({ type: 'ads_fetch', placement: 'status' });
   assert.equal(first.ad.label, 'Sponsored');
   assert.equal(first.ad.id, list.id);
   assert.ok(first.ad.why.some((w) => /Never used: your messages/.test(w)));
-  await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
-  assert.equal((await a.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, null, 'frequency cap of 2 per day');
+  await a.ask({ type: 'ads_fetch', placement: 'status' });
+  assert.equal((await a.ask({ type: 'ads_fetch', placement: 'status' })).ad, null, 'frequency cap of 2 per day');
   now += 86400_000;
-  assert.ok((await a.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, 'a new day');
+  assert.ok((await a.ask({ type: 'ads_fetch', placement: 'status' })).ad, 'a new day');
 
   // clicks are counted once per day per person; the url goes straight to the advertiser
   assert.equal((await a.ask({ type: 'ads_click', id: list.id })).url, 'https://paper.example/');
@@ -305,12 +306,12 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
 
   // pausing stops a campaign
   await api(`/api/ads/campaigns/${list.id}`, { status: 'paused' }, 'PATCH');
-  assert.equal((await o.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, null);
+  assert.equal((await o.ask({ type: 'ads_fetch', placement: 'status' })).ad, null);
   await api(`/api/ads/campaigns/${list.id}`, { status: 'active' }, 'PATCH');
 
   // Plus: no ads anywhere
   await a.ask({ type: 'plus_checkout' });
-  const none = await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
+  const none = await a.ask({ type: 'ads_fetch', placement: 'status' });
   assert.equal(none.ad, null);
   assert.equal(none.reason, 'plus');
 });

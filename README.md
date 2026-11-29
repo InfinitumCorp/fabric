@@ -413,7 +413,7 @@ FabriC++'s answer to what the big desktop messengers offer, checked feature by f
 - **Media.** A photo viewer with previous/next, zoom, save and "Show in chat"; per chat, a Shared media and files sheet (photos, files, voice, links); several files at once by drag-and-drop anywhere on the chat or by paste.
 - **Navigation.** Jump to date (`Ctrl+J`), previous/next chat (`Alt+↑/↓`), edit your last message (`↑` in an empty box), and the full list on `Ctrl+/`.
 - **Pinned messages.** Pin any message for everyone in the chat (right-click › Pin); a bar over the chat shows the latest pin and steps through the others.
-- **Polls.** New poll in the chat menu: a question, 2–10 options, one answer or several. Votes travel encrypted and everyone in the chat can see them; results show once you've voted, and the author can stop the poll. Older apps see the poll as text.
+- **Polls.** New poll in the chat menu: a question, 2–10 options, one answer or several, or a **quiz** with one right answer (your result shows as soon as you answer; ending it reveals the answer for everyone). Votes travel encrypted and everyone in the chat can see them; results show once you've voted, and the author can stop the poll. Older apps see the poll as text.
 - **Events.** Event in the attach sheet: a name, start and optional end, place and details. Everyone in the chat answers Going, Maybe or Can't go (encrypted, visible to the chat) and can save it to their calendar as an `.ics` file; the author can cancel it. Older apps see the event as text with the time in UTC.
 - **Stickers.** Sticker in the attach sheet opens your tray (up to 40, kept in your encrypted vault): make one from a photo (fitted into 320 px, WebP), or save one someone sends you from its menu. Stickers arrive as end-to-end encrypted images without a bubble; older apps show them as photos.
 - **Disappearing messages.** Per chat, from 1 hour to 1 month, set for both sides. Every FabriC++ device removes a message when its time is up; older apps keep them, and the app says so.
@@ -507,9 +507,11 @@ Operator: `POST /api/plus/grants {handle, tier, days}` (`days: 0` ends a plan),
 
 ## Sponsored posts (ads)
 
-Free-plan accounts see sponsored posts in two places; Plus accounts never see any.
+Free-plan accounts see sponsored posts in two places; Plus accounts never see any. As in WhatsApp,
+ads stay out of the conversations: nothing is served in a 1:1 chat, a group or the chat list itself.
 
-- **Chat list:** one row, the same for every free account. Nothing about the person picks it.
+- **Status/Updates:** one card under the status strip, the same for every free account. Nothing about
+  the person picks it.
 - **Public channels:** one post in the feed, matched to the channel's topic (set by its owner from a
   fixed list). Channel owners can turn them off. Private channels and large groups never show ads.
 
@@ -525,7 +527,7 @@ open the advertiser's https URL directly, with no click id. Advertisers get tota
 Operator: campaigns at **`/ads-admin.html`** (needs `FABRIC_OPERATOR_TOKEN`, or a direct local
 request when no token is set), or the API: `GET/POST /api/ads/campaigns`,
 `GET/PATCH /api/ads/campaigns/<id>` with `name, advertiser, headline, body, url (https), cta,
-placement (chatlist|channel), topics, status (active|paused|ended), startsAt, endsAt,
+placement (status|channel), topics, status (active|paused|ended), startsAt, endsAt,
 maxImpressions, freqCap`. Code: `server/ads.js`.
 
 ## Running a relay

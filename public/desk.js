@@ -397,15 +397,25 @@ export function installDesk(api) {
     const s = pollSummary(m, db().handle);
     const showResults = s.closed || s.mine.length > 0;
     const box = el('div', 'poll');
+    const kind = s.closed
+      ? (s.quiz !== null ? 'Quiz ended' : 'Poll ended')
+      : s.quiz !== null
+        ? 'Quiz · one right answer'
+        : m.poll.multi ? 'Poll · choose any' : 'Poll · choose one';
     box.append(el('div', 'poll-q', m.poll.q),
-      el('div', 'poll-kind', `${s.closed ? 'Poll ended' : m.poll.multi ? 'Poll · choose any' : 'Poll · choose one'} · votes are seen by the chat`));
+      el('div', 'poll-kind', `${kind} · votes are seen by the chat`));
     m.poll.options.forEach((o, i) => {
       const b = el('button', 'poll-opt' + (s.mine.includes(i) ? ' mine' : ''));
       b.type = 'button';
       b.disabled = s.closed;
       const pct = s.voters ? Math.round((s.counts[i] / s.voters) * 100) : 0;
       if (showResults) b.style.setProperty('--pct', `${pct}%`);
-      b.append(el('span', 'poll-mark', s.mine.includes(i) ? '■' : '□'), el('span', 'poll-label', o));
+      // Quiz marks reuse the existing poll-mark glyph slot: ✓ on the right option and ✗ on my
+      // wrong pick once the answer is revealed, so no new styles are needed.
+      const mark = s.quizRevealed !== null
+        ? (i === s.quizRevealed ? '✓' : s.mine.includes(i) ? '✗' : '□')
+        : s.mine.includes(i) ? '■' : '□';
+      b.append(el('span', 'poll-mark', mark), el('span', 'poll-label', o));
       if (showResults) b.append(el('span', 'poll-pct', `${pct}% · ${s.counts[i]}`));
       b.onclick = (e) => {
         e.stopPropagation();
@@ -416,7 +426,8 @@ export function installDesk(api) {
       };
       box.append(b);
     });
-    box.append(el('div', 'poll-foot', `${s.voters} vote${s.voters === 1 ? '' : 's'}${!showResults ? ' · vote to see results' : ''}`));
+    const quizNote = s.quiz !== null && s.quizCorrect !== null ? (s.quizCorrect ? ' · you answered correctly' : ' · wrong answer') : '';
+    box.append(el('div', 'poll-foot', `${s.voters} vote${s.voters === 1 ? '' : 's'}${quizNote}${!showResults ? ' · vote to see results' : ''}`));
     li.append(box);
   }
 
@@ -437,15 +448,24 @@ export function installDesk(api) {
     const more = button('Add option', 'ghost', () => { addOpt(); opts.lastChild.focus(); });
     addOpt(); addOpt();
     const multi = check('Allow more than one answer');
+    const quiz = check('Quiz: one answer is right');
     const err = el('p', 'error small');
-    d.append(qRow, el('div', 'eyebrow', 'Options'), opts, more, multi.label,
+    d.append(qRow, el('div', 'eyebrow', 'Options'), opts, more, multi.label, quiz.label,
       el('p', 'muted small', 'Votes travel end-to-end encrypted to everyone in the chat, who can see who voted for what. Older FabriC++ apps show the poll as text.'),
-      err, actions(button('Cancel', 'ghost', () => d.close()), button('Send poll', 'primary', () => {
+      err, actions(button('Cancel', 'ghost', () => d.close()), button('Send poll', 'primary', async () => {
         const options = [...opts.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean);
-        const poll = { q: q.value.trim(), options, ...(multi.input.checked ? { multi: true } : {}) };
-        if (!poll.q) { err.textContent = 'Write a question.'; return; }
+        if (!q.value.trim()) { err.textContent = 'Write a question.'; return; }
         if (options.length < 2) { err.textContent = 'Give at least two options.'; return; }
         if (new Set(options).size !== options.length) { err.textContent = 'Each option must be different.'; return; }
+        // A quiz picks its right option through the same chooser the app already uses
+        // (disappearing-message timers), so no new controls or styles are needed.
+        let quizAt;
+        if (quiz.input.checked) {
+          const pick = await choose('Right answer', options.map((o, i) => ({ label: o, i })));
+          if (!pick) return;
+          quizAt = pick.i;
+        }
+        const poll = { q: q.value.trim(), options, ...(quizAt !== undefined ? { quiz: quizAt } : multi.input.checked ? { multi: true } : {}) };
         d.close();
         api.sendText(pollFallback(poll), null, { poll }, to);
       })));

@@ -81,6 +81,8 @@ need. If a node goes down, its members get `sfu_closed` and their clients rejoin
 | `FABRIC_SFU_NODES` | relay | Comma-separated node origins, such as `wss://sfu1.example.com:8800`. When set, the relay forwards no media itself. |
 | `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket and the node↔node links, each link token bound to one room. |
 | `FABRIC_SFU_NODE_CAP` | relay | Members of one room per node before the room spills onto another node (default 25). |
+| `FABRIC_SFU_NODES` regions | relay | A node may carry a region: `eu=wss://sfu1.example.com:8800,us=wss://sfu2.example.com:8800`. Then a device joining a large call sends its time zone (`Europe/Berlin`; only then, only to its own relay, never stored or passed to the node) and goes to a node in its region: one already in the room if it has room, else a fresh one there linked to the others. People far apart each talk to a node near them; only the node-to-node link crosses the distance. |
+| `FABRIC_SFU_REGION_ZONES` | relay | Which time zones belong to which region, longest prefix first: `eu:Europe/,Africa/;ru:Europe/Moscow,Asia/Yekaterinburg;us:America/`. Default: `eu` = Europe/ and Africa/, `us` = America/, `asia` = Asia/, Australia/ and Pacific/. |
 | `SFU_NODE_PORT` | node | Listening port (default 8800). |
 | `FABRIC_SFU_PUBLIC_IP`, `FABRIC_SFU_PORTS`, `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | node | As for the relay. Use TLS whenever a node is on another machine. |
 
@@ -673,7 +675,7 @@ Current status and the open question about this branch versus the Matrix build o
 0. **Number linking, Phase 3 remainder**: opt-in contact-book matching (private set intersection if the user base grows). Phase 2 (sealed history and voicemail) is built. History rows already mark a discoverable FabriC++ number.
 
 1. **Cumulus://ID beyond sign-in**: connect the real CID service (client registration, passkey sign-in on its side), send Earn payouts to the CID's FIRM Wallet, and store backups in FIRM Vault.
-2. **Calls at scale, further**: SFU nodes in several regions (members placed by latency), node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast.
+2. **Calls at scale, further**: placing members by measured latency (regions by time zone are built: `region=` on `FABRIC_SFU_NODES`), node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast.
 3. **On-device AI, further**: the missing pairs (English→Korean/Turkish/Polish, Portuguese — those Xenova ONNX repos are not published), translation on WebGPU, and a smaller assistant for phones. SHA-256 pinning of model files is built.
 4. **$FAB on Solana**: SPL token, payouts to FIRM Wallet, settlement hashes anchored on Firmament.
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.

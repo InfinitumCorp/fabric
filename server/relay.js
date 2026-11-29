@@ -28,6 +28,9 @@ import {
 import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
 import { PURPOSES, defaultConsent, contributionWeight, allocate } from '../shared/economy.js';
+import { hrvstPublicConfig } from './hrvst.js';
+import { fetchPreview } from './linkpreview.js';
+import { createSocial } from './social.js';
 import { openStore } from './store.js';
 import { backupFromEnv, createBackup } from './backup.js';
 import { defaultLimits, MAX_SOCKETS_PER_IP, DAILY_CAPS } from './limits.js';
@@ -197,6 +200,7 @@ export async function createRelay({
     }
   };
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
+  const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.
@@ -357,8 +361,10 @@ export async function createRelay({
     // With FABRIC Phone on, the Twilio Voice SDK (served from this origin) talks to Twilio's servers.
     // Amplitude (page views and sessions, vendored SDK served from here) posts to api2/api.amplitude.com.
     const twilio = phoneSvc ? ' https://*.twilio.com wss://*.twilio.com' : '';
+    const hrvst = hrvstPublicConfig();
+    const hrvstConnect = hrvst.enabled ? ` ${hrvst.origin}` : '';
     res.setHeader('content-security-policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}; img-src 'self' data:; ` +
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}; img-src 'self' data:; ` +
       `media-src 'self' blob:${phoneSvc ? ' https://sdk.twilio.com' : ''}; ` +
       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('x-content-type-options', 'nosniff');
@@ -423,6 +429,7 @@ export async function createRelay({
       }
       if (url.pathname === '/api/scalvs') return json(200, { enabled: Boolean(bot), handle: bot ? bot.handle : null, ai: Boolean(scalvsAi), ...(scalvsAi?.model ? { model: scalvsAi.model } : {}) });
       if (url.pathname === '/api/cid') return json(200, { enabled: Boolean(cidSvc), required: Boolean(cidSvc && cid.required) });
+      if (url.pathname === '/api/hrvst') return json(200, hrvstPublicConfig());
       // ----- plans -----
       if (url.pathname === '/api/plans') return json(200, { tiers: TIERS_PUBLIC(), payments: payments.mode, checkout: payments.mode === 'stub' || Boolean(payments.checkoutUrl) });
       if (url.pathname === '/api/plus/stripe' && req.method === 'POST') {
@@ -738,17 +745,17 @@ export async function createRelay({
           if (!mine) store.linkCid(r.key, me.handle);
           for (const w of socketsOf(me.handle)) send(w, cidStatus(me.handle));
           log(`[relay] ${me.handle} linked a CID`);
-          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'link', ...who });
+          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'link', ...who, idToken: r.idToken });
         }
         if (r.purpose === 'restore') {
           const handle = store.cidHandle(r.key);
           const info = handle && store.backupInfo(handle);
-          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'restore', ...who, handle, backup: info ? { ...info, ticket: newTicket('down', handle) } : null });
+          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'restore', ...who, idToken: r.idToken, handle, backup: info ? { ...info, ticket: newTicket('down', handle) } : null });
         }
         // register: remember the proof for this socket's next registration of a new address
         if (store.cidHandle(r.key)) return fail('This Cumulus://ID already has a FabriC++ address. Restore it instead.');
         cidProof = { key: r.key, email: r.email };
-        return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'register', ...who });
+        return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'register', ...who, idToken: r.idToken });
       }
 
       // ----- sealed sender: no registration, so the relay doesn't learn who is sending -----
@@ -1014,6 +1021,30 @@ export async function createRelay({
             const r = msg.type === 'ads_fetch' ? ads.serve(me.handle, { placement: msg.placement, sid: msg.sid }) : ads.click(me.handle, msg.id);
             return send(ws, { type: msg.type, ref: msg.ref, ...r });
           } catch (e) { if (!e.status) throw e; return fail(e.message); }
+        }
+        case 'link_preview': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          try {
+            const preview = await fetchPreview(msg.url);
+            return send(ws, { type: 'link_preview', ref: msg.ref, preview });
+          } catch (e) { return fail(e.status ? e.message : 'no preview', { status: e.status || 400 }); }
+        }
+        case 'report': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          try { return send(ws, { type: 'report', ref: msg.ref, ...social.report(me.handle, msg) }); }
+          catch (e) { if (!e.status) throw e; return fail(e.message, { status: e.status }); }
+        }
+        case 'presence_set': {
+          if (!me) return fail('register first');
+          if (limited(limits.misc, me.addr)) return;
+          return send(ws, { type: 'presence_set', ref: msg.ref, ...social.setPresence(me.handle, msg) });
+        }
+        case 'presence_get': {
+          if (!me) return fail('register first');
+          if (limited(limits.lookup, me.addr)) return;
+          return send(ws, { type: 'presence_get', ref: msg.ref, ...social.getPresence(msg.handle) });
         }
         default:
           if (/^space_/.test(String(msg.type))) {

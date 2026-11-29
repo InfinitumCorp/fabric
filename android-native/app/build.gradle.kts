@@ -126,6 +126,7 @@ dependencies {
     implementation("com.google.android.ump:user-messaging-platform:3.2.0")
     // Amplitude analytics (official SDK). Page views/sessions only; see FabricApplication.
     implementation("com.amplitude:analytics-android:1.37.1")
+    implementation("androidx.fragment:fragment-ktx:1.8.8")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

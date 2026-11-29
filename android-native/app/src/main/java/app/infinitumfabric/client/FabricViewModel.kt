@@ -16,6 +16,7 @@ import app.infinitumfabric.client.data.CidProfile
 import app.infinitumfabric.client.data.CumulusId
 import app.infinitumfabric.client.data.EconomyPreview
 import app.infinitumfabric.client.data.FabricApi
+import app.infinitumfabric.client.data.shareHrvst
 import app.infinitumfabric.client.data.LedgerHead
 import app.infinitumfabric.client.data.LocalChat
 import app.infinitumfabric.client.data.Purpose
@@ -45,6 +46,8 @@ sealed interface Screen {
     data object Settings : Screen
     data object Plan : Screen
     data object Data : Screen
+    data object Status : Screen
+    data object Channels : Screen
 }
 
 class FabricViewModel(
@@ -117,6 +120,7 @@ class FabricViewModel(
             profile = saved.profile
             signedIn = true
             screen = Screen.Chats
+            reportHrvst(saved.token)
         } else if (saved != null) {
             store.saveSession(null)
         }
@@ -163,6 +167,7 @@ class FabricViewModel(
             signedIn = true
             screen = Screen.Chats
             notice = "Signed in with Cumulus ID as ${session.profile.display}."
+            reportHrvst(session.token)
         }
         return true
     }
@@ -224,6 +229,7 @@ class FabricViewModel(
             }
             Screen.Data -> loadData()
             Screen.Settings -> loadSettings()
+            Screen.Status, Screen.Channels -> Unit
             else -> Unit
         }
     }
@@ -339,6 +345,12 @@ class FabricViewModel(
     }
 
     private fun liveToken(): String? = store.loadSession()?.takeIf { it.isLive() }?.token
+
+    /** HRVST usage. Failures stay off the screen. */
+    private fun reportHrvst(token: String) {
+        val url = baseUrl
+        viewModelScope.launch(Dispatchers.IO) { runCatching { shareHrvst(url, token) } }
+    }
 
     private fun billing(open: (String) -> String) {
         val token = liveToken()

@@ -1,0 +1,44 @@
+// Reports and last-seen. A report is a category and a short note, never a message body.
+// Last seen is stored only when the person set visibility to everyone. Contacts and nobody
+// stay on the devices, inside end-to-end encrypted presence messages.
+
+import { randomBytes } from 'node:crypto';
+import { reportOf, privacyOf } from '../shared/parity.js';
+
+export function createSocial({ store, now = () => Date.now() }) {
+  const db = store.db;
+  db.exec(`
+CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, at INTEGER NOT NULL, reporter TEXT NOT NULL, target TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS presence (handle TEXT PRIMARY KEY, visibility TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL);
+`);
+  const q = (sql) => db.prepare(sql);
+
+  function report(me, msg) {
+    const row = reportOf({ handle: msg.handle, category: msg.category, note: msg.note });
+    if (!row) throw Object.assign(new Error('Say who and pick spam, abuse or other.'), { status: 400 });
+    if (row.handle === me) throw Object.assign(new Error('You can’t report yourself.'), { status: 400 });
+    const id = randomBytes(12).toString('base64url');
+    q('INSERT INTO reports (id, at, reporter, target, category, note) VALUES (?, ?, ?, ?, ?, ?)').run(id, now(), me, row.handle, row.category, row.note);
+    return { id };
+  }
+
+  function setPresence(me, msg) {
+    const visibility = privacyOf(msg.visibility);
+    const state = msg.state === 'offline' ? 'offline' : 'online';
+    if (visibility !== 'everyone') {
+      q('DELETE FROM presence WHERE handle = ?').run(me);
+      return { visibility, public: false };
+    }
+    q('INSERT INTO presence (handle, visibility, at, state) VALUES (?, ?, ?, ?) ON CONFLICT (handle) DO UPDATE SET visibility = excluded.visibility, at = excluded.at, state = excluded.state')
+      .run(me, visibility, now(), state);
+    return { visibility, public: true };
+  }
+
+  function getPresence(handle) {
+    const row = q('SELECT at, state FROM presence WHERE handle = ? AND visibility = ?').get(String(handle), 'everyone');
+    if (!row) return { handle, visible: false };
+    return { handle, visible: true, at: row.at, state: row.state };
+  }
+
+  return { report, setPresence, getPresence };
+}

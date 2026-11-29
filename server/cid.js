@@ -1,7 +1,8 @@
 // Cumulus://ID™ (CID) sign-in for the relay: an OpenID Connect client (authorization code
 // flow with PKCE). The relay is the client: it holds the PKCE verifier, swaps the code for an
-// ID token itself and checks that token. The browser only carries the code back from the
-// sign-in window, so no CID token ever reaches the page.
+// ID token itself and checks that token. The sign-in window only carries the code back.
+// The verified ID token is returned on the socket that finished sign-in so the app can
+// authorize HRVST. It is not placed in the redirect URL.
 //
 // What CID is used for: proving that an address belongs to a CID account (and, when the relay
 // requires it, that each new address has one), and finding that account's encrypted backup
@@ -192,7 +193,7 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
 
   /**
    * Finish a sign-in: only the socket that started it, only once, only in time. Swaps the code
-   * for an ID token and checks it. Returns { purpose, key, email, name }.
+   * for an ID token and checks it. Returns { purpose, key, email, name, idToken }.
    */
   async function finish(owner, state, code) {
     const flow = typeof state === 'string' && flows.get(state);
@@ -212,6 +213,7 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
       key: createHmac('sha256', secret).update(`${issuer}|${claims.sub}`).digest('base64url'),
       email: typeof claims.email === 'string' ? claims.email.slice(0, 254) : null,
       name: typeof claims.name === 'string' ? claims.name.slice(0, 100) : null,
+      idToken: tok.id_token,
     };
   }
 

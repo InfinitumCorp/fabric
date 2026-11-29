@@ -24,6 +24,9 @@ import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
 import { mountSpaces } from '/spaces.js';
+import { mountHrvst, hrvstSignedIn } from '/hrvst-boot.js';
+import { installParity } from '/parity.js';
+import { mayRevealPresence } from '/shared/parity.js';
 import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
 import { openSeal } from '/shared/sealbox.js';
 import { applyAction, actionPayload, quoteOf, extrasOf, reactionSummary, QUICK_REACTIONS, isTtl, ttlLabel } from '/shared/actions.js';
@@ -134,6 +137,8 @@ let refSeq = 0;
 let desk = null; // desktop-class features (public/desk.js), installed before boot
 let wa = null; // location, contacts, view once, mentions, stars, blocking (public/wa.js)
 let statusUi = null; // status updates, broadcast lists, locked chats (public/status.js)
+let parity = null;
+let presenceTimer = 0;
 let extras = null; // events, stickers, Favourites (public/extras.js)
 let bots = null; // bot buttons, keyboards, commands and deep links (public/bots-ui.js)
 let retry = 500;
@@ -365,6 +370,8 @@ async function handle(msg) {
       registered = true;
       if (isDeliveryKey(msg.deliveryKey)) db.deliveryKey = msg.deliveryKey;
       setConn('connected', true);
+      publishPresence('online');
+      if (!presenceTimer) presenceTimer = setInterval(() => { if (registered) publishPresence('online'); }, 60_000);
       bots?.onSignedIn();
       phone ??= createPhone({
         request,
@@ -643,6 +650,15 @@ async function sendControl(key, payload, { outbox = true, self = true, only = nu
 async function sendText(text, tr = null, extra = null, to = active) {
   if (extra === null && to === active && composeCtx?.mode === 'reply') { extra = { reply: composeCtx.quote }; clearComposeCtx(); }
   extra ||= {};
+  if (registered && text && !extra.preview && !extra.skipPreview) {
+    const link = String(text).match(/https:\/\/[^\s<>"']+/);
+    if (link) {
+      try {
+        const card = await request({ type: 'link_preview', url: link[0].replace(/[).,]+$/, '') });
+        if (card?.preview) extra.preview = card.preview;
+      } catch { /* the message still sends */ }
+    }
+  }
   if (to === SAVED) return saveNote(text, extra);
   const g = groupFor(to);
   if (isGroupKey(to) && !inGroup(g)) return;
@@ -658,6 +674,11 @@ async function sendText(text, tr = null, extra = null, to = active) {
     ...(extra.sticker && media?.type === 'image' ? { sticker: true } : {}),
     ...(extra.loc ? { loc: extra.loc } : {}), ...(extra.card ? { card: extra.card } : {}),
     ...(extra.once && media?.type === 'image' ? { once: true } : {}),
+    ...(extra.note && media?.type === 'video' ? { note: true } : {}),
+    ...(extra.transcript ? { transcript: extra.transcript } : {}),
+    ...(extra.preview ? { preview: extra.preview } : {}),
+    ...(extra.emoji ? { emoji: extra.emoji } : {}),
+    ...(extra.noforward ? { noforward: true } : {}),
     ...(isTtl(prefsOf()[to]?.ttl) ? { ttl: prefsOf()[to].ttl } : {}),
   };
   if (g) await ensureContacts(g.members);
@@ -857,10 +878,21 @@ function renderTyping() {
   const on = Boolean(t && t.until > Date.now());
   const box = $('typing');
   if (!box) return;
-  box.textContent = on ? (isGroupKey(active) ? `${t.who} is typing…` : 'typing…') : '';
+  const verb = t?.kind === 'recording' ? 'recording a voice message…' : 'typing…';
+  box.textContent = on ? (isGroupKey(active) ? `${t.who} is ${verb}` : verb) : '';
   box.classList.toggle('hidden', !on);
   $('peer-status')?.classList.toggle('hidden', on);
 }
+function publishPresence(state = 'online') {
+  const mode = db?.privacy?.lastSeen || 'contacts';
+  if (registered) request({ type: 'presence_set', visibility: mode, state }).catch(() => {});
+  if (!mayRevealPresence(mode, 'contact')) return;
+  for (const h of Object.keys(db.contacts || {})) {
+    if (!isValidHandle(h)) continue;
+    sendControl(h, { kind: 'presence', state, at: Date.now() }, { outbox: false, self: false }).catch(() => {});
+  }
+}
+
 function noteTyping() {
   if (!active || composeCtx?.mode === 'edit' || userPrefs().typing === false || !$('text').value.trim()) return;
   // only once we've heard from them, so a typing signal never sets up a new session by itself
@@ -965,13 +997,21 @@ async function processEnvelope(env) {
     if (isGroupKey(k)) return fromSelf && groupFor(k) ? k : null;
     return isValidHandle(k) ? k : null;
   };
-  if (payload.kind === 'typing') {
+  if (payload.kind === 'typing' || payload.kind === 'recording') {
     if (fromSelf || !freshTyping(env.ts)) return;
     const k = keyOf();
     if (!k) return;
-    typingNow[k] = { who: env.from, until: Date.now() + TYPING_SHOW_FOR };
+    typingNow[k] = { who: env.from, until: Date.now() + TYPING_SHOW_FOR, kind: payload.kind };
     renderTyping();
     setTimeout(renderTyping, TYPING_SHOW_FOR + 50);
+    return;
+  }
+  if (payload.kind === 'presence' && !fromSelf && isValidHandle(env.from)) {
+    const at = Number(payload.at);
+    if (payload.state === 'online' || payload.state === 'offline') {
+      db.presence = { ...(db.presence || {}), [env.from]: { state: payload.state, at: Number.isFinite(at) ? at : env.ts } };
+      if (active === env.from) parity?.showPresence();
+    }
     return;
   }
   if (payload.kind === 'receipt') {
@@ -1305,6 +1345,13 @@ function renderMessages() {
     const shown = flipped ? m.sentTr.text : translated ? m.tr.text : m.text;
     if (q && shown.toLowerCase().includes(q)) { { const t = el('span', 'msg-text'); t.append(...highlighted(shown, q, 'msg-text').childNodes); li.append(t); } li.classList.add('hit'); hits++; lastHit = li; }
     else if (wa?.renderBody(li, m)) { /* a location or contact card */ }
+    if (m.transcript) li.append(el('div', 'muted small', m.transcript));
+    if (m.preview) {
+      const card = el('div', 'wa-card');
+      card.append(el('div', 'eyebrow', m.preview.site), el('div', 'wa-title', m.preview.title));
+      if (m.preview.description) card.append(el('div', 'wa-sub', m.preview.description));
+      li.append(card);
+    }
     else if (m.event && extras) extras.renderEvent(li, m);
     else if (m.poll && desk) desk.renderPoll(li, m);
     else if (m.sticker && m.media) { /* the sticker itself is the message */ }
@@ -1769,6 +1816,7 @@ function renderThreadHead() {
   $('mute-chat').classList.toggle('hidden', active === SAVED);
   $('archive-chat').textContent = p.archived ? 'Unarchive chat' : 'Archive chat';
   wa?.renderThreadExtras();
+  parity?.showPresence();
   renderTyping();
 }
 
@@ -1891,6 +1939,7 @@ function switchTab(name) {
   if (name === 'calls') renderCallLog();
   if (name === 'settings') renderSettings();
   spacesUi?.onShow(name); // channels, large groups, Plus (public/spaces.js)
+  if (name !== 'spaces') { try { globalThis.FabricShell?.setAdPlace?.(''); } catch { /* browser */ } }
   // phones show one screen at a time: the chat list, a top-level section, or a deep screen
   if (name === 'chats') setScreen(active && !$('thread').classList.contains('hidden') ? 'deep' : 'list');
   else setScreen(SUBVIEWS[name] ? 'deep' : 'main');
@@ -2096,6 +2145,7 @@ function toast(text) {
 }
 
 function openForward(m) {
+  if (m?.noforward) { toast('This message can’t be forwarded.'); return; }
   const list = $('fwd-list');
   list.replaceChildren();
   const handles = [SAVED, ...chatKeys().filter((k) => k !== SAVED && (isGroupKey(k) ? inGroup(groupFor(k)) : db.contacts[k].list && !db.contacts[k].pendingAccount)).sort((a, b) => lastTs(b) - lastTs(a))];
@@ -2142,6 +2192,11 @@ function mediaEl(m) {
     box.append(a);
     if (md.dur) box.append(el('span', 'media-dur', fmtDuration(md.dur)));
     return box;
+  }
+  if (md.type === 'video') {
+    const v = el('video', m.note ? 'media-img video-note' : 'media-img');
+    v.controls = true; v.preload = 'metadata'; v.playsInline = true; v.src = blobUrl(m);
+    return v;
   }
   const link = el('a', 'media-file');
   link.href = blobUrl(m);
@@ -2213,9 +2268,22 @@ async function startVoice() {
   const chunks = [];
   const to = active;
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  rec = { mr, stream, started: Date.now(), send: false, timer: setInterval(tickVoice, 250) };
+  rec = { mr, stream, started: Date.now(), send: false, timer: setInterval(tickVoice, 250), heard: '' };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) {
+    try {
+      const speech = new SR();
+      speech.continuous = true;
+      speech.interimResults = true;
+      speech.onresult = (e) => { rec.heard = [...e.results].map((r) => r[0]?.transcript || '').join(' ').trim().slice(0, 500); };
+      speech.start();
+      rec.speech = speech;
+    } catch { /* the recording still sends without a transcript */ }
+  }
+  sendControl(to, { kind: 'recording' }, { outbox: false, self: false }).catch(() => {});
   mr.onstop = async () => {
-    const { send, started } = rec;
+    const { send, started, heard, speech } = rec;
+    try { speech?.stop(); } catch { /* already stopped */ }
     clearInterval(rec.timer);
     stream.getTracks().forEach((t) => t.stop());
     rec = null;
@@ -2226,7 +2294,7 @@ async function startVoice() {
     const dur = (Date.now() - started) / 1000;
     if (dur < 0.7) return toast('Hold on a little longer to record.');
     if (blob.size > MAX_MEDIA_BYTES) return toast('That recording is too long to send.');
-    await sendText('', null, { media: { type: 'audio', mime: blob.type, name: 'voice.webm', data: await blobB64(blob), dur } }, to);
+    await sendText('', null, { media: { type: 'audio', mime: blob.type, name: 'voice.webm', data: await blobB64(blob), dur }, ...(heard ? { transcript: heard } : {}) }, to);
   };
   mr.start(250);
   $('rec-time').textContent = '0:00';
@@ -3145,7 +3213,9 @@ async function cidSignIn(purpose, note, { create = false } = {}) {
     setTimeout(() => { if (cidWaits.delete(started.state)) reject(new Error('Sign-in timed out. Try again.')); }, 10 * 60_000);
   }).finally(() => { note.textContent = ''; });
   if (back.error) throw new Error(back.error === 'access_denied' ? 'Sign-in cancelled.' : `Cumulus://ID: ${back.errorDescription || back.error}`);
-  return request({ type: 'cid_finish', state: started.state, code: back.code });
+  const done = await request({ type: 'cid_finish', state: started.state, code: back.code });
+  if (done?.idToken) hrvstSignedIn(done.idToken);
+  return done;
 }
 
 const who = (r) => r?.email || r?.name || 'your Cumulus://ID';
@@ -3608,6 +3678,7 @@ $('new-group').onclick = openNewGroup;
 $('new-action').onclick = openNewSheet;
 spacesUi = mountSpaces({
   request, wsSend, toast, switchTab, me: () => db.handle,
+  forwardText: (text) => openForward({ text, from: db.handle, id: 'local' }),
   vault: { get: () => db, save: () => persist() },
   // automatic translation of posts, on this device (the same models and switches as chats)
   translation: {
@@ -3767,12 +3838,18 @@ desk = installDesk({
   sendAction: (...a) => sendAction(...a), sendControl: (...a) => sendControl(...a), systemLine,
   passphraseSet: async () => (await vault.meta())?.mode === 'passphrase', lock: lockApp,
 });
+parity = installParity({
+  $, el, toast, db: () => db, active: () => active, persist, request, sendText: (...a) => sendText(...a),
+  openThread, blobB64, MAX_MEDIA_BYTES,
+});
 wa = installWa({
   $, el, toast, SAVED, db: () => db, active: () => active, persist, userPrefs, sendText: (...a) => sendText(...a),
   sendAttachment: (...a) => sendAttachment(...a), renderMessages, renderContacts, chatKeys, chatName, isGroupKey, groupFor,
   avatarEl, addContact, openThread, jumpTo, systemLine, growText, setMyAbout,
   menuMsg: () => menuMsg, closeMsgMenu, menuChat: () => menuChat, closeChatMenu,
   openEvent: (to) => extras?.openEvent(to), openStickers: (to) => extras?.openStickers(to),
+  shareLive: (to) => parity?.shareLive(to), recordNote: (to) => parity?.recordNote(to),
+  openGifs: (to) => parity?.openGifs(to), openEmoji: (to) => parity?.openEmoji(to),
 });
 extras = installExtras({
   $, el, toast, db: () => db, active: () => active, persist, prefsOf, setChatPref,
@@ -3797,3 +3874,4 @@ bots = installBots({
 });
 startHandleDisplay();
 boot();
+mountHrvst();

@@ -24,8 +24,8 @@ export const MAX_POLL_OPTIONS = 10;
 export const MAX_POLL_Q = 300;
 export const MAX_POLL_OPTION = 100;
 /** Disappearing-message timers, in seconds (0 = off). */
-export const TTL_CHOICES = [0, 3600, 86400, 7 * 86400, 30 * 86400];
-export const ttlLabel = (s) => ({ 0: 'Off', 3600: '1 hour', 86400: '1 day', [7 * 86400]: '1 week', [30 * 86400]: '1 month' })[s] || 'Off';
+export const TTL_CHOICES = [0, 3600, 86400, 7 * 86400, 30 * 86400, 90 * 86400];
+export const ttlLabel = (s) => ({ 0: 'Off', 3600: '1 hour', 86400: '1 day', [7 * 86400]: '1 week', [30 * 86400]: '1 month', [90 * 86400]: '90 days' })[s] || 'Off';
 export const isTtl = (s) => Number.isInteger(s) && s > 0 && TTL_CHOICES.includes(s);
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 

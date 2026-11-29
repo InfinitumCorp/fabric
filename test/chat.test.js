@@ -22,7 +22,10 @@ test('media: images, voice and files are checked; oversize and bad types refused
   assert.ok(!file.name.includes('/') && !file.name.includes('‮'));
   assert.equal(mediaOf({ media: { type: 'image', mime: 'image/svg+xml', data: b64(10) } }), null, 'svg can carry script');
   assert.equal(mediaOf({ media: { type: 'image', mime: 'image/png', data: b64(MAX_MEDIA_BYTES + 3) } }), null);
-  assert.equal(mediaOf({ media: { type: 'video', mime: 'video/mp4', data: b64(10) } }), null);
+  const note = mediaOf({ media: { type: 'video', mime: 'video/webm', data: b64(10), dur: 4.2 } });
+  assert.equal(note.type, 'video');
+  assert.equal(note.dur, 4.2);
+  assert.equal(mediaOf({ media: { type: 'video', mime: 'video/quicktime', data: b64(10) } }), null);
   assert.equal(mediaOf({ media: { type: 'image', mime: 'image/png', data: 'not base64!' } }), null);
   assert.equal(mediaOf({ text: 'hi' }), null);
 });

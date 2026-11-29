@@ -43,10 +43,9 @@ import java.util.List;
  * Only https relays are accepted, apart from localhost.
  */
 public class MainActivity extends Activity {
-    private static final String DEFAULT_RELAY = "http://localhost:8788/";
-    /** Release builds (FABRIC_RELEASE=1 bash android/build.sh) are locked to DEFAULT_RELAY: the relay
-     *  serves the app's own code, so no other app may repoint it with a launch extra. */
-    private static final boolean RELEASE = false;
+    /** Set by Gradle. Release builds are locked to DEFAULT_RELAY: the relay serves the app's own code. */
+    private static final String DEFAULT_RELAY = BuildConfig.DEFAULT_RELAY;
+    private static final boolean RELEASE = BuildConfig.RELEASE;
     private static final int PERMS = 1;
     private static final int PICK_FILE = 2;
     private static final int GEO = 3;
@@ -55,6 +54,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private Uri relay;
+    private Ads ads;
     private PermissionRequest pending;
     private ValueCallback<Uri[]> filePicked;
     private FrameLayout root;
@@ -82,8 +82,20 @@ public class MainActivity extends Activity {
         root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         boot = bootScreen();
         root.addView(boot, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(root);
-        fitSystemBars(root);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setBackgroundColor(Color.WHITE);
+        column.addView(root, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout adSlot = new FrameLayout(this);
+        LinearLayout adStrip = new LinearLayout(this);
+        adStrip.setOrientation(LinearLayout.VERTICAL);
+        adStrip.setBackgroundColor(Color.WHITE);
+        adStrip.addView(adSlot, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        adStrip.setVisibility(View.GONE);
+        column.addView(adStrip, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        ads = new Ads(this, adStrip, adSlot);
+        setContentView(column);
+        fitSystemBars(column);
         // the page tells the shell when it switches to dark, so the status and navigation bars match
         web.addJavascriptInterface(new Shell(), "FabricShell");
         WebSettings s = web.getSettings();
@@ -199,7 +211,7 @@ public class MainActivity extends Activity {
      * ignores adjustResize, so pad the page by those insets ourselves, and use dark system icons
      * on the white background so the clock and battery stay readable instead of covering the page.
      */
-    private void fitSystemBars(FrameLayout root) {
+    private void fitSystemBars(View root) {
         applyBars(false);
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -243,6 +255,13 @@ public class MainActivity extends Activity {
             return android.os.Build.VERSION.SDK_INT >= 33
                 ? pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING)
                 : pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
+        }
+
+        /** Status or a public channel may show an ad. Chats, private groups and calls pass "". */
+        @JavascriptInterface
+        public void setAdPlace(String place) {
+            boolean show = "status".equals(place) || "channel".equals(place);
+            runOnUiThread(() -> { if (ads != null) ads.onPlace(show); });
         }
 
         /**
@@ -358,7 +377,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        if (ads != null) ads.pause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (ads != null) ads.resume();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (ads != null) ads.destroy();
         // A finished activity must not leave its page running: it would keep the microphone
         // and camera of an abandoned call open.
         if (web != null) {

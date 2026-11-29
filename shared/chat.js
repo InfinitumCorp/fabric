@@ -12,6 +12,7 @@ export const MAX_MEDIA_BYTES = 140_000; // raw bytes; ~3x after base64 + ratchet
 export const MAX_VOICE_SECONDS = 120;
 const IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const AUDIO_MIME = /^audio\/(webm|ogg|mp4|mpeg|aac|wav)(;\s*codecs=[\w.,"' -]{1,40})?$/;
+const VIDEO_MIME = /^video\/(webm|mp4)(;\s*codecs=[\w.,"' -]{1,40})?$/;
 const MIME_RE = /^[a-z]+\/[a-z0-9.+-]{1,60}$/i;
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -29,7 +30,7 @@ export function safeFileName(name) {
 
 /**
  * A received attachment, checked; null when absent or malformed.
- * { type: 'image'|'audio'|'file', mime, name, size, data (base64), w?, h?, dur? }
+ * { type: 'image'|'audio'|'video'|'file', mime, name, size, data (base64), w?, h?, dur? }
  */
 export function mediaOf(payload) {
   const m = payload?.media;
@@ -44,6 +45,10 @@ export function mediaOf(payload) {
     if (Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0 && w <= 8192 && h <= 8192) Object.assign(out, { w, h });
   } else if (m.type === 'audio') {
     if (!AUDIO_MIME.test(mime)) return null;
+    const dur = Number(m.dur);
+    if (Number.isFinite(dur) && dur > 0) out.dur = Math.min(Math.round(dur * 10) / 10, MAX_VOICE_SECONDS);
+  } else if (m.type === 'video') {
+    if (!VIDEO_MIME.test(mime)) return null;
     const dur = Number(m.dur);
     if (Number.isFinite(dur) && dur > 0) out.dur = Math.min(Math.round(dur * 10) / 10, MAX_VOICE_SECONDS);
   } else if (m.type === 'file') {
@@ -65,6 +70,7 @@ export function mediaLabel(media, text = '') {
   if (!media) return text;
   const base = media.type === 'image' ? '📷 Photo'
     : media.type === 'audio' ? `🎤 Voice message${media.dur ? ` (${fmtDuration(media.dur)})` : ''}`
+      : media.type === 'video' ? `Video note${media.dur ? ` (${fmtDuration(media.dur)})` : ''}`
       : `📎 ${media.name}`;
   return text ? `${base} · ${text}` : base;
 }

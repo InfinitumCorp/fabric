@@ -9,6 +9,7 @@ import {
   STATUS_TTL, MAX_STATUS_TEXT, MAX_STATUSES, STATUS_BGS, statusOf, expireStatuses, applyStatus, statusRows,
   statusAudience, cleanBroadcast, MAX_BROADCAST, lockHash, lockCheck, MIN_LOCK_CODE,
 } from '/shared/status.js';
+import { setFabricAdPlace } from '/ad-place.js';
 
 const MAX_AUDIENCE = 256;
 const rid = (prefix, n) => prefix + [...crypto.getRandomValues(new Uint8Array(n))].map((b) => (b % 36).toString(36)).join('');
@@ -242,7 +243,8 @@ export function installStatus(api) {
     const foot = el('div', 'st-foot');
     d.append(bars, head, stage, foot);
     const close = () => d.close();
-    d.addEventListener('close', () => { clearTimeout(timer); renderStrip(); });
+    setFabricAdPlace('status');
+    d.addEventListener('close', () => { clearTimeout(timer); setFabricAdPlace(''); renderStrip(); });
     const go = (n) => { if (n < 0) n = 0; if (n >= list.length) { close(); return; } i = n; draw(); };
     stage.onclick = (e) => { const r = stage.getBoundingClientRect(); go(e.clientX - r.left < r.width / 3 ? i - 1 : i + 1); };
     d.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight') go(i + 1); if (e.key === 'ArrowLeft') go(i - 1); });

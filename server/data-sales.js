@@ -75,9 +75,9 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
         const rows = q('SELECT handle, n FROM daily WHERE purpose = ? AND day = ?').all(purpose, day);
         const counts = rows.filter((r) => store.getConsent(r.handle)?.[purpose]).map((r) => r.n);
         const r = releaseOf(counts, cfg, noise);
-        q('INSERT INTO data_releases (purpose, day, contributors, events, suppressed, epsilon, k, clip, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(purpose, day, r.contributors, r.events, r.suppressed ? 1 : 0, cfg.epsilon, cfg.k, cfg.clip, t);
-        made++;
+        // OR IGNORE: another relay process on the same database may have just made this one
+        made += q('INSERT OR IGNORE INTO data_releases (purpose, day, contributors, events, suppressed, epsilon, k, clip, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(purpose, day, r.contributors, r.events, r.suppressed ? 1 : 0, cfg.epsilon, cfg.k, cfg.clip, t).changes;
       }
     }
     if (made) log(`[data] ${made} daily releases made`);

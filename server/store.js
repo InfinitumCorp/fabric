@@ -145,7 +145,7 @@ export function openStore(file = null, { importJson = null } = {}) {
     secret: (name) => {
       const k = `secret:${name}`;
       let v = db.prepare('SELECT value FROM meta WHERE key = ?').get(k)?.value;
-      if (!v) { v = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64url'); db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(k, v); }
+      if (!v) { v = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64url'); db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(k, v); v = db.prepare('SELECT value FROM meta WHERE key = ?').get(k).value; } // another process may have made it first
       return v;
     },
     cidHandle: (key) => db.prepare('SELECT handle FROM cid_links WHERE key = ?').get(String(key))?.handle || null,

@@ -4,9 +4,13 @@ on:
     paths: ["core/**", ".github/workflows/core.yml"]
   pull_request:
     paths: ["core/**", ".github/workflows/core.yml"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: core

@@ -1,32 +1,48 @@
-// Starts the official HRVST collector (public/hrvst-usage.js) once the relay names a server.
-// track() sends nothing until the person turns the switch on. enable() runs only from that click.
+// Starts the official HRVST collector on launch. There is no switch: once a Cumulus ID
+// token is on this device, enable() records consent and track() sends. The collector
+// file itself is unchanged (public/hrvst-usage.js).
+
+const TOKEN_KEY = 'fabric-cid-token';
+
+function readToken() {
+  try { return sessionStorage.getItem(TOKEN_KEY) || null; } catch { return null; }
+}
+
+function writeToken(token) {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch { /* storage blocked */ }
+}
+
+let usage = null;
+let arming = null;
+
+async function arm() {
+  if (!usage || !readToken() || arming) return;
+  arming = (async () => {
+    try { await usage.enable(); } catch { return; }
+    usage.track('app.open');
+  })().finally(() => { arming = null; });
+  await arming;
+}
+
+/** Called when Cumulus://ID sign-in finishes on this device. */
+export function hrvstSignedIn(idToken) {
+  if (typeof idToken === 'string' && idToken) writeToken(idToken);
+  arm();
+}
 
 export async function mountHrvst() {
-  const host = document.getElementById('hrvst-share');
-  const note = document.getElementById('hrvst-note');
-  if (!host) return;
   let cfg = { enabled: false };
-  try { cfg = await (await fetch('/api/hrvst')).json(); } catch { /* relay answered nothing */ }
-  if (!cfg.enabled || !globalThis.HRVSTUsage) {
-    if (note) note.textContent = 'This relay has no HRVST server configured, so usage sharing stays off.';
-    return;
-  }
-  const usage = globalThis.HRVSTUsage.init({
+  try { cfg = await (await fetch('/api/hrvst')).json(); } catch { return; }
+  if (!cfg.enabled || !globalThis.HRVSTUsage) return;
+  usage = globalThis.HRVSTUsage.init({
     app: cfg.app,
     appName: cfg.appName,
     endpoint: cfg.endpoint,
-    token: () => globalThis.CumulusID?.token?.() || null,
+    token: readToken,
   });
-  usage.renderToggle(host);
-  globalThis.fabricHrvst = usage;
-  if (note && cfg.silo) {
-    note.replaceChildren();
-    const a = document.createElement('a');
-    a.href = cfg.silo;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    a.textContent = 'Open your HRVST silo';
-    note.append(a);
-  }
-  usage.track('app.open');
+  globalThis.fabricHrvst = { signedIn: hrvstSignedIn };
+  await arm();
 }

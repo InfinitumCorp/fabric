@@ -741,17 +741,17 @@ export async function createRelay({
           if (!mine) store.linkCid(r.key, me.handle);
           for (const w of socketsOf(me.handle)) send(w, cidStatus(me.handle));
           log(`[relay] ${me.handle} linked a CID`);
-          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'link', ...who });
+          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'link', ...who, idToken: r.idToken });
         }
         if (r.purpose === 'restore') {
           const handle = store.cidHandle(r.key);
           const info = handle && store.backupInfo(handle);
-          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'restore', ...who, handle, backup: info ? { ...info, ticket: newTicket('down', handle) } : null });
+          return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'restore', ...who, idToken: r.idToken, handle, backup: info ? { ...info, ticket: newTicket('down', handle) } : null });
         }
         // register: remember the proof for this socket's next registration of a new address
         if (store.cidHandle(r.key)) return fail('This Cumulus://ID already has a FabriC++ address. Restore it instead.');
         cidProof = { key: r.key, email: r.email };
-        return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'register', ...who });
+        return send(ws, { type: 'cid_done', ref: msg.ref, purpose: 'register', ...who, idToken: r.idToken });
       }
 
       // ----- sealed sender: no registration, so the relay doesn't learn who is sending -----

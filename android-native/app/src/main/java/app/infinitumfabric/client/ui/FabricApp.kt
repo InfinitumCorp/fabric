@@ -359,10 +359,6 @@ private fun Feed(model: FabricViewModel, title: String, body: String) {
     NavRow(model)
     Text(title, style = MaterialTheme.typography.titleMedium)
     Text(body, style = MaterialTheme.typography.bodySmall)
-    Text(
-        "Usage sharing, if this relay names an HRVST server, stays in Settings and does nothing until you turn it on.",
-        style = MaterialTheme.typography.bodySmall,
-    )
     FabricAdBanner()
 }
 

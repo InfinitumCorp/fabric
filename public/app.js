@@ -24,7 +24,7 @@ import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
 import { mountSpaces } from '/spaces.js';
-import { mountHrvst } from '/hrvst-boot.js';
+import { mountHrvst, hrvstSignedIn } from '/hrvst-boot.js';
 import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
 import { openSeal } from '/shared/sealbox.js';
 import { applyAction, actionPayload, quoteOf, extrasOf, reactionSummary, QUICK_REACTIONS, isTtl, ttlLabel } from '/shared/actions.js';
@@ -3147,7 +3147,9 @@ async function cidSignIn(purpose, note, { create = false } = {}) {
     setTimeout(() => { if (cidWaits.delete(started.state)) reject(new Error('Sign-in timed out. Try again.')); }, 10 * 60_000);
   }).finally(() => { note.textContent = ''; });
   if (back.error) throw new Error(back.error === 'access_denied' ? 'Sign-in cancelled.' : `Cumulus://ID: ${back.errorDescription || back.error}`);
-  return request({ type: 'cid_finish', state: started.state, code: back.code });
+  const done = await request({ type: 'cid_finish', state: started.state, code: back.code });
+  if (done?.idToken) hrvstSignedIn(done.idToken);
+  return done;
 }
 
 const who = (r) => r?.email || r?.name || 'your Cumulus://ID';

@@ -1,13 +1,18 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { ActivityIndicator, Pressable, View, Text, StyleSheet } from "react-native";
 import { theme } from "./src/core/theme";
 import { displayName } from "./src/core/cid";
 import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
 import { Billing, BILLING_HIDDEN } from "./src/Billing";
+import { enableHrvst } from "./src/core/hrvst";
 
 export default function App() {
   const cid = useCumulusId();
+  useEffect(() => {
+    const token = cid.session?.token;
+    if (token) enableHrvst(token).catch(() => {});
+  }, [cid.session?.token]);
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{theme.name}</Text>

@@ -56,6 +56,8 @@ export function phoneFromEnv(env = process.env) {
       pool: (env.FABRIC_BURNER_POOL || '').split(',').map((s) => s.trim()).filter((n) => E164_RE.test(n)),
       cooldownMs: Math.max(0, Number(env.FABRIC_BURNER_COOLDOWN_DAYS ?? 90) || 0) * 86_400_000,
       checkoutUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_CHECKOUT_URL || '') ? env.FABRIC_BURNER_CHECKOUT_URL : null,
+      lowWater: Math.max(0, Math.floor(Number(env.FABRIC_BURNER_POOL_LOW) || 0)),
+      alertUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_POOL_ALERT_URL || '') ? env.FABRIC_BURNER_POOL_ALERT_URL : null,
     },
   };
   try { cfg.numbers = JSON.parse(env.FABRIC_PHONE_NUMBERS || '{}'); } catch { /* ignored: bad JSON */ }
@@ -124,8 +126,33 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
-  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, ...cfg.burner };
+  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, lowWater: 0, alertUrl: null, ...cfg.burner };
   if (burnerCfg.enabled) for (const n of burnerCfg.pool) store.addToPool(n);
+
+  // Pool running low: the operator buys numbers (nothing is bought here). A warning in the log and,
+  // with FABRIC_BURNER_POOL_ALERT_URL, a POST there: once when free numbers drop under the mark,
+  // again at most daily while they stay under it. Nothing about accounts is sent.
+  const POOL_ALERT_EVERY_MS = 86_400_000;
+  let poolAlertAt = 0;
+  function poolState(now = Date.now()) {
+    const st = store.poolStats(now);
+    return { ...st, lowWater: burnerCfg.lowWater, low: burnerCfg.lowWater > 0 && st.free < burnerCfg.lowWater };
+  }
+  function checkPool(now = Date.now()) {
+    if (!burnerCfg.enabled || !burnerCfg.lowWater) return null;
+    const st = poolState(now);
+    if (!st.low) { poolAlertAt = 0; return null; }
+    if (poolAlertAt && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
+    poolAlertAt = now;
+    log(`[phone] burner pool low: ${st.free} free of ${st.total} (mark ${st.lowWater}); buy numbers and add them with POST /api/phone/pool`);
+    const alert = { event: 'burner_pool_low', free: st.free, total: st.total, lent: st.lent, lowWater: st.lowWater, at: now };
+    if (burnerCfg.alertUrl) {
+      Promise.resolve()
+        .then(() => fetchImpl(burnerCfg.alertUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(alert), signal: AbortSignal.timeout(10_000) }))
+        .catch((e) => log(`[phone] pool alert not sent: ${e.message}`));
+    }
+    return alert;
+  }
   const buckets = {
     token: new Buckets(10, 10 / 60),        // access tokens per device
     call: new Buckets(10, 30 / 3600),       // outgoing calls per account: 10 at once, 30 an hour
@@ -389,6 +416,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!store.poolHasFree()) return fail('no numbers are free right now; try again later');
         if (buckets.burner.take(me.handle)) return fail('too many new numbers today');
         const number = store.takeLine(me.handle);
+        checkPool();
         if (!number) return fail('no numbers are free right now; try again later');
         pushStatus(me.handle);
         return reply({ ...status(me.handle), type: 'burner_created', line: number });
@@ -429,6 +457,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
           number = store.takeLine(me.handle, Date.now(), old);
           if (number) burnNow(me.handle, old);
         });
+        checkPool();
         if (!number) return fail('no numbers are free right now; try again later');
         pushStatus(me.handle);
         return reply({ ...status(me.handle), type: 'burner_rotated', old, line: number });
@@ -444,6 +473,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     const touched = new Set();
     for (const { handle, number } of store.excessLines()) { if (burnNow(handle, number)) touched.add(handle); }
     for (const h of touched) pushStatus(h);
+    checkPool();
     return n;
   }
 
@@ -456,7 +486,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     return { id, handle, size, period, expiresAt: until };
   }
 
-  return { http, ws, expire, grant, status, pushStatus, burnersEnabled: burnerCfg.enabled };
+  return { http, ws, expire, grant, status, pushStatus, poolState, checkPool, burnersEnabled: burnerCfg.enabled };
 }
 
 /**

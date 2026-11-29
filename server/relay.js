@@ -515,9 +515,10 @@ export async function createRelay({
           if (bad !== undefined) return json(400, { error: `not E.164: ${String(bad).slice(0, 20)}` });
           const skipped = add.filter((n) => !store.addToPool(n));
           for (const n of remove) store.removeFromPool(n); // a number already lent stays with its owner until burned
-          return json(200, { ...store.poolStats(), skipped });
+          phoneSvc.checkPool();
+          return json(200, { ...phoneSvc.poolState(), skipped });
         }
-        return json(200, store.poolStats());
+        return json(200, phoneSvc.poolState());
       }
       if (url.pathname === '/api/phone/bundles' && req.method === 'POST') {
         // operator: someone bought a burner bundle (payment is handled outside the relay)

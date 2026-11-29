@@ -222,6 +222,8 @@ Operator side (payment happens outside the relay, for example at `FABRIC_BURNER_
 | `POST /api/phone/bundles {"handle","size":1\|2\|5,"period":"month"\|"year","id"}` | record a paid bundle; `id` makes it idempotent (e.g. the order id), optional `expiresAt` |
 | `FABRIC_BURNER_COOLDOWN_DAYS` | how long a burned number rests (default 90) |
 | `FABRIC_BURNER_CHECKOUT_URL` | https page the app's **Get** buttons open, with `?bundle=&period=` and nothing about the account |
+| `FABRIC_BURNER_POOL_LOW` | warn when fewer numbers than this are free (default 0 = off). The relay logs it and `GET /api/phone/pool` shows `low: true`; nothing is bought |
+| `FABRIC_BURNER_POOL_ALERT_URL` | optional https URL the relay POSTs `{event: "burner_pool_low", free, total, lent, lowWater, at}` to: once when the pool drops under the mark, then at most daily while it stays low. Nothing about accounts is sent |
 
 New burners are rate-limited (6 at once, 12 a day per account) so nobody can churn through the pool.
 

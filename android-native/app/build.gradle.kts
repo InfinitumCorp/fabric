@@ -1,5 +1,13 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// Google sample units until FabriC++ has its own. Do not copy another app's units.
+val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobTestBannerId = "ca-app-pub-3940256099942544/9214589741"
+fun fromEnv(property: String, env: String): String? =
+    (findProperty(property) as String?)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+val admobAppId = fromEnv("fabricAdmobAppId", "FABRIC_ADMOB_APP_ID") ?: admobTestAppId
+val admobBannerId = fromEnv("fabricAdmobBannerId", "FABRIC_ADMOB_BANNER_ID") ?: admobTestBannerId
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -37,6 +45,8 @@ android {
         // Plans and billing are hidden on MIL/defense builds: -Pedition=mil.
         val edition = ((project.findProperty("edition") as String?) ?: "commercial").lowercase()
         buildConfigField("boolean", "BILLING_ENABLED", (!edition.startsWith("mil") && edition != "defense").toString())
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+        manifestPlaceholders["admobAppId"] = admobAppId
     }
 
     // Release signing: keystore and password files stay outside the repo.
@@ -116,6 +126,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // Amplitude analytics (official SDK). Page views/sessions only; see FabricApplication.
     implementation("com.amplitude:analytics-android:1.37.1")
+    implementation("androidx.fragment:fragment-ktx:1.8.8")
+    implementation("com.google.android.gms:play-services-ads:24.4.0")
+    implementation("com.google.android.ump:user-messaging-platform:3.2.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
@@ -127,4 +140,12 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    doFirst {
+        check(findProperty("fabricAllowTestAds") == "true" || (admobAppId != admobTestAppId && admobBannerId != admobTestBannerId)) {
+            "Release builds need FabriC++ AdMob IDs: -PfabricAdmobAppId=... -PfabricAdmobBannerId=... (or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID)"
+        }
+    }
 }

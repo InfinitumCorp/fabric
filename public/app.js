@@ -24,6 +24,7 @@ import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
 import { mountSpaces } from '/spaces.js';
+import { mountHrvst } from '/hrvst-boot.js';
 import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
 import { openSeal } from '/shared/sealbox.js';
 import { applyAction, actionPayload, quoteOf, extrasOf, reactionSummary, QUICK_REACTIONS, isTtl, ttlLabel } from '/shared/actions.js';
@@ -1891,6 +1892,7 @@ function switchTab(name) {
   if (name === 'calls') renderCallLog();
   if (name === 'settings') renderSettings();
   spacesUi?.onShow(name); // channels, large groups, Plus (public/spaces.js)
+  if (name !== 'spaces') { try { globalThis.FabricShell?.setAdPlace?.(''); } catch { /* browser */ } }
   // phones show one screen at a time: the chat list, a top-level section, or a deep screen
   if (name === 'chats') setScreen(active && !$('thread').classList.contains('hidden') ? 'deep' : 'list');
   else setScreen(SUBVIEWS[name] ? 'deep' : 'main');
@@ -3797,3 +3799,4 @@ bots = installBots({
 });
 startHandleDisplay();
 boot();
+mountHrvst();

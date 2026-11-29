@@ -28,6 +28,7 @@ import {
 import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
 import { PURPOSES, defaultConsent, contributionWeight, allocate } from '../shared/economy.js';
+import { hrvstPublicConfig } from './hrvst.js';
 import { openStore } from './store.js';
 import { backupFromEnv, createBackup } from './backup.js';
 import { defaultLimits, MAX_SOCKETS_PER_IP, DAILY_CAPS } from './limits.js';
@@ -357,8 +358,10 @@ export async function createRelay({
     // With FABRIC Phone on, the Twilio Voice SDK (served from this origin) talks to Twilio's servers.
     // Amplitude (page views and sessions, vendored SDK served from here) posts to api2/api.amplitude.com.
     const twilio = phoneSvc ? ' https://*.twilio.com wss://*.twilio.com' : '';
+    const hrvst = hrvstPublicConfig();
+    const hrvstConnect = hrvst.enabled ? ` ${hrvst.origin}` : '';
     res.setHeader('content-security-policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}; img-src 'self' data:; ` +
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}; img-src 'self' data:; ` +
       `media-src 'self' blob:${phoneSvc ? ' https://sdk.twilio.com' : ''}; ` +
       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('x-content-type-options', 'nosniff');
@@ -423,6 +426,7 @@ export async function createRelay({
       }
       if (url.pathname === '/api/scalvs') return json(200, { enabled: Boolean(bot), handle: bot ? bot.handle : null, ai: Boolean(scalvsAi), ...(scalvsAi?.model ? { model: scalvsAi.model } : {}) });
       if (url.pathname === '/api/cid') return json(200, { enabled: Boolean(cidSvc), required: Boolean(cidSvc && cid.required) });
+      if (url.pathname === '/api/hrvst') return json(200, hrvstPublicConfig());
       // ----- plans -----
       if (url.pathname === '/api/plans') return json(200, { tiers: TIERS_PUBLIC(), payments: payments.mode, checkout: payments.mode === 'stub' || Boolean(payments.checkoutUrl) });
       if (url.pathname === '/api/plus/stripe' && req.method === 'POST') {

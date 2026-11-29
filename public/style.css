@@ -745,6 +745,10 @@ body:has(.screen:not(.hidden)) .boot { display: none; }
 .wa-row .avatar { width: 32px; height: 32px; font-size: 14px; }
 .wa-open { align-self: flex-start; text-decoration: none; margin-top: 4px; }
 .wa-card .ghost.small { align-self: flex-start; margin-top: 4px; }
+#hrvst-card { margin-top: 18px; }
+#hrvst-share label { display: flex; gap: 8px; align-items: flex-start; }
+#hrvst-share p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+#hrvst-note a { color: var(--accent); }
 .wa-once { display: inline-flex; align-items: center; gap: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong, var(--line)); border-radius: 0; padding: 8px 12px; font: inherit; cursor: pointer; }
 .wa-once:hover:not(:disabled) { border-color: var(--accent); }
 .wa-once.spent { color: var(--muted); cursor: default; }

@@ -45,6 +45,8 @@ sealed interface Screen {
     data object Settings : Screen
     data object Plan : Screen
     data object Data : Screen
+    data object Status : Screen
+    data object Channels : Screen
 }
 
 class FabricViewModel(
@@ -224,6 +226,7 @@ class FabricViewModel(
             }
             Screen.Data -> loadData()
             Screen.Settings -> loadSettings()
+            Screen.Status, Screen.Channels -> Unit
             else -> Unit
         }
     }

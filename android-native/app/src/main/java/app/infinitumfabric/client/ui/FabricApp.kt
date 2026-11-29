@@ -67,6 +67,8 @@ fun FabricApp(model: FabricViewModel, openCumulusId: (create: Boolean) -> Unit =
                 Screen.Settings -> Settings(model)
                 Screen.Plan -> Plan(model)
                 Screen.Data -> Data(model)
+                Screen.Status -> Feed(model, "Status", "24-hour updates. An ad can sit under this screen. Chats stay clear of ads.")
+                Screen.Channels -> Feed(model, "Channels", "Public channels. An ad can sit under this screen. Private chats and groups do not.")
             }
         }
     }
@@ -344,10 +346,24 @@ private fun Settings(model: FabricViewModel) {
 private fun NavRow(model: FabricViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         TextButton(onClick = { model.open(Screen.Chats) }) { Text("Chats", color = Accent) }
+        TextButton(onClick = { model.open(Screen.Status) }) { Text("Status", color = Accent) }
+        TextButton(onClick = { model.open(Screen.Channels) }) { Text("Channels", color = Accent) }
         TextButton(onClick = { model.open(Screen.Plan) }) { Text("Plan", color = Accent) }
         TextButton(onClick = { model.open(Screen.Data) }) { Text("Data", color = Accent) }
         TextButton(onClick = { model.open(Screen.Settings) }) { Text("Settings", color = Accent) }
     }
+}
+
+@Composable
+private fun Feed(model: FabricViewModel, title: String, body: String) {
+    NavRow(model)
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Text(body, style = MaterialTheme.typography.bodySmall)
+    Text(
+        "Usage sharing, if this relay names an HRVST server, stays in Settings and does nothing until you turn it on.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    FabricAdBanner()
 }
 
 @Composable

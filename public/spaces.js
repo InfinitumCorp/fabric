@@ -8,6 +8,7 @@
 import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/spaces.js';
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
+import { setFabricAdPlace } from '/ad-place.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -190,6 +191,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- one space ----------
   async function openSpace(sid) {
     openSid = sid;
+    const opened = cur();
+    setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
     $('sp-empty').classList.add('hidden');
     view.classList.add('sp-open');
@@ -203,6 +206,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
   function closeSpace() {
     openSid = null; posts = []; channelAd = null;
+    setFabricAdPlace('');
     $('sp-feed').classList.add('hidden');
     $('sp-empty').classList.remove('hidden');
     view.classList.remove('sp-open');

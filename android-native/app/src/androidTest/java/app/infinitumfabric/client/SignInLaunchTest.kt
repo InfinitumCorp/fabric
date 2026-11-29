@@ -1,8 +1,10 @@
 package app.infinitumfabric.client
 
 import android.view.WindowManager
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -20,7 +22,8 @@ class SignInLaunchTest {
     @Test
     fun showsCumulusIdSignInAndSecureWindow() {
         rule.onNodeWithText("FabriC++").assertIsDisplayed()
-        rule.onNodeWithText("Infinitum Corporation®").assertIsDisplayed()
+        rule.onNodeWithText("End-to-end encrypted cyber messaging").assertIsDisplayed()
+        rule.onAllNodesWithText("Infinitum Corporation®").assertCountEquals(0)
         rule.onNodeWithText("Sign in with Cumulus ID").assertIsDisplayed()
         rule.onNodeWithText("Create a Cumulus ID").assertIsDisplayed()
         rule.onNodeWithTag("advanced").performClick()

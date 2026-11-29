@@ -1,0 +1,97 @@
+# Unsigned macOS and iOS builds. This runner has no Apple signing identity, so
+# xcodebuild and electron-builder are told not to sign. The results are installable
+# only after a person signs them; Gatekeeper and the App Store will reject them as-is.
+name: Unsigned Apple builds
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-desktop:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Unsigned macOS Electron shell
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          npm ci
+          npm run dist -- --mac --arm64 --x64
+
+      - name: SHA-256
+        run: shasum -a 256 desktop/dist/*.dmg desktop/dist/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fabric-desktop-macos-unsigned
+          path: |
+            desktop/dist/*.dmg
+            desktop/dist/*.zip
+          if-no-files-found: error
+
+  ios-unsigned:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install and prebuild the iOS project
+        working-directory: app
+        env:
+          CI: "1"
+        run: |
+          npm ci
+          npx expo prebuild --platform ios --no-install
+
+      - name: Install CocoaPods
+        working-directory: app/ios
+        run: pod install
+
+      - name: Unsigned iOS device build
+        working-directory: app/ios
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -workspace FabriC.xcworkspace \
+            -scheme FabriC \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+          app="$(find build/Build/Products/Release-iphoneos -name '*.app' -maxdepth 1 -type d | head -1)"
+          test -n "$app"
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$app" Payload/
+          zip -r -y -q FabriC-unsigned.ipa Payload
+          shasum -a 256 FabriC-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fabric-ios-unsigned
+          path: app/ios/FabriC-unsigned.ipa
+          if-no-files-found: error

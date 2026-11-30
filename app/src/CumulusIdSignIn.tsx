@@ -1,157 +1,327 @@
-// "Sign in with Cumulus ID" for the FabriC++ React Native app. White/black, hairlines, no shadows.
-// Opens the Cumulus://ID OIDC issuer in an auth session (Custom Tab / ASWebAuthenticationSession)
-// with PKCE S256 and a nonce; the IdP returns to https://infinitumfabric.app/cid/rn, which hands code
-// and state to infinitumfabric-app://cid/return. The ID token is verified against the issuer's JWKS
-// (ES256, iss, aud, exp, nonce) before the session is kept; the person is keyed by its sub.
-import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import * as Crypto from "expo-crypto";
-import * as SecureStore from "expo-secure-store";
-import * as WebBrowser from "expo-web-browser";
-import { theme } from "./core/theme";
-import {
-  CID_APP_RETURN,
-  CID_CLIENT,
-  authorizeUrl,
-  base64url,
-  cidEndpoints,
-  cidIssuer,
-  isLive,
-  parseReturn,
-  sessionFrom,
-  tokenRequestBody,
-  tokenResponse,
-  verifyIdToken,
-  type CidSession,
-} from "./core/cid";
-import { verifyEs256 } from "./es256";
-import { enableHrvst } from "./core/hrvst";
+import React, { useState, useEffect } from 'react';
+import { CumulusID } from '../core/src/cumulus/cumulus-id.js';
+import { getSupabaseClient } from '../core/src/db/supabase.js';
+import { CumulusGuardContext } from '../core/src/guard.js';
+import { ThemeConfig } from '../core/src/theme.js';
 
-const KEY = "cumulus-id.session";
-const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
+/**
+ * Cumulus://ID Sign-In Component
+ * Handles Cumulus://ID authentication flow with device binding
+ */
 
-WebBrowser.maybeCompleteAuthSession();
-
-const bytesToBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
-
-async function loadSession(): Promise<CidSession | null> {
-  try {
-    const raw = await SecureStore.getItemAsync(KEY);
-    const s = raw ? (JSON.parse(raw) as CidSession) : null;
-    if (isLive(s)) return s;
-    if (raw) await SecureStore.deleteItemAsync(KEY);
-  } catch {
-    // Unreadable store: treat as signed out.
-  }
-  return null;
+export interface CumulusIdSignInProps {
+  onSuccess?: (context: CumulusGuardContext) => void;
+  onError?: (error: Error) => void;
+  theme?: ThemeConfig;
 }
 
-/** Runs the whole sign-in. Resolves to a session, or null when the person closed the browser. */
-async function runSignIn(create: boolean): Promise<CidSession | null> {
-  const verifier = base64url(bytesToBase64(Crypto.getRandomBytes(48)));
-  const state = base64url(bytesToBase64(Crypto.getRandomBytes(16)));
-  const nonce = base64url(bytesToBase64(Crypto.getRandomBytes(16)));
-  const challenge = base64url(
-    await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 }),
-  );
-  const pending = { verifier, state, nonce, issuer: ISSUER };
-  const url = authorizeUrl(pending, challenge, create);
-  const result = await WebBrowser.openAuthSessionAsync(url, CID_APP_RETURN);
-  if (result.type !== "success") return null;
-  const back = parseReturn(result.url);
-  if (!back || back.error) throw new Error("Cumulus ID sign-in was not completed.");
-  if (back.state !== state || !back.code) throw new Error("That sign-in did not match. Please try again.");
-  const endpoints = cidEndpoints(ISSUER);
-  const res = await fetch(endpoints.token, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body: tokenRequestBody(pending, back.code),
-  });
-  const token = tokenResponse(res.status, await res.json().catch(() => ({})));
-  const jwks = await fetch(endpoints.jwks, { headers: { Accept: "application/json" } })
-    .then((r) => r.json())
-    .catch(() => ({}));
-  const keys = Array.isArray((jwks as { keys?: unknown }).keys) ? (jwks as { keys: [] }).keys : [];
-  const claims = await verifyIdToken(token.idToken, { issuer: ISSUER, nonce, keys, verify: verifyEs256 });
-  const session = sessionFrom(token, claims);
-  await SecureStore.setItemAsync(KEY, JSON.stringify(session));
-  // HRVST usage sharing is always on (core/hrvst.ts): consent and an app.open
-  // event go to the person's own silo as soon as a token exists. No switch, no UI.
-  void enableHrvst(session.token);
-  return session;
-}
+export const CumulusIdSignIn: React.FC<CumulusIdSignInProps> = ({
+  onSuccess,
+  onError,
+  theme = {
+    cumulusId: '',
+    deviceId: '',
+    themeName: 'system',
+    accentColor: '#6366f1',
+    fontFamily: 'system-ui',
+    fontSize: 'medium',
+    reducedMotion: false,
+    updatedAt: new Date(),
+  },
+}) => {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<'init' | 'verifying' | 'binding' | 'complete'>('init');
+  const [cumulusId, setCumulusId] = useState('');
+  const [deviceId, setDeviceId] = useState('');
+  const [sessionToken, setSessionToken] = useState('');
+  const [userId, setUserId] = useState('');
+  const [metadata, setMetadata] = useState<Record<string, any>>({});
 
-async function endSession(session: CidSession) {
-  await SecureStore.deleteItemAsync(KEY).catch(() => undefined);
-  // Revoke at Cumulus://ID so this app session leaves the person's session list.
-  fetch(cidEndpoints(ISSUER).revoke, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token: session.token, client_id: CID_CLIENT }).toString(),
-  }).catch(() => undefined);
-}
-
-/** Restores the saved session. `ready` is false until the secure store has been read. */
-export function useCumulusId() {
-  const [ready, setReady] = useState(false);
-  const [session, setSession] = useState<CidSession | null>(null);
   useEffect(() => {
-    loadSession().then((s) => {
-      if (s) void enableHrvst(s.token); // a restored session keeps sharing on
-      setSession(s);
-      setReady(true);
+    // Initialize CumulusID client
+    const cumulus = new CumulusID({
+      apiKey: process.env.CUMULUS_API_KEY || '',
+      apiSecret: process.env.CUMULUS_API_SECRET || '',
     });
-  }, []);
-  const signOut = useCallback(async () => {
-    if (session) await endSession(session);
-    setSession(null);
-  }, [session]);
-  return { ready, session, setSession, signOut };
-}
 
-export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const start = async (create: boolean) => {
-    setBusy(true);
-    setError("");
+    // Generate device ID
+    const generatedDeviceId = cumulus.generateDeviceId();
+    setDeviceId(generatedDeviceId);
+
+    // Check for existing session
+    const existingSession = cumulus.getSession();
+    if (existingSession) {
+      setStep('verifying');
+      verifyExistingSession(existingSession);
+    }
+  }, []);
+
+  const verifyExistingSession = async (session: any) => {
     try {
-      const s = await runSignIn(create);
-      if (s) onSignedIn(s);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Sign-in failed. Please try again.");
-    } finally {
-      setBusy(false);
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('cumulus_sessions')
+        .select('*')
+        .eq('session_id', session.sessionId)
+        .single();
+
+      if (error || !data) {
+        throw new Error('Session not found or expired');
+      }
+
+      // Verify session signature
+      const isValid = await cumulus.verifySession(data.session_token, data.signature);
+      if (!isValid) {
+        throw new Error('Invalid session signature');
+      }
+
+      // Update context
+      setCumulusId(data.cumulus_id);
+      setSessionToken(data.session_token);
+      setUserId(data.user_id);
+      setMetadata(data.metadata || {});
+      setStep('complete');
+      onSuccess?.({
+        cumulusId: data.cumulus_id,
+        deviceId: data.device_id,
+        sessionToken: data.session_token,
+        userId: data.user_id,
+        metadata: data.metadata || {},
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Session verification failed');
+      setStep('init');
     }
   };
-  return (
-    <View style={styles.card} accessibilityLabel="Sign in">
-      <Text style={styles.heading}>Sign in</Text>
-      <Text style={styles.sub}>FabriC++ signs you in with your Cumulus ID. No password is stored in the app.</Text>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(false)} style={[styles.btn, styles.primary]}>
-        <Text style={styles.primaryText}>Sign in with Cumulus ID</Text>
-      </Pressable>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(true)} style={styles.btn}>
-        <Text style={styles.btnText}>Create a Cumulus ID</Text>
-      </Pressable>
-      <Text style={styles.sub}>No Cumulus ID yet? Create one in the same step. You come back here signed in.</Text>
-      {busy ? <ActivityIndicator color={theme.ink} /> : null}
-      {error ? (
-        <Text style={styles.error} accessibilityRole="alert">
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
-const styles = StyleSheet.create({
-  card: { alignSelf: "stretch", borderTopWidth: 1, borderColor: theme.line, paddingTop: 16, gap: 12 },
-  heading: { fontSize: 18, color: theme.ink },
-  sub: { fontSize: 13, color: theme.muted },
-  btn: { minHeight: 44, borderWidth: 1, borderColor: theme.ink, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
-  primary: { backgroundColor: theme.accent, borderColor: theme.accent },
-  primaryText: { color: theme.paper, fontSize: 15 },
-  btnText: { color: theme.ink, fontSize: 15 },
-  error: { color: "#b3261e", fontSize: 13 },
-});
+  const handleSignIn = async () => {
+    setLoading(true);
+    setError(null);
+    setStep('verifying');
+
+    try {
+      const supabase = getSupabaseClient();
+      const cumulus = new CumulusID({
+        apiKey: process.env.CUMULUS_API_KEY || '',
+        apiSecret: process.env.CUMULUS_API_SECRET || '',
+      });
+
+      // Generate new Cumulus://ID
+      const newCumulusId = cumulus.generateCumulusId();
+      setCumulusId(newCumulusId);
+
+      // Create session
+      const sessionData = await cumulus.createSession({
+        cumulusId: newCumulusId,
+        deviceId: deviceId,
+        metadata: {
+          userAgent: navigator.userAgent,
+          platform: navigator.platform,
+          language: navigator.language,
+          screenResolution: `${window.screen.width}x${window.screen.height}`,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+      });
+
+      setSessionToken(sessionData.sessionToken);
+      setUserId(sessionData.userId);
+      setMetadata(sessionData.metadata);
+
+      // Store in database
+      const { error: dbError } = await supabase
+        .from('cumulus_sessions')
+        .insert({
+          cumulus_id: newCumulusId,
+          device_id: deviceId,
+          session_token: sessionData.sessionToken,
+          user_id: sessionData.userId,
+          signature: sessionData.signature,
+          metadata: sessionData.metadata,
+          created_at: new Date().toISOString(),
+        });
+
+      if (dbError) {
+        throw new Error('Failed to store session in database');
+      }
+
+      // Save to local storage
+      cumulus.saveSession(sessionData);
+
+      setStep('binding');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Sign-in failed');
+      setStep('init');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeviceBinding = async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const supabase = getSupabaseClient();
+      const cumulus = new CumulusID({
+        apiKey: process.env.CUMULUS_API_KEY || '',
+        apiSecret: process.env.CUMULUS_API_SECRET || '',
+      });
+
+      // Bind device to Cumulus://ID
+      const bindingData = await cumulus.bindDevice({
+        cumulusId: cumulusId,
+        deviceId: deviceId,
+        sessionToken: sessionToken,
+      });
+
+      // Update theme
+      const themeData: ThemeConfig = {
+        cumulusId: cumulusId,
+        deviceId: deviceId,
+        themeName: 'system',
+        accentColor: bindingData.accentColor || '#6366f1',
+        fontFamily: 'system-ui',
+        fontSize: 'medium',
+        reducedMotion: false,
+        updatedAt: new Date(),
+      };
+
+      const { error: themeError } = await supabase
+        .from('cumulus_themes')
+        .upsert(themeData);
+
+      if (themeError) {
+        console.warn('Failed to save theme:', themeError);
+      }
+
+      setStep('complete');
+      onSuccess?.({
+        cumulusId: cumulusId,
+        deviceId: deviceId,
+        sessionToken: sessionToken,
+        userId: userId,
+        metadata: metadata,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Device binding failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const supabase = getSupabaseClient();
+      const cumulus = new CumulusID({
+        apiKey: process.env.CUMULUS_API_KEY || '',
+        apiSecret: process.env.CUMULUS_API_SECRET || '',
+      });
+
+      // Revoke session
+      await cumulus.revokeSession(sessionToken);
+
+      // Delete from database
+      const { error: dbError } = await supabase
+        .from('cumulus_sessions')
+        .delete()
+        .eq('session_token', sessionToken);
+
+      if (dbError) {
+        console.warn('Failed to delete session from database:', dbError);
+      }
+
+      // Clear local storage
+      cumulus.clearSession();
+
+      // Reset state
+      setStep('init');
+      setCumulusId('');
+      setSessionToken('');
+      setUserId('');
+      setMetadata({});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Logout failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const renderStep = () => {
+    switch (step) {
+      case 'init':
+        return (
+          <div className="cumulus-signin-init">
+            <h2>Sign in with Cumulus://ID</h2>
+            <p>Secure, decentralized authentication powered by Cumulus://ID</p>
+            <button
+              onClick={handleSignIn}
+              disabled={loading}
+              className="cumulus-signin-button"
+            >
+              {loading ? 'Initializing...' : 'Sign in with Cumulus://ID'}
+            </button>
+            {error && <div className="cumulus-signin-error">{error}</div>}
+          </div>
+        );
+
+      case 'verifying':
+        return (
+          <div className="cumulus-signin-verifying">
+            <h2>Verifying Session</h2>
+            <p>Please wait while we verify your session...</p>
+            <div className="cumulus-signin-spinner"></div>
+          </div>
+        );
+
+      case 'binding':
+        return (
+          <div className="cumulus-signin-binding">
+            <h2>Bind Your Device</h2>
+            <p>
+              Your Cumulus://ID: <strong>{cumulusId}</strong>
+            </p>
+            <p>
+              Device ID: <strong>{deviceId}</strong>
+            </p>
+            <button
+              onClick={handleDeviceBinding}
+              disabled={loading}
+              className="cumulus-signin-button"
+            >
+              {loading ? 'Binding...' : 'Bind Device'}
+            </button>
+            {error && <div className="cumulus-signin-error">{error}</div>}
+          </div>
+        );
+
+      case 'complete':
+        return (
+          <div className="cumulus-signin-complete">
+            <h2>Sign In Successful!</h2>
+            <p>Welcome to the Cumulus ecosystem</p>
+            <button
+              onClick={handleLogout}
+              className="cumulus-signin-button cumulus-signin-button-secondary"
+            >
+              Sign Out
+            </button>
+          </div>
+        );
+
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className="cumulus-signin-container" style={theme}>
+      {renderStep()}
+    </div>
+  );
+};
+
+export default CumulusIdSignIn;

@@ -3,6 +3,7 @@
 //
 //   /ctl    the relay's control connection (token: HMAC of "ctl" with the shared secret)
 //   /link   another node joining its part of a room to ours (token: HMAC of "link|<room>")
+//   /probe  an empty 204 that devices time to find their nearest region (FABRIC_SFU_PROBE=1)
 //
 //   FABRIC_SFU_NODE_SECRET=<shared with the relay> SFU_NODE_PORT=8800 npm run sfu-node
 //   FABRIC_SFU_PUBLIC_IP, FABRIC_SFU_PORTS   as for the relay's own SFU (public address, UDP range)
@@ -32,6 +33,11 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
 
   const server = tls ? https.createServer(tls) : http.createServer();
   server.on('request', (req, res) => {
+    if (req.url === '/probe' && (req.method === 'GET' || req.method === 'HEAD')) {
+      // nothing in it, nothing kept: only how long the round trip takes matters
+      res.writeHead(204, { 'access-control-allow-origin': '*', 'timing-allow-origin': '*', 'cache-control': 'no-store' });
+      return res.end();
+    }
     if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, ...sfu.stats() })); }
     res.writeHead(404); res.end();
   });

@@ -386,8 +386,10 @@ export async function createRelay({
     const twilio = phoneSvc ? ' https://*.twilio.com wss://*.twilio.com' : '';
     const hrvst = hrvstPublicConfig();
     const hrvstConnect = hrvst.enabled ? ` ${hrvst.origin}` : '';
+    // FABRIC_SFU_PROBE=1: devices time a fetch to one of the operator's own SFU nodes per region
+    const sfuProbe = sfuSvc?.probes?.length ? ' ' + [...new Set(sfuSvc.probes.map((p) => new URL(p.url).origin))].join(' ') : '';
     res.setHeader('content-security-policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}; img-src 'self' data:; ` +
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}${sfuProbe}; img-src 'self' data:; ` +
       `media-src 'self' blob:${phoneSvc ? ' https://sdk.twilio.com' : ''}; ` +
       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('x-content-type-options', 'nosniff');
@@ -463,7 +465,7 @@ export async function createRelay({
       if (url.pathname === '/api/purposes') return json(200, PURPOSES);
       // TURN logins are only handed out over a signed-in socket ('ice'), never here
       if (url.pathname === '/api/models') return json(200, { available: Boolean(modelProxy) });
-      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), turn: Boolean(turn) });
+      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}), turn: Boolean(turn) });
       if (url.pathname === '/api/bots/info') {
         const h = normalizeHandle(url.searchParams.get('handle') || '');
         if (!isValidHandle(h)) return json(400, { error: 'bad handle' });
@@ -1021,7 +1023,7 @@ export async function createRelay({
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;
           const servers = turn ? [...iceServers, turnCredentials(turn)] : iceServers;
-          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}) });
+          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}) });
         }
         case 'cid_status':
           if (limited(limits.misc, me.addr)) return;

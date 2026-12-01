@@ -15,6 +15,12 @@
 // newcomer goes to a node in its region: one already hosting the room if it has room, else a fresh
 // one there linked to the others, so people far apart each talk to a node near them and only the
 // node-to-node link crosses the distance.
+//
+// Measured latency (FABRIC_SFU_PROBE=1, regions required): the relay also lists one probe URL per
+// region (`https://<node>/probe`, an empty 204). Before joining, a device times a couple of fetches
+// to each and sends `rtt: { eu: 38, us: 121 }` with sfu_join. The fastest region it measured wins;
+// the time zone is the fallback when it sends none (or none the cluster knows). Like the time zone,
+// the timings only pick the node: they are never stored or passed on.
 
 import WebSocket from 'ws';
 import { nodeToken } from './sfu-link.js';
@@ -46,6 +52,31 @@ export function regionOfZone(tz, zones) {
   return best;
 }
 
+/** Most regions a device may report timings for; more than that is not a real measurement. */
+export const MAX_RTT_REGIONS = 16;
+export const MAX_RTT_MS = 10_000;
+
+/**
+ * The region with the lowest measured round trip, among `known` regions. `rtt` comes from the
+ * device: anything that is not a small object of region → milliseconds (0..10 s) is ignored.
+ */
+export function regionOfRtt(rtt, known) {
+  if (!rtt || typeof rtt !== 'object' || Array.isArray(rtt)) return null;
+  const entries = Object.entries(rtt);
+  if (entries.length > MAX_RTT_REGIONS) return null;
+  let best = null, ms = Infinity;
+  for (const [region, v] of entries) {
+    if (!known.has(region) || typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_RTT_MS) continue;
+    if (v < ms) { best = region; ms = v; }
+  }
+  return best;
+}
+
+/** The plain-HTTP probe on a node: ws:// → http://, wss:// → https://, path /probe. */
+export function probeUrl(wsOrigin) {
+  return String(wsOrigin).replace(/^ws(s?):\/\//, 'http$1://').replace(/\/$/, '') + '/probe';
+}
+
 export function clusterFromEnv(env = process.env) {
   const entries = (env.FABRIC_SFU_NODES || '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!entries.length) return null;
@@ -61,12 +92,19 @@ export function clusterFromEnv(env = process.env) {
   const cap = Number(env.FABRIC_SFU_NODE_CAP || 25);
   if (!Number.isInteger(cap) || cap < 1) throw new Error('FABRIC_SFU_NODE_CAP must be a positive whole number');
   const zones = env.FABRIC_SFU_REGION_ZONES ? parseZones(env.FABRIC_SFU_REGION_ZONES) : DEFAULT_ZONES;
-  return { urls: urls.map((u) => u.replace(/\/$/, '')), regions, zones, secret, cap };
+  const probe = env.FABRIC_SFU_PROBE === '1';
+  if (probe && !regions.some(Boolean)) throw new Error('FABRIC_SFU_PROBE=1 needs regions on FABRIC_SFU_NODES (eu=wss://…)');
+  return { urls: urls.map((u) => u.replace(/\/$/, '')), regions, zones, secret, cap, probe };
 }
 
-export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, secret, cap = 25, maxRoom = MAX_ROOM, send, log = () => {} }) {
+export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, secret, cap = 25, probe = false, maxRoom = MAX_ROOM, send, log = () => {} }) {
   const nodes = urls.map((url, i) => ({ url, region: regions[i] || null, ws: null, up: false, seq: 0, waiting: new Map(), retry: 1000, timer: null }));
   const regional = nodes.some((n) => n.region);
+  const known = new Set(nodes.map((n) => n.region).filter(Boolean));
+  // one probe per region: the first node listed there
+  const probes = regional && probe
+    ? [...known].map((region) => ({ region, url: probeUrl(nodes.find((n) => n.region === region).url) }))
+    : [];
   const memberNode = new Map(); // addr → node
   const memberRoom = new Map(); // addr → room
   const rooms = new Map();      // room → Map(node → members there)
@@ -157,7 +195,8 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     const prev = memberNode.get(addr);
     if (prev) { tell(prev, { t: 'gone', addr }); forget(addr); } // a rejoin starts clean, maybe elsewhere
     if (total(room) >= maxRoom) return 'room full';
-    const where = place(room, regional ? regionOfZone(msg.tz, zones) : null);
+    const region = regional ? (regionOfRtt(msg.rtt, known) ?? regionOfZone(msg.tz, zones)) : null;
+    const where = place(room, region);
     if (!where) return 'large calls are not available right now';
     const { node, linkTo } = where;
     for (const other of linkTo) {
@@ -167,7 +206,7 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     memberNode.set(addr, node);
     memberRoom.set(addr, room);
     setCount(room, node, count(room, node) + 1);
-    const { tz, ...forNode } = msg; // the time zone only picks the node; the node never sees it
+    const { tz, rtt, ...forNode } = msg; // the time zone and timings only pick the node; the node never sees them
     const r = await request(node, { t: 'ws', addr, msg: forNode });
     if (typeof r === 'string' && memberNode.get(addr) === node) forget(addr);
     return r;
@@ -198,6 +237,8 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     nodeOf: (addr) => memberNode.get(addr)?.url ?? null,
     /** Whether nodes carry regions, so devices should send their time zone with sfu_join. */
     regional,
+    /** With FABRIC_SFU_PROBE=1: [{ region, url }] for devices to time before sfu_join. */
+    probes,
     stats: () => ({ rooms: rooms.size, members: memberNode.size, nodes: nodes.map((n) => ({ url: n.url, up: n.up, members: load(n) })) }),
     close() {
       closed = true;

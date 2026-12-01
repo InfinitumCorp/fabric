@@ -193,7 +193,11 @@ export async function createRelay({
   // phone rows written before sealing are ciphertext from here on, or gone if they can't be sealed
   await migratePlainPhone(store);
   // plans, large groups and channels, sponsored posts (server/plus.js, spaces.js, ads.js)
-  const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)) });
+  const plus = createPlus({
+    store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)),
+    // a paid burner bundle (Stripe test mode) is granted like an operator grant
+    onBundle: phone?.burner?.enabled ? (b) => phoneSvc.grant(b) : null,
+  });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
@@ -249,7 +253,7 @@ export async function createRelay({
   };
 
   const phoneSvc = phone
-    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount })
+    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount, bundleCheckout: plus })
     : null;
   // linked phone numbers: dev mode (codes in the log) only when every allowed origin is local
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));

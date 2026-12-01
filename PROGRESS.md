@@ -1,6 +1,6 @@
 # FabriC++ progress
 
-Status on 2026-11-18. The full feature list, settings and layout are in [README.md](README.md).
+Status on 2026-12-02. The full feature list, settings and layout are in [README.md](README.md).
 
 ## Where FabriC++ runs
 
@@ -18,6 +18,11 @@ Status on 2026-11-18. The full feature list, settings and layout are in [README.
 - Sign-in is Cumulus ID everywhere, with "Create a Cumulus ID" in the same flow, and a mirror (`ru.id.cumuluscloud.app`) where Cloudflare is throttled.
 - Amplitude: page views and sessions only (Browser SDK 2.49.2 vendored, Android SDK 1.37.1). Off: autocapture of clicks and forms, session replay, remote config, diagnostics, IP tracking; on Android also city, DMA, location and advertising IDs. On the web it waits for a clean URL, so sign-in secrets in the URL never reach a page view.
 - The repository is public until launch: no keys, passwords or `.env` files in git.
+
+## Done in the 2026-12-02 session
+
+- Burner bundles can be bought in the app in Stripe test mode: `FABRIC_BURNER_CHECKOUT_LINKS` maps each bundle (`1:month`, `5:year`, …) to a test-mode Payment Link; `burner_checkout` returns it with an opaque reference; the existing signed webhook (`/api/plus/stripe`) adds the bundle and extends it on each paid invoice. Tests: `test/burner-checkout.test.js`.
+- Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open
 

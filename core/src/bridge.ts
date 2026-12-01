@@ -11,23 +11,21 @@ export type BridgeErrorCode = "store_locked" | "login_failed" | "bridge_unavaila
 export interface MatrixBridge {
   /** True only for a native module that has passed the Stage 3 spike checklist. */
   readonly encryptedMessaging: boolean;
-  restore(homeserver: string, session: Session): Promise<void>;
+  restore(homeserver: string): Promise<Session | null>;
   login(homeserver: string, username: string, password: string): Promise<Session>;
-  logout(session: Session): Promise<void>;
-  sendMessage(session: Session, roomId: string, content: string): Promise<void>;
-  encryptMessage(session: Session, roomId: string, content: string): Promise<string>;
+  logoutAndWipe(): Promise<void>;
+}
+
+export class BridgeUnavailableError extends Error {
+  code: BridgeErrorCode = "bridge_unavailable";
+  constructor() {
+    super("The native Matrix module is not built yet");
+  }
 }
 
 export const unavailableBridge: MatrixBridge = {
   encryptedMessaging: false,
-  restore: async () => { throw new Error("Bridge unavailable"); },
-  login: async () => { throw new Error("Bridge unavailable"); },
-  logout: async () => { throw new Error("Bridge unavailable"); },
-  sendMessage: async () => { throw new Error("Bridge unavailable"); },
-  encryptMessage: async () => { throw new Error("Bridge unavailable"); },
+  restore: async () => { throw new BridgeUnavailableError(); },
+  login: async () => { throw new BridgeUnavailableError(); },
+  logoutAndWipe: async () => { throw new BridgeUnavailableError(); },
 };
-
-export function getBridge(): MatrixBridge {
-  // TODO: Implement actual bridge detection
-  return unavailableBridge;
-}

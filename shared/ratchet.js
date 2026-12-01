@@ -12,6 +12,14 @@
 //   ratchet   KDF_RK = HKDF(salt = RK, ikm = DH out) -> (RK', CK)
 //             KDF_CK = HMAC(CK, 0x01) -> message key, HMAC(CK, 0x02) -> next CK
 //   message   AES-256-GCM, key and nonce from HKDF(message key); AAD = AD || header || routing
+//   KEM step  (v3 sessions) every KEM_EVERY sending chains a device offers a fresh ML-KEM-768 key in
+//             its headers (`kp`). The peer, the next time it starts a sending chain, encapsulates to
+//             it and mixes the secret into that chain's root step: KDF_RK(RK, DH out || SS). The
+//             ciphertext (`kc`, with `kk` naming the key) rides on every message of that chain. The
+//             secret key is deleted once used. So the ratchet heals against a quantum attacker too,
+//             not only at setup (after Apple's PQ3 and Signal's SPQR). Old clients never send `kp`,
+//             so nobody sends them `kc`; both fields are in the AAD, so stripping or changing them
+//             makes the message fail to decrypt rather than skipping the step.
 //
 // Every message key is used once and then deleted, so a stolen device state cannot read
 // earlier messages (forward secrecy). A fresh DH ratchet step on every reply heals the
@@ -51,10 +59,17 @@ async function hmac(keyBytes, data) {
   return new Uint8Array(await subtle.sign('HMAC', k, data));
 }
 
-async function kdfRK(rk, dhOut) {
-  const out = await hkdf(dhOut, rk, 'FABRIC/v2/ratchet', 64);
+async function kdfRK(rk, dhOut, kemSecret = null) {
+  const out = kemSecret
+    ? await hkdf(concat(dhOut, kemSecret), rk, 'FABRIC/v3/ratchet/ML-KEM-768', 64)
+    : await hkdf(dhOut, rk, 'FABRIC/v2/ratchet', 64);
   return [out.slice(0, 32), out.slice(32)];
 }
+
+export const KEM_EVERY = 10; // sending chains between offers of a fresh ML-KEM key
+const kemKeyId = async (pubB64) => b64(new Uint8Array(await subtle.digest('SHA-256', unb64(pubB64)))).slice(0, 22);
+
+const newKemState = () => ({ my: null, chains: 0, peer: null, used: null, out: null });
 
 async function kdfCK(ck) {
   return [await hmac(ck, Uint8Array.of(2)), await hmac(ck, Uint8Array.of(1))]; // [next chain key, message key]
@@ -255,6 +270,17 @@ export async function ratchetEncrypt(state, payload, routing) {
   s.CKs = b64(ck);
   const header = { dh: publicOnly(s.DHs.publicJwk), n: s.Ns, pn: s.PN };
   if (s.pre) header.pre = s.pre;
+  if (s.v === 3) {
+    s.kem ??= newKemState();
+    // offer a fresh KEM key at the start of a chain, when due and none is waiting to be used
+    if (s.Ns === 0 && !s.kem.my && s.kem.chains >= KEM_EVERY) {
+      const kp = kemKeygen();
+      const pub = b64(kp.publicKey);
+      s.kem.my = { id: await kemKeyId(pub), pub, secret: b64(kp.secretKey) };
+    }
+    if (s.kem.my) header.kp = s.kem.my.pub;
+    if (s.kem.out) { header.kc = s.kem.out.ct; header.kk = s.kem.out.kk; }
+  }
   s.Ns += 1;
   const { key, iv } = await messageCipher(mk);
   const ct = await subtle.encrypt(
@@ -266,7 +292,10 @@ export async function ratchetEncrypt(state, payload, routing) {
 }
 
 function validHeader(h) {
-  return h && isPublicJwk(h.dh) && Number.isInteger(h.n) && h.n >= 0 && Number.isInteger(h.pn) && h.pn >= 0;
+  if (!(h && isPublicJwk(h.dh) && Number.isInteger(h.n) && h.n >= 0 && Number.isInteger(h.pn) && h.pn >= 0)) return false;
+  if (h.kp !== undefined && !isB64Of(h.kp, PUBLIC_KEY_BYTES)) return false;
+  if ((h.kc !== undefined || h.kk !== undefined) && !(isB64Of(h.kc, CIPHERTEXT_BYTES) && typeof h.kk === 'string' && /^[A-Za-z0-9+/]{22}$/.test(h.kk))) return false;
+  return true;
 }
 
 async function skipKeys(s, until) {
@@ -289,10 +318,38 @@ async function dhRatchet(s, header) {
   s.Ns = 0;
   s.Nr = 0;
   s.DHr = publicOnly(header.dh);
-  let [rk, ck] = await kdfRK(unb64(s.RK), await ecdh(s.DHs.privateJwk, s.DHr));
+  let kem = null;
+  if (s.v === 3) {
+    kem = s.kem ??= newKemState();
+    kem.chains += 1;
+    kem.out = null;
+  }
+  const stale = kem?.my && header.kc === undefined && kem.chains >= KEM_EVERY * 3;
+  // the peer's new chain may carry a KEM step to the key we offered
+  let inSecret = null;
+  if (header.kc !== undefined) {
+    if (!kem?.my || kem.my.id !== header.kk) throw new Error('KEM step for a key we do not hold');
+    inSecret = kemDecapsulate(unb64(header.kc), unb64(kem.my.secret));
+    kem.my = null; // used once, then gone
+    kem.chains = 0;
+  }
+  let [rk, ck] = await kdfRK(unb64(s.RK), await ecdh(s.DHs.privateJwk, s.DHr), inSecret);
   s.CKr = b64(ck);
+  // our offer was never answered (the chain that answered it was lost): drop it, offer anew
+  if (stale) { kem.my = null; kem.chains = KEM_EVERY; }
+  // the peer offered a KEM key we haven't used: step our new sending chain with it
+  let outSecret = null;
+  if (kem && header.kp !== undefined) {
+    const id = await kemKeyId(header.kp);
+    if (id !== kem.used) {
+      const e = kemEncapsulate(unb64(header.kp));
+      outSecret = e.sharedSecret;
+      kem.out = { ct: b64(e.cipherText), kk: id };
+      kem.used = id;
+    }
+  }
   s.DHs = await generateIdentity();
-  [rk, ck] = await kdfRK(rk, await ecdh(s.DHs.privateJwk, s.DHr));
+  [rk, ck] = await kdfRK(rk, await ecdh(s.DHs.privateJwk, s.DHr), outSecret);
   s.RK = b64(rk);
   s.CKs = b64(ck);
 }

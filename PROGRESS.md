@@ -22,6 +22,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 ## Done in the 2026-12-02 session
 
 - Burner bundles can be bought in the app in Stripe test mode: `FABRIC_BURNER_CHECKOUT_LINKS` maps each bundle (`1:month`, `5:year`, …) to a test-mode Payment Link; `burner_checkout` returns it with an opaque reference; the existing signed webhook (`/api/plus/stripe`) adds the bundle and extends it on each paid invoice. Tests: `test/burner-checkout.test.js`.
+- Post-quantum ratchet step for v3 sessions (`shared/ratchet.js`): periodic ML-KEM-768 offers (`kp`) answered with an encapsulation (`kc`/`kk`) mixed into the root KDF; backward compatible with apps that don't offer. Tests: `test/pq-ratchet.test.js`.
+- Expo app: minimatch 11.0.10 under `@expo/fingerprint` (two high advisories); `npm audit` is clean in every package.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

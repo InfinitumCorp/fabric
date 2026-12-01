@@ -8,6 +8,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "test:core": "node --test --experimental-strip-types src/core/*.test.ts",
+    "typecheck": "tsc -p . --noEmit",
     "fetch:geo": "node --experimental-strip-types src/core/geo-cli.ts fetch",
     "geo": "node --experimental-strip-types src/core/geo-cli.ts"
   },

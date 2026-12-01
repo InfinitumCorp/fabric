@@ -22,7 +22,7 @@ const pending = { verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", state
 // The app checks ES256 with @noble/curves; the tests use WebCrypto for the same check.
 const verify: Es256Verify = async (jwk, input, sig) => {
   const key = await webcrypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-  return webcrypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, sig, new TextEncoder().encode(input));
+  return webcrypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, new Uint8Array(sig), new Uint8Array(new TextEncoder().encode(input)));
 };
 const b64u = (v: string | ArrayBuffer) => Buffer.from(typeof v === "string" ? v : new Uint8Array(v)).toString("base64url");
 async function issuer() {
@@ -33,7 +33,7 @@ async function issuer() {
     const claims = { iss: ISSUER, aud: "fabric", sub: "cid_7c1e", exp: now + 300, iat: now, nonce: "nn", email: "a@cumuluscloud.app", preferred_username: "ada", ...over };
     const h = b64u(JSON.stringify({ alg: "ES256", typ: "JWT", kid: "k1" }));
     const p = b64u(JSON.stringify(claims));
-    const sig = await webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(`${h}.${p}`));
+    const sig = await webcrypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new Uint8Array(new TextEncoder().encode(`${h}.${p}`)));
     return `${h}.${p}.${b64u(sig)}`;
   };
   return { keys: [jwk], sign };

@@ -94,6 +94,12 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - GitHub reachable again; `origin/main` has nothing this branch lacks. Open feat/* branches unchanged since the last review.
 - android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green. Both `.debug` APKs reinstalled on the TECNO KM4 and launched; both processes alive, crash buffer empty.
 
+## Round check 2 (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- Previous round's local commit pushed; `origin/main` and the other feat/* branches have nothing new for Android.
+- android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green. Both `.debug` APKs reinstalled on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, crash buffer empty.
+- FABRIC_HRVST_URL still unset (no host invented); AdMob still on existing in-repo / Google TEST IDs.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

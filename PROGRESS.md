@@ -69,6 +69,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - **Android test gate (2026-12-03)**: WebView shell versionCode 25 / 0.20.3 (the phone had 24; downgrades are refused); debug builds get `applicationIdSuffix ".debug"` so they install beside the release app (`com.infinitum.fabric`, signed with another key); the release application ID is unchanged. `android`: `assembleDebug`, `testDebugUnitTest`, `lintDebug` pass. `android-native`: `assembleDebug`, `testDebugUnitTest`, `lintDebug` pass. On the TECNO KM4: `com.infinitum.fabric.debug` installed, launched in 1.6 s, still running after 8 s, no `FATAL EXCEPTION` in logcat; the user's release apps were not touched.
 
 - Round check (2026-12-03): relay `npm test` 397 pass / 0 fail (2 skipped), `core` tests and typecheck, `app` `test:core` (38) and typecheck all green; no Android changes since the 2026-12-03 gate, which still stands. AdMob and HRVST wiring unchanged (HRVST stays idle until `FABRIC_HRVST_URL` / `EXPO_PUBLIC_HRVST_URL` is set to a real origin).
+- Round check (2026-12-03, later): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green. Vendored HRVST collector in `public/`, `app/vendor/` and `android-native` assets is byte-identical to the official `hrvst-usage.js` (HRVST at d730e0b). No Android changes, so the Android gate result stands. No new gaps found.
 
 ## Open
 

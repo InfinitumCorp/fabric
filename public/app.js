@@ -3841,7 +3841,7 @@ desk = installDesk({
 });
 parity = installParity({
   $, el, toast, db: () => db, active: () => active, persist, request, sendText: (...a) => sendText(...a),
-  openThread, blobB64, MAX_MEDIA_BYTES,
+  openThread, blobB64, MAX_MEDIA_BYTES, defaultCountry,
 });
 wa = installWa({
   $, el, toast, SAVED, db: () => db, active: () => active, persist, userPrefs, sendText: (...a) => sendText(...a),

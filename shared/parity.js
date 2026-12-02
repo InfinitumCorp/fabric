@@ -79,6 +79,71 @@ export function numberList(text) {
   return out;
 }
 
+// ---------- contact matching ----------
+// "From my contacts" in Find people by number. The contact book is read on the device; names never
+// leave it, and numbers go out only blinded (shared/numberlookup.js), in batches the relay accepts.
+
+/** The relay lets an account look up 200 numbers a day (server/links.js), so a book is cut there. */
+export const CONTACT_MATCH_MAX = 200;
+const COUNTRY_RE = /^\+[1-9]\d{0,2}$/;
+
+/**
+ * One number as written in a contact book, in E.164, or null. International forms (+, 00, and 011
+ * from North America) are taken as written; national ones get `defaultCountry`, the trunk prefix
+ * dropped (0, or 8 in +7). Under +1 a national number must have 10 digits, so a foreign number
+ * saved without its country code is left out rather than guessed at.
+ */
+export function contactNumber(raw, defaultCountry = '+1') {
+  const s = String(raw ?? '').replace(/\(0\)/g, '').trim();
+  if (!s || /[*#]/.test(s)) return null;
+  const digits = s.replace(/\D/g, '');
+  let n = null;
+  if (s.startsWith('+')) n = `+${digits}`;
+  else if (digits.startsWith('00')) n = `+${digits.slice(2)}`;
+  else if (defaultCountry === '+1' && digits.startsWith('011')) n = `+${digits.slice(3)}`;
+  else if (!COUNTRY_RE.test(String(defaultCountry))) return null;
+  else if (defaultCountry === '+1') {
+    if (digits.length === 10) n = `+1${digits}`;
+    else if (digits.length === 11 && digits.startsWith('1')) n = `+${digits}`;
+  } else {
+    let national = digits;
+    if (defaultCountry === '+7' && national.length === 11 && national.startsWith('8')) national = national.slice(1);
+    else if (national.startsWith('0')) national = national.slice(1);
+    if (national.length >= 6) n = `${defaultCountry}${national}`;
+  }
+  return n && E164.test(n) ? n : null;
+}
+
+/**
+ * A picked contact book ([{ name, tel }], each a string or a list, as the Contact Picker API and the
+ * Android shell give it) as [{ number, name }]: valid numbers only, each once (the first name wins),
+ * at most CONTACT_MATCH_MAX.
+ */
+export function contactNumbers(contacts, defaultCountry = '+1') {
+  const out = [];
+  const seen = new Set();
+  const list = (v) => (Array.isArray(v) ? v : v == null ? [] : [v]);
+  for (const c of Array.isArray(contacts) ? contacts : []) {
+    if (!c || typeof c !== 'object') continue;
+    const name = clip(list(c.name).find((x) => clip(x, 64)) ?? '', 64);
+    for (const tel of list(c.tel)) {
+      const number = contactNumber(tel, defaultCountry);
+      if (!number || seen.has(number)) continue;
+      seen.add(number);
+      out.push({ number, name });
+      if (out.length >= CONTACT_MATCH_MAX) return out;
+    }
+  }
+  return out;
+}
+
+/** `items` in runs of at most `size`. */
+export function chunks(items, size) {
+  const out = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
 /** A recording signal uses the same freshness window as typing, and is not a typing signal. */
 export function activityLabel(kind) {
   if (kind === 'recording') return 'recording a voice message…';

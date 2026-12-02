@@ -8,7 +8,11 @@ Status (2026-11-09):
 - **Phase 2 built**: `shared/sealbox.js` seals each phone event and voicemail audio to the account's
   devices. The relay stores the box. A startup migration seals or deletes older plaintext rows.
 - **Phase 3, badges**: the phone list looks up numbers already in that history and marks a discoverable
-  FabriC++ account on the existing row. Contact-book upload is not built.
+  FabriC++ account on the existing row.
+- **Phase 3, contact matching (built)**: Settings → Find people by number → **From my contacts**. Chrome's
+  Contact Picker (the person ticks whom to share) or, in the Android shell, the contacts permission asked for
+  at that tap. Numbers are normalized on the device (`contactNumbers` in `shared/parity.js`) and looked up
+  privately in batches of 50, up to the 200 a day the relay allows. Names never leave the device.
 - **Phase 3, private lookup (built)**: lookups no longer send numbers to the relay. See "Private lookup" below.
 - Decisions taken: discoverable is **off** by default with a prompt after verifying; any number that can receive
   the code; `+1` at launch (`FABRIC_LINK_COUNTRIES`).
@@ -137,8 +141,8 @@ Today `phone_events` (calls, texts, voicemail metadata) sit in the relay store i
 
 ## Phase 3 (later): contact matching and polish
 
-- Opt-in "Find friends from my contacts" on Android: send numbers in batches under the same rate limits. Consider
-  The private lookup above already keeps the numbers from the relay; uploading a contact book would use it.
+- Opt-in "Find friends from my contacts": **built.** Batches of 50 through the private lookup, under the same
+  daily limit; the relay never sees the numbers or the names.
 - Show "on FabriC++" badges in the dialer history.
 - Number change flow: **built.** Verifying a new number moves the link (one link per account), keeps the account, its chats
   and the discoverable choice; the old number stops resolving. Tested in `test/phone-links.test.js`.

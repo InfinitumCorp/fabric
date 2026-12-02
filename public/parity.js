@@ -1,6 +1,6 @@
 // Live location, video notes, GIF tray, custom emoji, last seen, reports and number matching.
 // Dialogs use the same house-style controls as the rest of the page.
-import { LIVE_MS, numberList, mayRevealPresence, privacyOf, PRIVACY } from '/shared/parity.js';
+import { LIVE_MS, numberList, mayRevealPresence, privacyOf, PRIVACY, contactNumbers, chunks } from '/shared/parity.js';
 import { locFallback } from '/shared/wa.js';
 import { privateLookup } from '/shared/numberlookup.js';
 
@@ -133,12 +133,56 @@ export function installParity(api) {
     d.showModal();
   }
 
+  // The device's contact book: Chrome's Contact Picker (the person ticks whom to share), or the
+  // Android shell, which asks for the contacts permission at this moment. Names stay on the device.
+  const shell = () => window.FabricShell;
+  const canPickContacts = () => Boolean(navigator.contacts?.select || typeof shell()?.pickContacts === 'function');
+  function pickContacts() {
+    if (navigator.contacts?.select) return navigator.contacts.select(['name', 'tel'], { multiple: true });
+    return new Promise((resolve, reject) => {
+      window.fabricContactsPicked = (json) => {
+        window.fabricContactsPicked = null;
+        if (json == null) { reject(new Error('FabriC++ wasn’t allowed to read your contacts.')); return; }
+        try { resolve(JSON.parse(json)); } catch { resolve([]); }
+      };
+      if (!shell().pickContacts()) { window.fabricContactsPicked = null; reject(new Error('Contacts aren’t available on this device.')); }
+    });
+  }
+
+  /** Private lookups in batches the relay accepts; stops at the first refusal (the daily limit). */
+  async function lookupAll(numbers) {
+    const found = {};
+    let error = null;
+    for (const batch of chunks(numbers, 50)) {
+      try { Object.assign(found, (await privateLookup(api.request, batch)).results); } catch (e) { error = e; break; }
+    }
+    return { found, error };
+  }
+
   function openFind() {
     const d = dialog('Find people by number');
     const box = el('textarea', 'text-input'); box.rows = 4; box.placeholder = '+1 555 123 4567';
     const out = el('ul', 'fwd-list');
-    d.append(el('p', 'muted small', 'Only numbers you type here are looked up, and only if that person turned on “find me by my number”. Unknown and hidden numbers look the same.'), box, out,
-      actions(button('Cancel', 'ghost', () => d.close()), button('Look up', 'primary', async () => {
+    const row = (label, h) => {
+      const li = el('li');
+      li.append(el('span', 'contact-name', label));
+      if (h) li.append(button('Message', 'ghost small', () => { d.close(); api.openThread(h); }));
+      out.append(li);
+    };
+    const fromContacts = canPickContacts() && button('From my contacts', 'ghost', async () => {
+      let picked;
+      try { picked = contactNumbers(await pickContacts(), api.defaultCountry?.() || '+1'); } catch (e) { toast(e.message || 'Couldn’t read your contacts.'); return; }
+      if (!picked.length) { toast('No phone numbers among the contacts you picked.'); return; }
+      out.replaceChildren();
+      const { found, error } = await lookupAll(picked.map((c) => c.number));
+      const hits = picked.filter((c) => found[c.number]);
+      for (const c of hits) row(`${c.name || c.number} · ${found[c.number]}`, found[c.number]);
+      if (!hits.length && !error) row('None of these contacts can be found on FabriC++ yet.');
+      if (error) toast(error.message || 'Lookup isn’t available on this relay.');
+      else toast(`${hits.length} of ${picked.length} numbers found.`);
+    });
+    d.append(el('p', 'muted small', 'Only numbers you type or pick here are looked up, and only if that person turned on “find me by my number”. Unknown and hidden numbers look the same. Numbers are blinded before they leave this device, and contact names never do.'), box, out,
+      actions(button('Cancel', 'ghost', () => d.close()), ...(fromContacts ? [fromContacts] : []), button('Look up', 'primary', async () => {
         const numbers = numberList(box.value);
         if (!numbers.length) { toast('Type phone numbers, with the country code.'); return; }
         out.replaceChildren();
@@ -146,10 +190,7 @@ export function installParity(api) {
           const r = await privateLookup(api.request, numbers);
           for (const n of numbers) {
             const h = r.results?.[n];
-            const li = el('li');
-            li.append(el('span', 'contact-name', h ? `${n} · ${h}` : `${n} · no one`));
-            if (h) li.append(button('Message', 'ghost small', () => { d.close(); api.openThread(h); }));
-            out.append(li);
+            row(h ? `${n} · ${h}` : `${n} · no one`, h);
           }
         } catch (e) { toast(e.message || 'Lookup isn’t available on this relay.'); }
       })));

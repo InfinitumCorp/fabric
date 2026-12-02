@@ -49,6 +49,10 @@ public class MainActivity extends Activity {
     private static final int PERMS = 1;
     private static final int PICK_FILE = 2;
     private static final int GEO = 3;
+    private static final int CONTACTS = 4;
+    /** At most this many phone rows go to the page; it looks up 200 a day anyway. */
+    private static final int MAX_CONTACT_ROWS = 2000;
+    private boolean contactsPending;
     private GeolocationPermissions.Callback geoPending;
     private String geoOrigin;
 
@@ -269,6 +273,23 @@ public class MainActivity extends Activity {
          * in: the person presses Call in Android's dialer, so the app holds no call permission and a
          * page can never place a call by itself.
          */
+        /**
+         * "From my contacts" in Find people by number. Asks for the contacts permission at this
+         * moment (never at install or launch), then hands names and numbers to the page through
+         * window.fabricContactsPicked(json), or null when refused. The page blinds the numbers before
+         * any of them leaves the device and keeps the names to itself (shared/numberlookup.js).
+         */
+        @JavascriptInterface
+        public boolean pickContacts() {
+            runOnUiThread(() -> {
+                if (contactsPending || web == null || !sameOrigin(Uri.parse(String.valueOf(web.getUrl())))) return;
+                if (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) { readContacts(); return; }
+                contactsPending = true;
+                requestPermissions(new String[] { Manifest.permission.READ_CONTACTS }, CONTACTS);
+            });
+            return true;
+        }
+
         @JavascriptInterface
         public boolean carrierCall(String number) {
             if (number == null || !number.matches("\\+?[0-9*#]{3,20}")) return false;
@@ -277,6 +298,32 @@ public class MainActivity extends Activity {
             });
             return true;
         }
+    }
+
+    /** Name and number of every phone entry, read off the UI thread, then given to the page. */
+    private void readContacts() {
+        contactsPending = true;
+        new Thread(() -> {
+            org.json.JSONArray rows = new org.json.JSONArray();
+            String[] cols = { android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER };
+            try (android.database.Cursor c = getContentResolver().query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)) {
+                while (c != null && c.moveToNext() && rows.length() < MAX_CONTACT_ROWS) {
+                    org.json.JSONObject row = new org.json.JSONObject();
+                    row.put("name", c.isNull(0) ? "" : c.getString(0));
+                    row.put("tel", c.isNull(1) ? "" : c.getString(1));
+                    rows.put(row);
+                }
+            } catch (Exception ignored) { }
+            String json = rows.toString();
+            runOnUiThread(() -> deliverContacts(json));
+        }).start();
+    }
+
+    private void deliverContacts(String json) {
+        contactsPending = false;
+        if (web == null) return;
+        String arg = json == null ? "null" : org.json.JSONObject.quote(json);
+        web.evaluateJavascript("window.fabricContactsPicked && window.fabricContactsPicked(" + arg + ")", null);
     }
 
     @Override
@@ -349,6 +396,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         if (code == PERMS && pending != null) { grantAllowed(pending); pending = null; }
+        if (code == CONTACTS) {
+            boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            if (ok) readContacts(); else deliverContacts(null);
+        }
         if (code == GEO && geoPending != null) {
             boolean ok = false;
             for (int r : results) ok |= r == PackageManager.PERMISSION_GRANTED;

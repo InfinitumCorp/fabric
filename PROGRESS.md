@@ -89,6 +89,11 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Both Android debug build types now use `applicationIdSuffix ".debug"` (`com.infinitum.fabric.debug`, `app.infinitumfabric.client.debug`) and `versionNameSuffix "-debug"`, so they install next to the release apps that carry a different signing key. Release application IDs and the shell versionCode (25, above the installed 24) are unchanged. No google-services.json exists in either module, so the suffix needs no Firebase change. The user's installed apps were not uninstalled.
 - Checked: android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` all green. Both debug APKs installed on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION` in logcat, crash buffer empty.
 
+## Round check (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- GitHub reachable again; `origin/main` has nothing this branch lacks. Open feat/* branches unchanged since the last review.
+- android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green. Both `.debug` APKs reinstalled on the TECNO KM4 and launched; both processes alive, crash buffer empty.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

@@ -27,7 +27,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 // The official collector, exactly as shipped in public/.
 vm.runInThisContext(readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8'));
-const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform, shellExits, shellInstall } = await import('../public/hrvst-boot.js');
+const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform, shellExits, shellInstall, hrvstOwner } = await import('../public/hrvst-boot.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -105,4 +105,24 @@ test('the Android shell adds its build and install source to app.open', () => {
   assert.deepEqual(shellInstall({ installInfo: () => '25,store' }), { build: '25', install_source: 'store' });
   assert.deepEqual(hrvstEvent('app.open', { platform: 'android', ...shellInstall({ installInfo: () => '25 x,org.example.market' }) }),
     { name: 'app.open', props: { platform: 'android' } }, 'only catalog values pass');
+});
+
+test('the device queue is keyed to a hash of the token subject, never the Cumulus ID itself', () => {
+  const jwt = (claims) => `h.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.s`;
+  const a = hrvstOwner(jwt({ sub: 'cid_alice_123' }));
+  assert.match(a, /^o[0-9a-f]{16}$/);
+  assert.equal(hrvstOwner(jwt({ sub: 'cid_alice_123' })), a, 'stable for the same person');
+  assert.notEqual(hrvstOwner(jwt({ sub: 'cid_bob_456' })), a, 'different people, different keys');
+  assert.doesNotMatch(a, /alice/);
+  assert.equal(hrvstOwner('opaque-token'), null, 'no subject: memory only');
+  assert.equal(hrvstOwner(jwt({})), null);
+  assert.equal(hrvstOwner(null), null);
+});
+
+test('without an owner the collector keeps nothing on the device', () => {
+  const saved = new Map();
+  const storage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: (k) => saved.delete(k) };
+  const u = globalThis.HRVSTUsage.init({ app: 'fabric-t', endpoint: 'https://hrvst.example/v1/usage', token: () => null, storage });
+  u.track('tab.open', { tab: 'chats' });
+  assert.equal(saved.size, 0);
 });

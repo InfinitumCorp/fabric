@@ -55,6 +55,30 @@ function writeToken(token) {
   } catch { /* storage blocked */ }
 }
 
+/**
+ * Who the token belongs to, as a 64-bit hash of its `sub` claim (the Cumulus ID), or null. The
+ * collector keeps unsent events on the device only under this key and resends them only when the
+ * same person is signed in again, so one person's events never go out under another's token.
+ * The Cumulus ID itself is not written to the device.
+ */
+export function hrvstOwner(token = readToken()) {
+  if (typeof token !== 'string') return null;
+  const part = token.split('.')[1];
+  if (!part) return null;
+  let sub = '';
+  try {
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=')));
+    sub = typeof json?.sub === 'string' ? json.sub : '';
+  } catch { return null; }
+  if (!sub) return null;
+  const fnv = (seed) => {
+    let h = seed >>> 0;
+    for (let i = 0; i < sub.length; i++) { h ^= sub.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16).padStart(8, '0');
+  };
+  return `o${fnv(0x811c9dc5)}${fnv(0x01234567)}`;
+}
+
 /** Keeps only an allowed event and its allowed properties; null for anything else. */
 export function hrvstEvent(name, props = {}) {
   const spec = HRVST_EVENTS[name];
@@ -117,7 +141,7 @@ export async function mountHrvst() {
   let cfg = { enabled: false };
   try { cfg = await (await fetch('/api/hrvst')).json(); } catch { return; }
   if (!cfg.enabled || !globalThis.HRVSTUsage) return;
-  usage = globalThis.HRVSTUsage.init({ app: cfg.app, endpoint: cfg.endpoint, token: readToken });
+  usage = globalThis.HRVSTUsage.init({ app: cfg.app, endpoint: cfg.endpoint, token: readToken, owner: () => hrvstOwner() });
   globalThis.fabricHrvst = { signedIn: hrvstSignedIn };
   openOnce();
 }

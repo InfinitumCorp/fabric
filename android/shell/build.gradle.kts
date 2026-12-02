@@ -46,8 +46,8 @@ android {
         applicationId = "com.infinitum.fabric"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.20.2"
+        versionCode = 25
+        versionName = "0.20.3"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
         buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
         buildConfigField("boolean", "RELEASE", release.toString())
@@ -69,6 +69,9 @@ android {
     buildTypes {
         debug {
             isDebuggable = true
+            // Installs next to the release app (com.infinitum.fabric), which is signed with another key.
+            // Release application ID is unchanged.
+            applicationIdSuffix = ".debug"
         }
         release {
             isMinifyEnabled = true

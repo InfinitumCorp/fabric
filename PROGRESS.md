@@ -66,6 +66,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 
 - Round check (2026-12-02): HRVST collectors in `public/`, `app/vendor/` and `android-native` assets re-verified byte-identical to the official `_wt-hrvst-claude-8h` collector; AdMob wiring unchanged (TEST ids in debug, repo's own ids in release). Relay `npm test`: 396 pass. The SFU link test's audio check (>10 packets in 700 ms) failed once under full-suite load and passed 3/3 alone; threshold now >2 (still proves audio crosses the link).
 
+- **Android test gate (2026-12-03)**: WebView shell versionCode 25 / 0.20.3 (the phone had 24; downgrades are refused); debug builds get `applicationIdSuffix ".debug"` so they install beside the release app (`com.infinitum.fabric`, signed with another key); the release application ID is unchanged. `android`: `assembleDebug`, `testDebugUnitTest`, `lintDebug` pass. `android-native`: `assembleDebug`, `testDebugUnitTest`, `lintDebug` pass. On the TECNO KM4: `com.infinitum.fabric.debug` installed, launched in 1.6 s, still running after 8 s, no `FATAL EXCEPTION` in logcat; the user's release apps were not touched.
+
 ## Open
 
 - **AdMob units to create**: a FabriC++ interstitial unit for `app.infinitumfabric.client`; app, banner and interstitial units for the WebView shell (`com.infinitum.fabric`) and for the Expo iOS app. Until then those use Google TEST ids or are off in release.

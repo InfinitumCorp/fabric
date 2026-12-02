@@ -108,10 +108,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (ip.length) pcConfig.iceAdditionalHostAddresses = ip;
   const range = /^(\d+)-(\d+)$/.exec(process.env.FABRIC_SFU_PORTS || '');
   if (range) pcConfig.icePortRange = [Number(range[1]), Number(range[2])];
-  await createSfuNode({
+  const node = await createSfuNode({
     port: Number(process.env.SFU_NODE_PORT || 8800),
     secret: process.env.FABRIC_SFU_NODE_SECRET,
     tls: cert && key ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : null,
     pcConfig,
   });
+  // systemd and container stops send SIGTERM: close the peer connections and sockets, so members'
+  // devices see the node go at once and rejoin through the relay, instead of waiting on a timeout
+  let stopping = false;
+  const finish = (sig) => {
+    if (stopping) process.exit(1); // a second signal: don't wait
+    stopping = true;
+    console.log(`[sfu-node] ${sig}: shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    node.close().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.on('SIGINT', () => finish('SIGINT'));
+  process.on('SIGTERM', () => finish('SIGTERM'));
 }

@@ -41,3 +41,22 @@ test('FABRIC_HOST: bind to one address, or refuse a name', async (t) => {
   t.after(() => all.close());
   assert.notEqual(all.address, '127.0.0.1', 'default: every interface');
 });
+
+test('SIGTERM shuts an SFU media node down cleanly', { skip: process.platform === 'win32' && 'Windows has no SIGTERM' }, async () => {
+  const NODE = fileURLToPath(new URL('../server/sfu-node.js', import.meta.url));
+  const child = spawn(process.execPath, [NODE], {
+    env: { ...process.env, SFU_NODE_PORT: '0', FABRIC_SFU_NODE_SECRET: 'a test secret, 16+ chars' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  const exited = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+  for (let i = 0; i < 100 && !/listening on/.test(out); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.match(out, /listening on/);
+  child.kill('SIGTERM');
+  const { code, signal } = await exited;
+  assert.equal(signal, null, 'not killed by the signal');
+  assert.equal(code, 0);
+  assert.match(out, /SIGTERM: shutting down/);
+});

@@ -12,8 +12,8 @@ export const CFG = {
   countries: ['+1'], numbers: {},
 };
 // ---------- against a running relay ----------
-export function client(port) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+export function client(port, { headers } = {}) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, headers ? { headers } : undefined);
   const inbox = [];
   const waiters = [];
   ws.on('message', (raw) => {
@@ -41,14 +41,14 @@ export function client(port) {
   return { ws, next, send, ask };
 }
 
-export async function signIn(port, handle) {
+export async function signIn(port, handle, opts) {
   const acct = await generateSigningKey();
   const dev = { id: newDeviceId(), keys: await generateUserIdentity() };
   const list = await signDeviceList(acct.privateJwk, {
     handle, version: 1, account: acct.publicJwk,
     devices: [{ id: dev.id, name: 'test', dh: dev.keys.dh.publicJwk, sig: dev.keys.sig.publicJwk, addedAt: 1 }],
   });
-  const c = client(port);
+  const c = client(port, opts);
   const hello = await c.next((m) => m.type === 'hello');
   const proof = await ownershipProof(dev.keys.dh.privateJwk, hello.relayKey, hello.nonce);
   c.send({ type: 'register', handle, deviceId: dev.id, list, proof });

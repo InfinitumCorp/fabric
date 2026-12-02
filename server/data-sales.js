@@ -12,6 +12,12 @@
 // Each day is noised once and stored, so asking again returns the same numbers: averaging many
 // answers can't strip the noise. Accounts that withdrew consent before the release are left out.
 //
+// FABRIC_DATA_BREAKDOWN=platform also releases each day split by the app the counts came from
+// (web, android, desktop, ios), under the same daily budget: the totals and the breakdown get half
+// of FABRIC_DATA_EPSILON each, and each account is filed under one app per day (the one it counted
+// most on), so the cells are disjoint and together cost only that half (parallel composition).
+// Every cell is suppressed under k on its own. Buyers ask for it with by=platform.
+//
 // Buyers are added by the operator with a licence reference, the purposes they may buy and an
 // end date; each gets a token shown once (only its hash is kept). Every download is recorded in
 // the hash-chained ledger (buyer, licence, purpose, days), so releases can be audited.
@@ -22,6 +28,8 @@ import { PURPOSES } from '../shared/economy.js';
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS data_releases (purpose TEXT NOT NULL, day TEXT NOT NULL, contributors INTEGER, events INTEGER,
   suppressed INTEGER NOT NULL, epsilon REAL NOT NULL, k INTEGER NOT NULL, clip INTEGER NOT NULL, made_at INTEGER NOT NULL, PRIMARY KEY (purpose, day));
+CREATE TABLE IF NOT EXISTS data_release_cells (purpose TEXT NOT NULL, day TEXT NOT NULL, cell TEXT NOT NULL, contributors INTEGER, events INTEGER,
+  suppressed INTEGER NOT NULL, epsilon REAL NOT NULL, k INTEGER NOT NULL, clip INTEGER NOT NULL, made_at INTEGER NOT NULL, PRIMARY KEY (purpose, day, cell));
 CREATE TABLE IF NOT EXISTS data_buyers (id TEXT PRIMARY KEY, name TEXT NOT NULL, licence TEXT NOT NULL, purposes TEXT NOT NULL,
   token_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 `;
@@ -32,6 +40,18 @@ const MAX_DAYS = 366;
 const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
+/** The apps a count can come from. */
+export const PLATFORMS = ['web', 'android', 'desktop', 'ios'];
+
+/** Which app a connection is, from its User-Agent (the shells add FabricAndroid/, FabricDesktop/ or FabriciOS/). */
+export function platformOf(userAgent) {
+  const ua = String(userAgent || '');
+  if (/\bFabricAndroid\//.test(ua)) return 'android';
+  if (/\bFabricDesktop\//.test(ua)) return 'desktop';
+  if (/\bFabriciOS\//.test(ua)) return 'ios';
+  return 'web';
+}
+
 export function dataSalesFromEnv(env = process.env) {
   if (env.FABRIC_DATA_SALES !== '1') return null;
   const num = (v, d) => (v === undefined || v === '' ? d : Number(v));
@@ -39,7 +59,9 @@ export function dataSalesFromEnv(env = process.env) {
   if (!Number.isInteger(k) || k < 2) throw new Error('FABRIC_DATA_K must be a whole number, 2 or more');
   if (!(epsilon > 0 && epsilon <= 10)) throw new Error('FABRIC_DATA_EPSILON must be above 0 and at most 10');
   if (!Number.isInteger(clip) || clip < 1) throw new Error('FABRIC_DATA_CLIP must be a positive whole number');
-  return { k, epsilon, clip };
+  const by = env.FABRIC_DATA_BREAKDOWN || '';
+  if (by && by !== 'platform') throw new Error('FABRIC_DATA_BREAKDOWN: platform, or leave it unset');
+  return by ? { k, epsilon, clip, breakdown: by } : { k, epsilon, clip };
 }
 
 /** Laplace(0, b) from a uniform in (-1/2, 1/2), drawn from the system's CSPRNG. */
@@ -65,22 +87,52 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
   db.exec(SCHEMA);
   const q = (sql) => db.prepare(sql);
 
+  // with a breakdown, totals and cells share the day's budget half and half
+  const part = cfg.breakdown ? { ...cfg, epsilon: cfg.epsilon / 2 } : cfg;
+
   /** Make the releases for finished days whose raw counts are still kept (yesterday and the day before). */
   function releaseFinishedDays() {
     const t = now();
     let made = 0;
     for (const day of [utcDay(t - 86_400_000), utcDay(t - 2 * 86_400_000)]) {
       for (const purpose of Object.keys(PURPOSES)) {
-        if (q('SELECT 1 FROM data_releases WHERE purpose = ? AND day = ?').get(purpose, day)) continue;
-        const rows = q('SELECT handle, n FROM daily WHERE purpose = ? AND day = ?').all(purpose, day);
-        const counts = rows.filter((r) => store.getConsent(r.handle)?.[purpose]).map((r) => r.n);
-        const r = releaseOf(counts, cfg, noise);
-        // OR IGNORE: another relay process on the same database may have just made this one
-        made += q('INSERT OR IGNORE INTO data_releases (purpose, day, contributors, events, suppressed, epsilon, k, clip, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(purpose, day, r.contributors, r.events, r.suppressed ? 1 : 0, cfg.epsilon, cfg.k, cfg.clip, t).changes;
+        const consents = (h) => Boolean(store.getConsent(h)?.[purpose]);
+        if (!q('SELECT 1 FROM data_releases WHERE purpose = ? AND day = ?').get(purpose, day)) {
+          const rows = q('SELECT handle, n FROM daily WHERE purpose = ? AND day = ?').all(purpose, day);
+          const r = releaseOf(rows.filter((x) => consents(x.handle)).map((x) => x.n), part, noise);
+          // OR IGNORE: another relay process on the same database may have just made this one
+          made += q('INSERT OR IGNORE INTO data_releases (purpose, day, contributors, events, suppressed, epsilon, k, clip, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(purpose, day, r.contributors, r.events, r.suppressed ? 1 : 0, part.epsilon, cfg.k, cfg.clip, t).changes;
+        }
+        if (cfg.breakdown && !q('SELECT 1 FROM data_release_cells WHERE purpose = ? AND day = ?').get(purpose, day)) {
+          made += releaseCells(purpose, day, consents, t);
+        }
       }
     }
     if (made) log(`[data] ${made} daily releases made`);
+    return made;
+  }
+
+  /** One account, one cell: the app it counted most on that day, with its whole count for the day. */
+  function releaseCells(purpose, day, consents, t) {
+    const rows = q('SELECT handle, platform, n FROM daily_platform WHERE purpose = ? AND day = ?').all(purpose, day);
+    const best = new Map(); // handle -> { platform, n, total }
+    for (const r of rows) {
+      if (!PLATFORMS.includes(r.platform) || !consents(r.handle)) continue;
+      const b = best.get(r.handle);
+      if (!b) best.set(r.handle, { platform: r.platform, n: r.n, total: r.n });
+      else {
+        b.total += r.n;
+        if (r.n > b.n || (r.n === b.n && r.platform < b.platform)) Object.assign(b, { platform: r.platform, n: r.n });
+      }
+    }
+    let made = 0;
+    for (const cell of PLATFORMS) {
+      const counts = [...best.values()].filter((b) => b.platform === cell).map((b) => b.total);
+      const r = releaseOf(counts, part, noise);
+      made += q('INSERT OR IGNORE INTO data_release_cells (purpose, day, cell, contributors, events, suppressed, epsilon, k, clip, made_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(purpose, day, cell, r.contributors, r.events, r.suppressed ? 1 : 0, part.epsilon, cfg.k, cfg.clip, t).changes;
+    }
     return made;
   }
 
@@ -118,7 +170,7 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
   }
 
   /** A licensed buyer's download: released days in a range, recorded in the ledger. */
-  function aggregate(authHeader, { purpose, from, to }) {
+  function aggregate(authHeader, { purpose, from, to, by }) {
     const b = buyerOf(authHeader);
     if (!b) return { status: 401, body: { error: 'buyer token unknown' } };
     if (b.revoked || b.expires_at <= now()) return { status: 403, body: { error: 'licence revoked or expired' } };
@@ -126,16 +178,42 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
     if (!JSON.parse(b.purposes).includes(purpose)) return { status: 403, body: { error: 'not licensed for this purpose' } };
     if (!DAY_RE.test(String(from)) || !DAY_RE.test(String(to)) || from > to) return { status: 400, body: { error: 'from and to: YYYY-MM-DD, from first' } };
     if ((Date.parse(to) - Date.parse(from)) / 86_400_000 >= MAX_DAYS) return { status: 400, body: { error: `at most ${MAX_DAYS} days at a time` } };
+    if (by != null && by !== '' && (by !== 'platform' || !cfg.breakdown)) return { status: 400, body: { error: cfg.breakdown ? 'by: platform, or leave it out' : 'this relay releases totals only' } };
+    if (by === 'platform') return cellsFor(b, purpose, from, to);
     const rows = q('SELECT day, contributors, events, suppressed, epsilon, k, clip FROM data_releases WHERE purpose = ? AND day >= ? AND day <= ? ORDER BY day')
       .all(purpose, from, to);
     const days = rows.map((r) => (r.suppressed ? { day: r.day, suppressed: true } : { day: r.day, contributors: r.contributors, events: r.events }));
     store.appendLedger({ kind: 'data_release', buyer: b.id, licence: b.licence, purpose, from, to, days: rows.length });
-    const method = rows.length ? { epsilon: rows[0].epsilon, k: rows[0].k, clip: rows[0].clip } : { ...cfg };
+    const method = rows.length ? { epsilon: rows[0].epsilon, k: rows[0].k, clip: rows[0].clip } : { epsilon: part.epsilon, k: cfg.k, clip: cfg.clip };
     return {
       status: 200,
       body: {
         purpose, from, to, days,
         method: { ...method, noise: 'Laplace, per day; contributors and events get epsilon/2 each', suppression: 'days with fewer than k contributors after noise' },
+      },
+    };
+  }
+
+  function cellsFor(b, purpose, from, to) {
+    const rows = q('SELECT day, cell, contributors, events, suppressed, epsilon, k, clip FROM data_release_cells WHERE purpose = ? AND day >= ? AND day <= ? ORDER BY day, cell')
+      .all(purpose, from, to);
+    const byDay = new Map();
+    for (const r of rows) {
+      if (!byDay.has(r.day)) byDay.set(r.day, { day: r.day, platforms: {} });
+      byDay.get(r.day).platforms[r.cell] = r.suppressed ? { suppressed: true } : { contributors: r.contributors, events: r.events };
+    }
+    store.appendLedger({ kind: 'data_release', buyer: b.id, licence: b.licence, purpose, from, to, by: 'platform', days: byDay.size });
+    const m = rows[0] || { ...part };
+    return {
+      status: 200,
+      body: {
+        purpose, from, to, by: 'platform', days: [...byDay.values()],
+        method: {
+          epsilon: m.epsilon, k: m.k, clip: m.clip,
+          noise: 'Laplace, per day and app; contributors and events get epsilon/2 each',
+          cells: 'each account is counted under the one app it used most that day',
+          suppression: 'each app with fewer than k contributors after noise',
+        },
       },
     };
   }

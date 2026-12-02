@@ -49,6 +49,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Hostile-contact check of the web client in Chrome: a script contact sent 6,848 malformed payloads (every message kind, every field set to null, numbers, empty and long strings, arrays, objects, HTML and `javascript:` text). No page errors, no HTML injected, the chat rendered and the next normal message arrived. Fix found on the way: each incoming message asked Chrome whether its language detector was ready, and Chrome logged a warning every time; it is now asked at most once a minute until ready.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
+- **Data sales split by app**: `FABRIC_DATA_BREAKDOWN=platform` releases each day's totals per app (web, Android, desktop, iOS) as well as overall, for `by=platform`. The app comes from the WebSocket's User-Agent (`FabricAndroid/`, `FabricDesktop/`, `FabriciOS/`; anything else is web). The day's epsilon is split half and half between totals and the split; each account goes under the one app it counted most on that day, so the apps are disjoint and cost only that half. Each app is suppressed under k on its own, and downloads are in the ledger with `by`. Off by default; without it, `by=platform` is refused and totals keep the whole budget.
+
 ## Open
 
 - **Desktop code signing.** Windows needs a code-signing certificate (Azure Trusted Signing is about $10 a month); macOS needs the Apple Developer Program ($99 a year). Not bought; builds stay unsigned until William decides.

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRelay } from '../server/relay.js';
-import { dataSalesFromEnv, laplace, releaseOf } from '../server/data-sales.js';
+import { dataSalesFromEnv, laplace, releaseOf, platformOf } from '../server/data-sales.js';
 
 const DAY = 86_400_000;
 const T0 = Date.parse('2026-11-20T12:00:00Z');
@@ -105,4 +105,79 @@ test('relay: off by default', async (t) => {
   t.after(() => relay.close());
   assert.equal((await fetch(`http://127.0.0.1:${relay.port}/api/data/aggregate?purpose=usage&from=2026-11-01&to=2026-11-02`)).status, 404);
   assert.equal((await fetch(`http://127.0.0.1:${relay.port}/api/data/buyers`, { headers: { authorization: 'Bearer op' } })).status, 404);
+});
+
+test('platform: from the shells\' User-Agent markers, web otherwise', () => {
+  assert.equal(platformOf('Mozilla/5.0 (Linux; Android 15) Chrome/130 Mobile FabricAndroid/1.4.0'), 'android');
+  assert.equal(platformOf('Mozilla/5.0 (Windows NT 10.0) Electron/33 FabricDesktop/0.9.1'), 'desktop');
+  assert.equal(platformOf('FabriciOS/1.0 CFNetwork/1500'), 'ios');
+  assert.equal(platformOf('Mozilla/5.0 (iPhone) Safari/605'), 'web', 'a phone browser is the web app');
+  assert.equal(platformOf(undefined), 'web');
+  assert.deepEqual(dataSalesFromEnv({ FABRIC_DATA_SALES: '1', FABRIC_DATA_BREAKDOWN: 'platform' }), { k: 20, epsilon: 1, clip: 50, breakdown: 'platform' });
+  assert.throws(() => dataSalesFromEnv({ FABRIC_DATA_SALES: '1', FABRIC_DATA_BREAKDOWN: 'country' }), /BREAKDOWN/);
+});
+
+test('relay: breakdown by app, one cell per account, same daily budget', async (t) => {
+  let now = T0 - DAY;
+  const scales = [];
+  const relay = await createRelay({
+    port: 0, dataFile: null, log: () => {}, operatorToken: 'op', clock: () => now,
+    dataSales: { k: 3, epsilon: 1, clip: 50, breakdown: 'platform', noise: (b) => { scales.push(b); return 0.4; } },
+  });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const s = relay.store;
+  // 10 on Android only, 5 on the web only, 4 mostly on desktop with a little web, 1 on iOS (under k)
+  const acct = (h, parts) => { s.setConsent(h, { usage: true, network: false, research: false }); for (const [p, n] of parts) s.bump(h, 'usage', n, 2000, T0 - DAY, p); };
+  for (let i = 0; i < 10; i++) acct(`@a${i}.veil`, [['android', 4]]);
+  for (let i = 0; i < 5; i++) acct(`@w${i}.veil`, [['web', 2]]);
+  for (let i = 0; i < 4; i++) acct(`@d${i}.veil`, [['desktop', 6], ['web', 1]]);
+  acct('@i0.veil', [['ios', 3]]);
+  now = T0;
+  scales.length = 0;
+  relay.releaseData();
+  // totals and every cell use epsilon/2 = 0.5, so contributors get scale 1/(0.5/2) = 4 and events 50/(0.5/2) = 200
+  assert.ok(scales.length > 0 && scales.every((b) => b === 4 || b === 200), `scales ${[...new Set(scales)]}`);
+
+  const tok = (await (await fetch(`${base}/api/data/buyers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ id: 'acme', name: 'Acme', licence: 'DL-1', purposes: ['usage'], expiresAt: now + 30 * DAY }) })).json()).token;
+  const buy = (q) => fetch(`${base}/api/data/aggregate?${new URLSearchParams(q)}`, { headers: { authorization: `Bearer ${tok}` } });
+  const body = await (await buy({ purpose: 'usage', from: '2026-11-19', to: '2026-11-19', by: 'platform' })).json();
+  assert.equal(body.by, 'platform');
+  const p = body.days[0].platforms;
+  assert.deepEqual(p.android, { contributors: 10, events: 40 });
+  assert.deepEqual(p.web, { contributors: 5, events: 10 }, 'desktop people are not counted again under web');
+  assert.deepEqual(p.desktop, { contributors: 4, events: 28 }, 'their whole day, filed under the app they used most');
+  assert.deepEqual(p.ios, { suppressed: true });
+  assert.equal(body.method.epsilon, 0.5);
+  const totals = await (await buy({ purpose: 'usage', from: '2026-11-19', to: '2026-11-19' })).json();
+  assert.deepEqual(totals.days, [{ day: '2026-11-19', contributors: 20, events: 81 }]);
+  assert.equal(totals.method.epsilon, 0.5);
+  assert.equal((await buy({ purpose: 'usage', from: '2026-11-19', to: '2026-11-19', by: 'country' })).status, 400);
+  assert.ok(s.ledgerRecent(5).some((e) => e.kind === 'data_release' && e.by === 'platform'));
+});
+
+test('relay: without a breakdown, by=platform is refused and totals keep the whole budget', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op', clock: () => T0, dataSales: { k: 3, epsilon: 1, clip: 50, noise: () => 0 } });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const tok = (await (await fetch(`${base}/api/data/buyers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ id: 'acme', name: 'Acme', licence: 'DL-1', purposes: ['usage'], expiresAt: T0 + 30 * DAY }) })).json()).token;
+  const r = await fetch(`${base}/api/data/aggregate?purpose=usage&from=2026-11-19&to=2026-11-19&by=platform`, { headers: { authorization: `Bearer ${tok}` } });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /totals only/);
+  const totals = await (await fetch(`${base}/api/data/aggregate?purpose=usage&from=2026-11-18&to=2026-11-19`, { headers: { authorization: `Bearer ${tok}` } })).json();
+  assert.equal(totals.method.epsilon, 1);
+});
+
+test('relay: a socket from the Android shell counts under android', async (t) => {
+  const { signIn } = await import('./phone-helpers.js');
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const a = await signIn(relay.port, '@droid.veil', { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 15) FabricAndroid/1.4.0' } });
+  t.after(() => a.ws.close());
+  a.send({ type: 'consent', consent: { usage: true, network: true } });
+  await a.next((m) => m.type === 'account');
+  a.send({ type: 'tally', n: 3 });
+  await new Promise((r) => setTimeout(r, 200));
+  const rows = relay.store.db.prepare("SELECT platform, purpose, n FROM daily_platform WHERE handle = '@droid.veil' ORDER BY purpose").all();
+  assert.deepEqual(rows.map((r) => ({ ...r })), [{ platform: 'android', purpose: 'network', n: 3 }, { platform: 'android', purpose: 'usage', n: 3 }]);
 });

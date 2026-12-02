@@ -56,7 +56,7 @@ import { MAX_UPLOAD_BYTES, TIERS } from '../shared/tiers.js';
 import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
 import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
-import { createDataSales, dataSalesFromEnv } from './data-sales.js';
+import { createDataSales, dataSalesFromEnv, platformOf } from './data-sales.js';
 import { Buckets, PowGovernor } from './limits.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -302,9 +302,9 @@ export async function createRelay({
     return out;
   }
 
-  function bump(handle, purpose, n = 1) {
+  function bump(handle, purpose, n = 1, platform = null) {
     if (!store.getConsent(handle)?.[purpose]) return 0; // nothing is counted without consent
-    return store.bump(handle, purpose, n, DAILY_CAPS[purpose] ?? 0);
+    return store.bump(handle, purpose, n, DAILY_CAPS[purpose] ?? 0, clock(), platform);
   }
 
   function accountFor(handle) {
@@ -770,6 +770,7 @@ export async function createRelay({
     const connKey = randomId();
     const nonce = b64(globalThis.crypto.getRandomValues(new Uint8Array(24)));
     let me = null; // { handle, deviceId, addr }
+    const platform = platformOf(req.headers['user-agent']); // which app, for data-sales breakdowns only
     let mailbox = null;
     let strikes = 0;
     let cidProof = null; // { key, email } from a finished 'register' sign-in on this socket
@@ -980,8 +981,8 @@ export async function createRelay({
           if (outcome === 'queued') {
             deliverTo(addr, { type: 'deliver', envelope });
             if (e.count === true && e.to !== me.handle) { // one count per message, not per device copy
-              bump(me.handle, 'usage');
-              bump(me.handle, 'network');
+              bump(me.handle, 'usage', 1, platform);
+              bump(me.handle, 'network', 1, platform);
             }
           }
           return send(ws, { type: 'ack', id: envelope.id, to: e.to, toDevice: e.toDevice, queued: !target });
@@ -1012,8 +1013,8 @@ export async function createRelay({
           if (limited(limits.tally, me.addr)) return;
           const n = Math.floor(Number(msg.n));
           if (!(n > 0 && n <= DAILY_CAPS.usage)) return fail('bad count');
-          bump(me.handle, 'usage', n);
-          bump(me.handle, 'network', n);
+          bump(me.handle, 'usage', n, platform);
+          bump(me.handle, 'network', n, platform);
           return;
         }
         case 'upload_prekeys': {
@@ -1057,7 +1058,7 @@ export async function createRelay({
         }
         case 'feature':
           if (limited(limits.misc, me.addr)) return;
-          bump(me.handle, 'research');
+          bump(me.handle, 'research', 1, platform);
           return;
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;

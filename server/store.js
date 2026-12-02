@@ -26,6 +26,8 @@ CREATE INDEX IF NOT EXISTS queue_age ON queue (queued_at);
 CREATE TABLE IF NOT EXISTS consent (handle TEXT PRIMARY KEY, consent TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS counters (handle TEXT NOT NULL, purpose TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (handle, purpose));
 CREATE TABLE IF NOT EXISTS daily (handle TEXT NOT NULL, purpose TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (handle, purpose, day));
+-- the same counts split by the app they came from (web, android, desktop, ios), for data-sales breakdowns
+CREATE TABLE IF NOT EXISTS daily_platform (handle TEXT NOT NULL, purpose TEXT NOT NULL, day TEXT NOT NULL, platform TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (handle, purpose, day, platform));
 CREATE TABLE IF NOT EXISTS balances (handle TEXT PRIMARY KEY, fab REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, handle TEXT, body TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ledger_handle ON ledger (handle, kind, seq);
@@ -103,6 +105,8 @@ export function openStore(file = null, { importJson = null } = {}) {
     daily: q('SELECT n FROM daily WHERE handle = ? AND purpose = ? AND day = ?'),
     bumpDaily: q('INSERT INTO daily (handle, purpose, day, n) VALUES (?, ?, ?, ?) ON CONFLICT (handle, purpose, day) DO UPDATE SET n = n + excluded.n'),
     pruneDaily: q('DELETE FROM daily WHERE day < ?'),
+    bumpDailyPlatform: q('INSERT INTO daily_platform (handle, purpose, day, platform, n) VALUES (?, ?, ?, ?, ?) ON CONFLICT (handle, purpose, day, platform) DO UPDATE SET n = n + excluded.n'),
+    pruneDailyPlatform: q('DELETE FROM daily_platform WHERE day < ?'),
     balance: q('SELECT fab FROM balances WHERE handle = ?'),
     credit: q('INSERT INTO balances (handle, fab) VALUES (?, ?) ON CONFLICT (handle) DO UPDATE SET fab = fab + excluded.fab'),
     ledgerHead: q('SELECT seq, hash FROM ledger ORDER BY seq DESC LIMIT 1'),
@@ -250,8 +254,11 @@ export function openStore(file = null, { importJson = null } = {}) {
     getConsent: (handle) => parse(st.getConsent.get(handle), 'consent'),
     setConsent: (handle, c) => st.setConsent.run(handle, JSON.stringify(c)),
     counters: (handle) => Object.fromEntries(st.counters.all(handle).map((r) => [r.purpose, r.n])),
-    /** Add to a counter, at most `cap` per UTC day. Returns how much was counted. */
-    bump(handle, purpose, n, cap, now = Date.now()) {
+    /**
+     * Add to a counter, at most `cap` per UTC day. Returns how much was counted. `platform` (web,
+     * android, desktop, ios) also files the counted amount under that app for data-sales breakdowns.
+     */
+    bump(handle, purpose, n, cap, now = Date.now(), platform = null) {
       return tx(() => {
         const day = utcDay(now);
         const used = st.daily.get(handle, purpose, day)?.n || 0;
@@ -259,10 +266,14 @@ export function openStore(file = null, { importJson = null } = {}) {
         if (!add) return 0;
         st.bump.run(handle, purpose, add);
         st.bumpDaily.run(handle, purpose, day, add);
+        if (platform) st.bumpDailyPlatform.run(handle, purpose, day, platform, add);
         return add;
       });
     },
-    pruneDaily: (now = Date.now()) => st.pruneDaily.run(utcDay(now - 2 * 86400_000)).changes,
+    pruneDaily: (now = Date.now()) => {
+      st.pruneDailyPlatform.run(utcDay(now - 2 * 86400_000));
+      return st.pruneDaily.run(utcDay(now - 2 * 86400_000)).changes;
+    },
     balance: (handle) => st.balance.get(handle)?.fab || 0,
 
     // ----- hash-chained ledger -----

@@ -15,6 +15,7 @@
 // Bots: the Bot API (server/bots.js) at /bot<token>/<method>. Bot accounts are devices the relay
 // runs; new addresses ending in "bot" are reserved for them.
 
+import { parseUntrusted } from './json.js';
 import http from 'node:http';
 import { isIP } from 'node:net';
 import https from 'node:https';
@@ -449,7 +450,7 @@ export async function createRelay({
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
-    try { return JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    try { return parseUntrusted(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
   }
 
   async function handleHttp(req, res) {
@@ -1177,7 +1178,7 @@ export async function createRelay({
 
     ws.on('message', (raw) => {
       let msg;
-      try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
+      try { msg = parseUntrusted(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });
       // only a post to a large group or channel may be bigger than an envelope; the poster's plan limits it there
       if (raw.length > MAX_ENVELOPE_BYTES && !(me && msg.type === 'space_post')) return ws.close(1009, 'message too big');
@@ -1189,7 +1190,7 @@ export async function createRelay({
       }
       onMessage(msg).catch((e) => {
         // a bug or hostile input must cost one request, not the whole relay
-        log(`[relay] error handling ${String(msg.type).slice(0, 32)}: ${e.stack || e}`);
+        log(`[relay] error handling ${typeof msg.type === 'string' ? msg.type.slice(0, 32) : typeof msg.type}: ${e?.stack || e}`);
         send(ws, { type: 'error', error: 'internal error', ref: msg.ref });
       });
     });

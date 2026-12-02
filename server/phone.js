@@ -32,6 +32,7 @@
 // Each purchased number's Voice URL is {FABRIC_PUBLIC_URL}/api/phone/incoming and its Messaging
 // URL is {FABRIC_PUBLIC_URL}/api/phone/sms (both HTTP POST).
 
+import { parseUntrusted } from './json.js';
 import { callingCode, CALLING_CODE_RE } from '../shared/calling-code.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isPublicJwk, isValidHandle } from '../shared/crypto.js';
@@ -347,7 +348,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     try {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 2048) return out(413, { error: 'body too large' }); }
-      body = JSON.parse(raw);
+      body = parseUntrusted(raw);
     } catch { return out(400, { error: 'send JSON: {"handle", "code"}' }); }
     const handle = String(body?.handle || '').trim().toLowerCase();
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';

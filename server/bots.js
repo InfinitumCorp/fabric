@@ -15,6 +15,7 @@
 // per-bot and per-chat rate limits, markup and media size checks, webhooks over https to public
 // addresses only, one long poll at a time, at most MAX_BOTS_PER_OWNER bots per person.
 
+import { parseUntrusted } from './json.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';
@@ -311,7 +312,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
 
   function allowedFrom(v) {
     let list = v;
-    if (typeof v === 'string') { try { list = JSON.parse(v); } catch { list = v.split(','); } }
+    if (typeof v === 'string') { try { list = parseUntrusted(v); } catch { list = v.split(','); } }
     if (!Array.isArray(list) || !list.length) return null;
     return list.map(String).filter((t) => UPDATE_TYPES.includes(t));
   }
@@ -520,7 +521,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     },
     setMyCommands(r, q) {
       let list = q.commands;
-      if (typeof list === 'string') { try { list = JSON.parse(list); } catch { throw bad('commands is not valid JSON'); } }
+      if (typeof list === 'string') { try { list = parseUntrusted(list); } catch { throw bad('commands is not valid JSON'); } }
       try { update(r.meta.handle, { commands: list }); } catch (e) { throw bad(e.message); }
       return true;
     },
@@ -549,7 +550,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     if (!body) return q;
     const type = String(req.headers['content-type'] || '');
     if (type.includes('application/x-www-form-urlencoded')) return { ...q, ...Object.fromEntries(new URLSearchParams(body)) };
-    try { return { ...q, ...JSON.parse(body) }; } catch { throw bad('body is not valid JSON'); }
+    try { return { ...q, ...parseUntrusted(body) }; } catch { throw bad('body is not valid JSON'); }
   }
 
   /** HTTP: /bot<token>/<method>. Returns false when the path is not the Bot API. */

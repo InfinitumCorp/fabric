@@ -8,6 +8,7 @@
 // requires it, that each new address has one), and finding that account's encrypted backup
 // on a new device. CID never gets a key that can read messages or sign a device list.
 
+import { parseUntrusted } from './json.js';
 import { createHash, createHmac, createPublicKey, randomBytes, verify as verifySig } from 'node:crypto';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
@@ -54,7 +55,7 @@ export function pkce() {
 }
 
 function decodePart(part) {
-  try { return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
+  try { return parseUntrusted(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
 }
 
 /**

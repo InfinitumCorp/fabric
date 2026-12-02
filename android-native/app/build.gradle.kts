@@ -12,6 +12,24 @@ kotlin {
     }
 }
 
+// AdMob units. Debug builds use Google's published TEST ids. Release builds use FabriC++'s
+// own app and banner (already in this repo); an interstitial unit is added from outside the
+// repo (-PfabricAdmobInterstitialId / FABRIC_ADMOB_INTERSTITIAL_ID) and is off without one.
+val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
+val admobTestBannerId = "ca-app-pub-3940256099942544/6300978111"
+val admobTestInterstitialId = "ca-app-pub-3940256099942544/1033173712"
+val admobReleaseAppId = "ca-app-pub-7308175971826620~8705746591"
+val admobReleaseBannerId = "ca-app-pub-7308175971826620/9581724893"
+val admobReleaseInterstitialId: String = ((project.findProperty("fabricAdmobInterstitialId") as String?)
+    ?: System.getenv("FABRIC_ADMOB_INTERSTITIAL_ID") ?: "").trim()
+require(admobReleaseInterstitialId.isEmpty() || Regex("^ca-app-pub-\\d{16}/\\d{10}$").matches(admobReleaseInterstitialId)) {
+    "fabricAdmobInterstitialId must look like ca-app-pub-<16 digits>/<10 digits>"
+}
+require(!admobReleaseInterstitialId.startsWith("ca-app-pub-3940256099942544/")) {
+    "fabricAdmobInterstitialId is Google's sample unit; release builds need FabriC++'s own unit"
+}
+val adsEnabled = (project.findProperty("fabricAds") as String?)?.lowercase() != "false"
+
 android {
     namespace = "app.infinitumfabric.client"
     compileSdk = 35
@@ -24,8 +42,11 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
-        // AdMob banner on Status and Channels (ui/FabricAds.kt). Debug: Google's TEST banner unit.
-        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
+        // AdMob (Status and public channels only). -PfabricAds=false builds without ads.
+        buildConfigField("boolean", "ADS_ENABLED", adsEnabled.toString())
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobTestBannerId\"")
+        buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobTestInterstitialId\"")
+        manifestPlaceholders["admobAppId"] = admobTestAppId
         // Cumulus ID. Override with -PcidIssuer=https://<mirror> for a Russia-reachable issuer.
         val cidIssuer = (project.findProperty("cidIssuer") as String?) ?: "https://id.cumuluscloud.app"
         require(cidIssuer.startsWith("https://")) { "cidIssuer must be HTTPS" }
@@ -61,7 +82,10 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
-            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
+            // Google's TEST units only: never real impressions from debug builds.
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobTestBannerId\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobTestInterstitialId\"")
+            manifestPlaceholders["admobAppId"] = admobTestAppId
         }
         release {
             signingConfigs.findByName("release")?.let { signingConfig = it }
@@ -71,8 +95,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // FabriC++ production banner unit (app ID in AndroidManifest.xml).
-            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-7308175971826620/9581724893\"")
+            // FabriC++'s own AdMob app and banner. The interstitial is off until a FabriC++
+            // interstitial unit is created and passed in (-PfabricAdmobInterstitialId=...).
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobReleaseBannerId\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobReleaseInterstitialId\"")
+            manifestPlaceholders["admobAppId"] = admobReleaseAppId
         }
     }
 

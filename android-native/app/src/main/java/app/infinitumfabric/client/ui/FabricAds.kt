@@ -1,7 +1,6 @@
 package app.infinitumfabric.client.ui
 
 import android.app.Activity
-import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -9,65 +8,44 @@ import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.viewinterop.AndroidView
-import app.infinitumfabric.client.BuildConfig
-import com.google.ads.mediation.admob.AdMobAdapter
+import app.infinitumfabric.client.ads.AdConsent
+import app.infinitumfabric.client.ads.AdUnits
+import app.infinitumfabric.client.ads.Interstitials
 import com.google.android.gms.ads.AdListener
-import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.MobileAds
-import com.google.android.ump.ConsentRequestParameters
-import com.google.android.ump.UserMessagingPlatform
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Banner for Status and public channels. Hidden until an ad loads, and hidden if consent
- * is refused or the load fails. Not used on chats.
+ * Banner for Status and public channels. Hidden until an ad loads, and hidden if ads are
+ * off, consent is refused or the load fails. Not used on chats. Leaving the screen is the
+ * break where an interstitial may show.
  */
 @Composable
 fun FabricAdBanner() {
-    val context = LocalContext.current
-    val activity = context as? Activity ?: return
-    val started = remember { AtomicBoolean(false) }
+    val activity = LocalActivity.current ?: return
+    if (!AdUnits.enabled) return
     val holder = remember { FrameLayout(activity) }
     DisposableEffect(activity) {
-        val consent = UserMessagingPlatform.getConsentInformation(activity)
-        val startSdk = {
-            if (started.compareAndSet(false, true)) {
-                Thread { MobileAds.initialize(activity) {} }.start()
-                activity.runOnUiThread { load(activity, holder, npa = !consent.canRequestAds()) }
-            }
+        var banner: AdView? = null
+        if (AdUnits.usable(AdUnits.banner)) {
+            AdConsent.whenReady(activity) { if (banner == null) banner = load(activity, holder) }
         }
-        consent.requestConsentInfoUpdate(
-            activity,
-            ConsentRequestParameters.Builder().build(),
-            {
-                UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
-                    if (consent.canRequestAds()) startSdk() else holder.visibility = View.GONE
-                }
-            },
-            {
-                Log.w("FabricAds", "consent service unreachable; non-personalized ads only")
-                startSdk()
-            },
-        )
-        if (consent.canRequestAds()) startSdk()
-        // leaving Status or Channels: the banner stops refreshing and releases its WebView
+        Interstitials.preload(activity)
         onDispose {
-            for (i in 0 until holder.childCount) (holder.getChildAt(i) as? AdView)?.destroy()
-            holder.removeAllViews()
+            banner?.destroy()
+            Interstitials.onLeftAdPlace(activity)
         }
     }
     AndroidView(factory = { holder })
 }
 
-private fun load(activity: Activity, slot: FrameLayout, npa: Boolean) {
-    if (activity.isFinishing || activity.isDestroyed) return
+private fun load(activity: Activity, slot: FrameLayout): AdView? {
+    if (activity.isFinishing || activity.isDestroyed) return null
     val ad = AdView(activity).apply {
-        adUnitId = BuildConfig.ADMOB_BANNER_ID
+        adUnitId = AdUnits.banner
         setAdSize(AdSize.BANNER)
         layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -84,7 +62,6 @@ private fun load(activity: Activity, slot: FrameLayout, npa: Boolean) {
     }
     slot.removeAllViews()
     slot.addView(ad)
-    val req = AdRequest.Builder()
-    if (npa) req.addNetworkExtrasBundle(AdMobAdapter::class.java, Bundle().apply { putString("npa", "1") })
-    ad.loadAd(req.build())
+    ad.loadAd(AdConsent.request())
+    return ad
 }

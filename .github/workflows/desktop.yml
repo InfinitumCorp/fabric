@@ -31,6 +31,10 @@ jobs:
             desktop/package-lock.json
 
       - name: Install relay
+        # onnxruntime-node's install script fetches GPU builds from nuget (and times out now and
+        # then); the CPU build the relay uses ships in the package
+        env:
+          ONNXRUNTIME_NODE_INSTALL: skip
         run: npm ci
 
       - name: Install desktop

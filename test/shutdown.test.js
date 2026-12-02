@@ -1,0 +1,31 @@
+// The relay as systemd runs it: SIGTERM closes sockets and the database and exits 0.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const RELAY = fileURLToPath(new URL('../server/relay.js', import.meta.url));
+
+test('SIGTERM shuts the relay down cleanly', { skip: process.platform === 'win32' && 'Windows has no SIGTERM' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-sig-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const child = spawn(process.execPath, [RELAY], {
+    env: { ...process.env, PORT: '0', FABRIC_DB: path.join(dir, 'fabric.db'), FABRIC_MODELS: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  child.stderr.on('data', (d) => { out += d; });
+  const exited = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal })));
+  for (let i = 0; i < 100 && !/listening on/.test(out); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.match(out, /listening on/);
+  child.kill('SIGTERM');
+  const { code, signal } = await exited;
+  assert.equal(signal, null, 'not killed by the signal');
+  assert.equal(code, 0);
+  assert.match(out, /SIGTERM: shutting down/);
+  assert.ok(fs.existsSync(path.join(dir, 'fabric.db')));
+});

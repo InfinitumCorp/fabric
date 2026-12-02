@@ -1237,9 +1237,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (backup) {
     await backup.start(relay.store);
     console.log(`[backup] snapshots to Supabase every ${backupCfg.intervalMs / 60_000} min when data changes`);
-    const finish = async () => { backup.stop(); await backup.push(relay.store); await relay.close(); process.exit(0); };
-    process.once('SIGINT', finish);
-    process.once('SIGTERM', finish);
   }
+  // systemd stops the relay with SIGTERM: close sockets and the database cleanly (a last backup
+  // first, when configured). A second signal, or 10 seconds without finishing, exits at once.
+  let stopping = false;
+  const finish = async (sig) => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.log(`[relay] ${sig}: shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    try {
+      if (backup) { backup.stop(); await backup.push(relay.store); }
+    } catch (e) { console.error('[backup] last push failed:', e.message); }
+    await relay.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', finish);
+  process.on('SIGTERM', finish);
   if (!process.env.FABRIC_OPERATOR_TOKEN) console.log('[relay] no FABRIC_OPERATOR_TOKEN: settlement and ledger entries are limited to direct local requests');
 }

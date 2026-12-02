@@ -103,13 +103,17 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
 
   // on a phone with too little memory the assistant is never loaded: summaries fall back to the
   // extractive one, and suggested replies read as unavailable
+  // Chrome's built-in model asks for the output language up front (it attests output safety per
+  // language); the languages it takes today, else English
+  const LM_LANGS = ['de', 'en', 'es', 'fr', 'ja'];
+  const lmIo = { expectedInputs: [{ type: 'text' }], expectedOutputs: [{ type: 'text', languages: [LM_LANGS.includes(target) ? target : 'en'] }] };
   const assistantState = async () => (assistantFits(navigator.deviceMemory) ? open.state([ASSISTANT_MODEL]) : 'unavailable');
 
   async function status() {
     const builtIn = {
       summarizer: await availability(g.Summarizer, { type: 'key-points', format: 'plain-text', length: 'short' }),
       detector: await availability(g.LanguageDetector),
-      replies: await availability(g.LanguageModel, { expectedInputs: [{ type: 'text' }], expectedOutputs: [{ type: 'text' }] }),
+      replies: await availability(g.LanguageModel, lmIo),
     };
     const openOk = await open.available();
     const assistant = await assistantState();
@@ -135,8 +139,8 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
       detector ??= await g.LanguageDetector.create({ monitor: monitorFor((p) => onProgress?.('language detection', p)) });
       done.push('language detection');
     }
-    if (g.LanguageModel && (await availability(g.LanguageModel)) !== 'unavailable') {
-      lm ??= await g.LanguageModel.create({ initialPrompts: [{ role: 'system', content: SMART_REPLY_SYSTEM }], monitor: monitorFor((p) => onProgress?.('suggested replies', p)) });
+    if (g.LanguageModel && (await availability(g.LanguageModel, lmIo)) !== 'unavailable') {
+      lm ??= await g.LanguageModel.create({ ...lmIo, initialPrompts: [{ role: 'system', content: SMART_REPLY_SYSTEM }], monitor: monitorFor((p) => onProgress?.('suggested replies', p)) });
       done.push('suggested replies');
     }
     const needOpen = !done.includes('summaries') || !done.includes('suggested replies');
@@ -242,8 +246,8 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
   async function replies(messages, me) {
     const convo = transcript(messages, me, { maxChars: 2500, last: 12 });
     if (!convo) return [];
-    if (!lm && (await availability(g.LanguageModel)) === 'available') {
-      lm = await g.LanguageModel.create({ initialPrompts: [{ role: 'system', content: SMART_REPLY_SYSTEM }] });
+    if (!lm && (await availability(g.LanguageModel, lmIo)) === 'available') {
+      lm = await g.LanguageModel.create({ ...lmIo, initialPrompts: [{ role: 'system', content: SMART_REPLY_SYSTEM }] });
     }
     if (lm) {
       const session = await lm.clone(); // a fresh context each time, so one chat can't color another
@@ -253,7 +257,7 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
         session.destroy?.();
       }
     }
-    if ((await availability(g.LanguageModel)) !== 'unavailable' || (await assistantState()) !== 'available') return [];
+    if ((await availability(g.LanguageModel, lmIo)) !== 'unavailable' || (await assistantState()) !== 'available') return [];
     return parseReplies(await open.generate([
       { role: 'system', content: SMART_REPLY_SYSTEM },
       { role: 'user', content: `Conversation:\n${convo}\n\nSuggest replies for "You". Answer only with JSON: {"replies": ["…", "…", "…"]}` },

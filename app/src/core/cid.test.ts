@@ -102,4 +102,10 @@ test("refuses an ID token with the wrong nonce, audience, issuer, expiry or key"
   await assert.rejects(check(await sign({ exp: Math.floor(Date.now() / 1000) - 3600 })));
   await assert.rejects(check(await other.sign()));
   await assert.rejects(check("not-a-token"));
+  // a header shaped to break String(): refused with the usual message, not a TypeError
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const good = (await sign()).split(".");
+  for (const typ of [{ toString: 1 }, 7, ["JWT"]]) {
+    await assert.rejects(check(`${b64({ alg: "ES256", typ })}.${good[1]}.${good[2]}`), (e: Error) => !(e instanceof TypeError) && /couldn't be verified/.test(e.message));
+  }
 });

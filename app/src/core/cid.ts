@@ -102,7 +102,8 @@ export async function verifyIdToken(
   } catch {
     throw new Error(VERIFY_FAILED);
   }
-  if (header.alg !== "ES256" || String(header.typ ?? "JWT").toLowerCase() === "at+jwt") throw new Error(VERIFY_FAILED);
+  if (header.alg !== "ES256" || (header.typ !== undefined && typeof header.typ !== "string")) throw new Error(VERIFY_FAILED);
+  if (typeof header.typ === "string" && header.typ.toLowerCase() === "at+jwt") throw new Error(VERIFY_FAILED);
   const jwk = opts.keys.find((k) => k.kty === "EC" && k.crv === "P-256" && (!header.kid || k.kid === header.kid) && (!k.use || k.use === "sig"));
   if (!jwk) throw new Error(VERIFY_FAILED);
   const signed = await opts.verify(jwk, `${parts[0]}.${parts[1]}`, base64urlToBytes(parts[2])).catch(() => false);

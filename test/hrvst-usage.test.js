@@ -5,8 +5,8 @@ import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import { usageEvent, USAGE_EVENTS } from '../public/hrvst-boot.js';
 
-// InfinitumCorp/hrvst src/collector/hrvst-usage.js at df2f4b3 (LF line endings).
-const OFFICIAL_SHA256 = '787d7e894c5bf8ada46a51ab9dc60321a0f4733b13251e8331d4c126cac72055';
+// InfinitumCorp/hrvst src/collector/hrvst-usage.js at a195832 (LF line endings).
+const OFFICIAL_SHA256 = 'b33b23a5da5a8315b29f88b9ef92060c34914ecb89c7f8566a0e22f91f94aee8';
 const COPIES = ['public/hrvst-usage.js', 'app/vendor/hrvst-usage.js', 'android-native/app/src/main/assets/hrvst-usage.js'];
 const lf = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -64,4 +64,28 @@ test('official collector: records on launch with a token, sends cleaned events t
   await new Promise((r) => setImmediate(r));
   const batch = calls.find((c) => c.url.endsWith('/events'));
   assert.deepEqual(batch.body.events[0].props, { kind: 'text' });
+});
+
+test('official collector: identity words inside a key are dropped, as the HRVST server does', async () => {
+  const { HRVSTUsage, calls } = loadCollector();
+  const usage = HRVSTUsage.init({ app: 'fabric', endpoint: 'https://hrvst.example/v1/usage', token: () => 'cid-token' });
+  await new Promise((r) => setImmediate(r));
+  calls.length = 0;
+  usage.track('message.send', { kind: 'text', firstname: 'a', homeaddress: 'b', devicemodel: 'c', group: true });
+  for (let i = 0; i < 20; i++) usage.track('tab.open', { tab: 'chats' });
+  await new Promise((r) => setImmediate(r));
+  const batch = calls.find((c) => c.url.endsWith('/events'));
+  assert.deepEqual(batch.body.events.find((e) => e.name === 'message.send').props, { kind: 'text', group: true });
+});
+
+test('official collector: clear() drops events still waiting to be sent', async () => {
+  const { HRVSTUsage, calls } = loadCollector();
+  let token = null;
+  const usage = HRVSTUsage.init({ app: 'fabric', endpoint: 'https://hrvst.example/v1/usage', token: () => token });
+  usage.track('tab.open', { tab: 'chats' });
+  usage.clear();
+  token = 'cid-token';
+  await usage.enable();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter((c) => c.url.endsWith('/events')).length, 0);
 });

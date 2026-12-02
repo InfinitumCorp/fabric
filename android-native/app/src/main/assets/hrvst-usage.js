@@ -25,7 +25,15 @@
  */
 (() => {
   const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
-  const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
+  // The same words the HRVST server drops (src/usage.ts): whole words between underscores, and words of
+  // four letters or more anywhere in a key ("firstname", "homeaddress", "devicemodel").
+  const BLOCKED_WORDS = [
+    "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
+    "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
+    "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+  ];
+  const BLOCKED_INSIDE = BLOCKED_WORDS.filter((w) => w.length >= 4);
+  const blocked = (key) => key.split("_").some((w) => BLOCKED_WORDS.includes(w)) || BLOCKED_INSIDE.some((w) => key.includes(w));
   const FLUSH_MS = 15_000;
   // After a failed send or record request, wait this long before trying again.
   const RETRY_MS = 30_000;
@@ -79,7 +87,7 @@
       const out = {};
       let n = 0;
       for (const [k, v] of Object.entries(props)) {
-        if (n >= 8 || !/^[a-z][a-z0-9_]{0,31}$/.test(k) || BLOCKED.test(k)) continue;
+        if (n >= 8 || !/^[a-z][a-z0-9_]{0,31}$/.test(k) || blocked(k)) continue;
         if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.length <= 80)) {
           out[k] = v;
           n++;
@@ -130,7 +138,17 @@
     window.addEventListener("cumulus-id", () => { if (token()) enable().catch(() => {}); });
     if (token()) enable().catch(() => {});
 
-    return { track, enable, isEnabled: () => !!token() };
+    /**
+     * Drop events still waiting to be sent, for example right after the person erased their user file,
+     * so nothing from before the erase is put back. Collection carries on with the next action.
+     */
+    function clear() {
+      queue = [];
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    return { track, enable, clear, isEnabled: () => !!token() };
   }
 
   window.HRVSTUsage = { init };

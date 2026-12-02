@@ -674,6 +674,15 @@ export function installDesk(api) {
         node.append(a);
         continue;
       }
+      if (tk.t === 'tag') {
+        // a #hashtag: looks like a link, searches this chat for it
+        const a = el('a', 'msg-link', tk.v);
+        a.href = '#';
+        a.title = 'Search this chat for this hashtag';
+        a.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); api.openThreadSearch(tk.v); });
+        node.append(a);
+        continue;
+      }
       if (tk.t === 'hide') {
         const s = el('span', 'spoiler', tk.v);
         s.title = 'Hidden text: click to show';

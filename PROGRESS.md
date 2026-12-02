@@ -51,6 +51,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 
 - **Data sales split by app**: `FABRIC_DATA_BREAKDOWN=platform` releases each day's totals per app (web, Android, desktop, iOS) as well as overall, for `by=platform`. The app comes from the WebSocket's User-Agent (`FabricAndroid/`, `FabricDesktop/`, `FabriciOS/`; anything else is web). The day's epsilon is split half and half between totals and the split; each account goes under the one app it counted most on that day, so the apps are disjoint and cost only that half. Each app is suppressed under k on its own, and downloads are in the ledger with `by`. Off by default; without it, `by=platform` is refused and totals keep the whole budget.
 
+- **Hashtags**: `#word` in a message (letters, digits and `_`, at least one letter; not inside a link, a word or code) shows as a link, and tapping it searches the open chat for it, as in Telegram. Built as a `tag` token in `shared/desk.js`'s formatter, rendered with the existing link style; the tooltip is in all nine interface languages. Checked in Chrome.
+
 ## Open
 
 - **Desktop code signing.** Windows needs a code-signing certificate (Azure Trusted Signing is about $10 a month); macOS needs the Apple Developer Program ($99 a year). Not bought; builds stay unsigned until William decides.

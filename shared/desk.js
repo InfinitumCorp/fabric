@@ -145,8 +145,22 @@ function linkTokens(s) {
   const out = [];
   let last = 0;
   for (const m of s.matchAll(URL_RE)) {
-    if (m.index > last) out.push({ t: 'text', v: s.slice(last, m.index) });
+    if (m.index > last) out.push(...tagTokens(s.slice(last, m.index)));
     out.push({ t: 'link', v: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push(...tagTokens(s.slice(last)));
+  return out;
+}
+// #hashtag: letters, digits and _, with at least one letter (so "#2026" and "C#" stay text), and not
+// straight after a letter, digit or _ ("a#b"). Tapping one searches the chat for it.
+const TAG_RE = /(?<![\p{L}\p{N}_&#])#(?=[\p{N}_]*\p{L})[\p{L}\p{N}_]{1,64}(?![\p{L}\p{N}_])/gu;
+function tagTokens(s) {
+  const out = [];
+  let last = 0;
+  for (const m of s.matchAll(TAG_RE)) {
+    if (m.index > last) out.push({ t: 'text', v: s.slice(last, m.index) });
+    out.push({ t: 'tag', v: m[0] });
     last = m.index + m[0].length;
   }
   if (last < s.length) out.push({ t: 'text', v: s.slice(last) });

@@ -214,3 +214,14 @@ test('disappearing messages: only the listed timers, removed when due', () => {
   assert.equal(expireThread(t, 3600e3), 1);
   assert.deepEqual(t.map((m) => m.id), ['b', 'c', 'd']);
 });
+
+test('hashtags: #tag becomes a tag token, but not in links, words, numbers or code', () => {
+  assert.deepEqual(formatTokens('meet #standup at 9 #2026'), [
+    { t: 'text', v: 'meet ' }, { t: 'tag', v: '#standup' }, { t: 'text', v: ' at 9 #2026' },
+  ]);
+  assert.deepEqual(formatTokens('#новости и #café_2'), [{ t: 'tag', v: '#новости' }, { t: 'text', v: ' и ' }, { t: 'tag', v: '#café_2' }]);
+  assert.deepEqual(formatTokens('see https://x.io/a#frag and C#'), [{ t: 'text', v: 'see ' }, { t: 'link', v: 'https://x.io/a#frag' }, { t: 'text', v: ' and C#' }]);
+  assert.deepEqual(formatTokens('a#b `#code` **#bold**'), [{ t: 'text', v: 'a#b ' }, { t: 'code', v: '#code' }, { t: 'text', v: ' ' }, { t: 'b', v: '#bold' }]);
+  assert.deepEqual(formatTokens('(#one,#two)'), [{ t: 'text', v: '(' }, { t: 'tag', v: '#one' }, { t: 'text', v: ',' }, { t: 'tag', v: '#two' }, { t: 'text', v: ')' }]);
+  assert.equal(plainText('go #team'), 'go #team');
+});

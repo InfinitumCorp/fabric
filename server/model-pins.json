@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-20",
+  "generated": "2026-12-02",
   "models": {
     "Xenova/opus-mt-ar-en": {
       "revision": "09c7556866400dcc53562ba8d7035119e7d9a2c1",
@@ -1054,6 +1054,72 @@
         "tokenizer_config.json": {
           "sha256": "6a14243f0ae04884e597b3f032c05e15de9f417318fdcac24ab4e2680e691430",
           "size": 7849
+        }
+      }
+    },
+    "Xenova/opus-mt-en-ROMANCE": {
+      "revision": "9d2ba69ac80c8e8453c3d9a1e2323a0e7b8ca3cd",
+      "files": {
+        "config.json": {
+          "sha256": "dc4f6f9ffbbf1196ff9e8329e5666fe190aef1b1c6806649d86b962b9bde292c",
+          "size": 1508
+        },
+        "generation_config.json": {
+          "sha256": "b743baabb7da4c1a2f19fe558bd6b4c0c7c3b0762fcb5ca7a48fe5a2c2219803",
+          "size": 293
+        },
+        "onnx/decoder_model_merged_quantized.onnx": {
+          "sha256": "b5f6d442da7fa69f9d500df90373d2fdca4f799c43696b41888353b5c3c8eb13",
+          "size": 60212804
+        },
+        "onnx/encoder_model_quantized.onnx": {
+          "sha256": "b4ddfd9338ba3d7c6b9c2d1410ed94fb7e06741226918cef6148031101bbd019",
+          "size": 52899742
+        },
+        "special_tokens_map.json": {
+          "sha256": "5e4d1f5e759d74cb1c2fe1d165cfc62b5237aa904de759380cd6f43042eec723",
+          "size": 74
+        },
+        "tokenizer.json": {
+          "sha256": "31cabbd7e3857f21bcde266b0e84585ef3282133acce42d3765e8f31cb5f4040",
+          "size": 6117691
+        },
+        "tokenizer_config.json": {
+          "sha256": "666d091bdf094d476aac60b645efd7d18cac468510f5c71b327b7ae937126e05",
+          "size": 503
+        }
+      }
+    },
+    "Xenova/opus-mt-ROMANCE-en": {
+      "revision": "f60feaabe8bb435a5871e7702b25f53a01e770f8",
+      "files": {
+        "config.json": {
+          "sha256": "df1876a346b1852ef4590bc74c6e180eb2ba10193cf2bded24c31876f357d83c",
+          "size": 1361
+        },
+        "generation_config.json": {
+          "sha256": "b743baabb7da4c1a2f19fe558bd6b4c0c7c3b0762fcb5ca7a48fe5a2c2219803",
+          "size": 293
+        },
+        "onnx/decoder_model_merged_quantized.onnx": {
+          "sha256": "5c0d95a8072a463c747343cf25ac9b4a17e9a90e08131e7efab12691ca13c979",
+          "size": 60212803
+        },
+        "onnx/encoder_model_quantized.onnx": {
+          "sha256": "13750ba31ee80c88f6bbb28aa03320674c50394efb95f791d5c4f5c8894232bf",
+          "size": 52899741
+        },
+        "special_tokens_map.json": {
+          "sha256": "5e4d1f5e759d74cb1c2fe1d165cfc62b5237aa904de759380cd6f43042eec723",
+          "size": 74
+        },
+        "tokenizer.json": {
+          "sha256": "34979cc78f4dfa92f7b39ad8f0d4068dc7d1be61940f09db5ac77818e013bd99",
+          "size": 6120151
+        },
+        "tokenizer_config.json": {
+          "sha256": "3e2f209841b92e5ed7cbb188e5bb2c2bcbb05afaef4777e3d03b4c4cc25da334",
+          "size": 503
         }
       }
     }

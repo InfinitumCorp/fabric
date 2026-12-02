@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectLanguage } from '../shared/langdetect.js';
-import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits } from '../shared/models.js';
+import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken } from '../shared/models.js';
 import { translateFrom } from '../shared/ai.js';
 import { createHash } from 'node:crypto';
 import { modelsFromEnv, pinMap } from '../server/models.js';
@@ -216,4 +216,21 @@ test('the open assistant is only offered where it fits in memory', () => {
   for (const gb of [4, 8]) assert.equal(assistantFits(gb), true, `${gb} GB`);
   // unknown (Firefox, Safari, hidden): try, as before
   for (const v of [undefined, null, 0, NaN, '2']) assert.equal(assistantFits(v), true, String(v));
+});
+
+test('Portuguese both ways through the Romance models, with the target token only where needed', async () => {
+  assert.deepEqual(translationRoute('pt', 'en'), ['Xenova/opus-mt-ROMANCE-en']);
+  assert.deepEqual(translationRoute('en', 'pt'), ['Xenova/opus-mt-en-ROMANCE']);
+  assert.deepEqual(translationRoute('ru', 'pt'), ['Xenova/opus-mt-ru-en', 'Xenova/opus-mt-en-ROMANCE']);
+  assert.ok(TRANSLATION_LANGS.includes('pt'));
+  assert.equal(targetToken('Xenova/opus-mt-en-ROMANCE'), '>>pt<<');
+  assert.equal(targetToken('Xenova/opus-mt-ROMANCE-en'), null);
+  assert.equal(targetToken('Xenova/opus-mt-en-de'), null);
+  // pinned like every other model, and only the files a translation needs
+  const pins = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8')).models;
+  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE']) {
+    assert.match(pins[id].revision, /^[0-9a-f]{40}$/);
+    assert.ok(pins[id].files['onnx/encoder_model_quantized.onnx'] && pins[id].files['onnx/decoder_model_merged_quantized.onnx'], id);
+    assert.equal(modelKind(id), 'translation');
+  }
 });

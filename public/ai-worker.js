@@ -7,8 +7,8 @@
 //   { id, op: 'load', what: 'assistant' | [id…] }     → { id, ok }
 //   progress while downloading                        → { id, progress: 0..1 }
 
-import { pipeline, env } from '/vendor/transformers.js';
-import { ASSISTANT_MODEL, ASSISTANT_DTYPE } from '/shared/models.js';
+import { pipeline, env, Tensor } from '/vendor/transformers.js';
+import { ASSISTANT_MODEL, ASSISTANT_DTYPE, targetToken } from '/shared/models.js';
 
 env.allowLocalModels = false;
 env.remoteHost = `${self.location.origin}/models/`;
@@ -58,6 +58,17 @@ function load(model, id) {
   return loaded.get(model);
 }
 
+/** One sentence through a model that needs its target language token first (see targetToken). */
+async function translateWithToken(t, token, s, maxNewTokens) {
+  const lang = t.tokenizer.get_vocab().get(token);
+  if (lang === undefined) throw new Error(`${token} is not in this model's vocabulary`);
+  const ids = [lang, ...t.tokenizer.encode(s)];
+  const inputs = new Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]);
+  const attention_mask = new Tensor('int64', new BigInt64Array(ids.length).fill(1n), [1, ids.length]);
+  const out = await t.model.generate({ inputs, attention_mask, max_new_tokens: maxNewTokens });
+  return t.tokenizer.decode(out.tolist()[0], { skip_special_tokens: true });
+}
+
 /** Sentences (and lines), at most 40, for the translator. */
 function sentences(text) {
   const out = [];
@@ -79,10 +90,13 @@ self.onmessage = async ({ data: m }) => {
       let parts = sentences(String(m.text).slice(0, 4000));
       for (const model of m.models) { // through English when there's no direct model
         const t = await load(model, id);
+        const token = targetToken(model);
         // one at a time: batched (padded) input makes the decoder repeat itself
         const next = [];
         for (const s of parts) {
-          const out = await t(s, { max_new_tokens: Math.min(256, 16 + s.length * 2) });
+          const max = Math.min(256, 16 + s.length * 2);
+          if (token) { next.push(await translateWithToken(t, token, s, max)); continue; }
+          const out = await t(s, { max_new_tokens: max });
           next.push(out[0]?.translation_text ?? '');
         }
         parts = next;

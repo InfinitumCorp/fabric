@@ -13,6 +13,17 @@ const OPUS_PAIRS = [
 ];
 const code = (c) => (c === 'jap' ? 'ja' : c);
 const PAIRS = new Map(OPUS_PAIRS.map((p) => { const [a, b] = p.split('-'); return [`${code(a)}>${code(b)}`, `Xenova/opus-mt-${p}`]; }));
+// Portuguese has no single-pair ONNX model; the multilingual Romance ones cover it (same size).
+PAIRS.set('pt>en', 'Xenova/opus-mt-ROMANCE-en');
+PAIRS.set('en>pt', 'Xenova/opus-mt-en-ROMANCE');
+
+/**
+ * Models with several target languages need the target as a token at the start of the input. The
+ * worker puts the token's id in front itself: Transformers.js would otherwise split ">>pt<<" into
+ * ordinary pieces, and the model would answer in whichever Romance language it liked.
+ */
+const TARGET_TOKEN = { 'Xenova/opus-mt-en-ROMANCE': '>>pt<<' };
+export const targetToken = (model) => TARGET_TOKEN[model] || null;
 
 /** The small instruct model for summaries and suggested replies (multilingual, ~0.5 GB). */
 export const ASSISTANT_MODEL = 'onnx-community/Qwen2.5-0.5B-Instruct';

@@ -688,7 +688,7 @@ Current status and the open question about this branch versus the Matrix build o
 
 1. **Cumulus://ID beyond sign-in**: connect the real CID service (client registration, passkey sign-in on its side), send Earn payouts to the CID's FIRM Wallet, and store backups in FIRM Vault.
 2. **Calls at scale, further**: node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast. Regions by time zone and by measured latency (`FABRIC_SFU_PROBE=1`) are built.
-3. **On-device AI, further**: the missing pairs (English→Korean/Turkish/Polish, Portuguese — those Xenova ONNX repos are not published), translation on WebGPU, and a smaller assistant for phones. SHA-256 pinning of model files is built.
+3. **On-device AI, further**: the missing pairs English→Korean/Turkish/Polish (no ONNX conversion from a known publisher at a phone-friendly size; Portuguese is built, both ways, through the Romance models), translation on WebGPU, and a smaller assistant for phones. SHA-256 pinning of model files is built.
 4. **$FAB on Solana**: SPL token, payouts to FIRM Wallet, settlement hashes anchored on Firmament.
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: built behind `FABRIC_DATA_SALES=1` (licensed buyers, noised and suppressed daily totals, every release in the ledger). Still to do: the buyer contract itself, and finer breakdowns (by country or app version) under the same budget.

@@ -8,7 +8,7 @@
 //   progress while downloading                        → { id, progress: 0..1 }
 
 import { pipeline, env, Tensor } from '/vendor/transformers.js';
-import { ASSISTANT_MODEL, ASSISTANT_DTYPE } from '/shared/models.js';
+import { ASSISTANT_MODEL, ASSISTANT_DTYPE, sentences } from '/shared/models.js';
 
 env.allowLocalModels = false;
 env.remoteHost = `${self.location.origin}/models/`;
@@ -67,15 +67,6 @@ async function translateWithToken(t, token, s, maxNewTokens) {
   const attention_mask = new Tensor('int64', new BigInt64Array(ids.length).fill(1n), [1, ids.length]);
   const out = await t.model.generate({ inputs, attention_mask, max_new_tokens: maxNewTokens });
   return t.tokenizer.decode(out.tolist()[0], { skip_special_tokens: true });
-}
-
-/** Sentences (and lines), at most 40, for the translator. */
-function sentences(text) {
-  const out = [];
-  for (const line of text.split(/\n+/)) {
-    out.push(...(line.match(/[^.!?。！？]+(?:[.!?。！？]+["'”’)]*|$)/g) || []).map((s) => s.trim()).filter(Boolean));
-  }
-  return out.length ? out.slice(0, 40) : [text];
 }
 
 self.onmessage = async ({ data: m }) => {

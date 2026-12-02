@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectLanguage } from '../shared/langdetect.js';
-import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken, routeTokens } from '../shared/models.js';
+import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken, routeTokens, sentences } from '../shared/models.js';
 import { translateFrom } from '../shared/ai.js';
 import { createHash } from 'node:crypto';
 import { modelsFromEnv, pinMap } from '../server/models.js';
@@ -256,4 +256,14 @@ test('Portuguese both ways through the Romance models, with the target token onl
     assert.ok(pins[id].files['onnx/encoder_model_quantized.onnx'] && pins[id].files['onnx/decoder_model_merged_quantized.onnx'], id);
     assert.equal(modelKind(id), 'translation');
   }
+});
+
+test('the translator gets one sentence at a time', () => {
+  assert.deepEqual(sentences('Good morning. See you tomorrow?'), ['Good morning.', 'See you tomorrow?']);
+  assert.deepEqual(sentences('He said "stop!" Then left.\nNew line'), ['He said "stop!"', 'Then left.', 'New line']);
+  assert.deepEqual(sentences('你好。明天见！'), ['你好。', '明天见！']);
+  assert.deepEqual(sentences('Wait... what?!'), ['Wait...', 'what?!']);
+  assert.deepEqual(sentences('no punctuation at all'), ['no punctuation at all']);
+  assert.deepEqual(sentences(''), ['']);
+  assert.equal(sentences('a. '.repeat(100)).length, 40, 'at most 40');
 });

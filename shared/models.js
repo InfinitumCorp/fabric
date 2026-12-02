@@ -115,3 +115,15 @@ export function allowedModelFile(id, file) {
   if (!kind || typeof file !== 'string') return false;
   return COMMON_FILES.has(file) || FILES_BY_KIND[kind].has(file);
 }
+
+/**
+ * Sentences (and lines), at most 40, for the translator: Opus-MT tends to drop everything after
+ * the first sentence of an input, so each goes through on its own.
+ */
+export function sentences(text) {
+  const out = [];
+  for (const line of String(text).split(/\n+/)) {
+    out.push(...(line.match(/[^.!?。！？]+(?:[.!?。！？]+["'”’)]*|$)/g) || []).map((s) => s.trim()).filter(Boolean));
+  }
+  return out.length ? out.slice(0, 40) : [String(text)];
+}

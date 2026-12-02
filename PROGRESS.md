@@ -72,6 +72,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Round check (2026-12-03, later): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green. Vendored HRVST collector in `public/`, `app/vendor/` and `android-native` assets is byte-identical to the official `hrvst-usage.js` (HRVST at d730e0b). No Android changes, so the Android gate result stands. No new gaps found.
 - Round check (2026-12-03, round 3): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green; vendored HRVST collector in `public/` and `app/vendor/` byte-identical to the official one (HRVST at e40df3c). No Android changes, so the Android gate result stands. AdMob and HRVST wiring unchanged; no new gaps found.
 - Round check (2026-12-03, round 4): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green; vendored HRVST collector in `public/` and `app/vendor/` byte-identical to the official one (HRVST at e40df3c). No Android changes, so the Android gate result stands. AdMob and HRVST wiring unchanged; no new gaps found.
+- Round check (2026-12-03, round 5): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green; vendored HRVST collector in `public/` and `app/vendor/` byte-identical to the official one (HRVST at 1686baa). No Android changes, so the Android gate result stands. AdMob and HRVST wiring unchanged; no new gaps found.
 
 ## Open
 

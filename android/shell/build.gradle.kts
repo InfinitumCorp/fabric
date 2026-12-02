@@ -4,16 +4,22 @@ plugins {
     id("com.android.application")
 }
 
-// Google sample units. A release build refuses them unless -PfabricAllowTestAds=true.
-// Real FabriC++ units, when Infinitum creates them, come from -PfabricAdmobAppId / -PfabricAdmobBannerId
-// or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID. Other apps' units are not reused.
+// Google's published TEST units (they serve only test ads). A release build refuses them unless
+// -PfabricAllowTestAds=true. Real units for this shell's package come from -PfabricAdmobAppId /
+// -PfabricAdmobBannerId / -PfabricAdmobInterstitialId or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID /
+// FABRIC_ADMOB_INTERSTITIAL_ID. Other apps' units are not reused.
 val admobTestAppId = "ca-app-pub-3940256099942544~3347511713"
-val admobTestBannerId = "ca-app-pub-3940256099942544/9214589741"
+val admobTestBannerId = "ca-app-pub-3940256099942544/6300978111" // fixed 320x50, as Ads.java asks for
+val admobTestInterstitialId = "ca-app-pub-3940256099942544/1033173712"
 fun fromEnv(property: String, env: String): String? =
     (findProperty(property) as String?)?.takeIf { it.isNotBlank() } ?: System.getenv(env)?.takeIf { it.isNotBlank() }
 val admobAppId = fromEnv("fabricAdmobAppId", "FABRIC_ADMOB_APP_ID") ?: admobTestAppId
 val admobBannerId = fromEnv("fabricAdmobBannerId", "FABRIC_ADMOB_BANNER_ID") ?: admobTestBannerId
 val release = findProperty("fabricRelease") == "true"
+val allowTestAds = findProperty("fabricAllowTestAds") == "true"
+// The interstitial is optional: a release build without its own unit has none (no test ads in release).
+val admobInterstitialId = fromEnv("fabricAdmobInterstitialId", "FABRIC_ADMOB_INTERSTITIAL_ID")
+    ?: if (release && !allowTestAds) "" else admobTestInterstitialId
 val relay = (findProperty("fabricRelay") as String?)?.takeIf { it.isNotBlank() }
     ?: if (release) "https://relay.infinitumfabric.app/" else "http://localhost:8788/"
 
@@ -43,6 +49,7 @@ android {
         versionCode = 24
         versionName = "0.21.0"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+        buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
         buildConfigField("boolean", "RELEASE", release.toString())
         buildConfigField("String", "DEFAULT_RELAY", "\"$relay\"")
         manifestPlaceholders["admobAppId"] = admobAppId
@@ -89,7 +96,7 @@ android {
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doFirst {
         check(canSign) { "Release builds need an existing FABRIC_KEYSTORE and FABRIC_KS_PASS_FILE. This script does not create a key." }
-        check(findProperty("fabricAllowTestAds") == "true" || (admobAppId != admobTestAppId && admobBannerId != admobTestBannerId)) {
+        check(allowTestAds || (admobAppId != admobTestAppId && admobBannerId != admobTestBannerId && admobInterstitialId != admobTestInterstitialId)) {
             "Release builds need FabriC++ AdMob IDs: -PfabricAdmobAppId=... -PfabricAdmobBannerId=... (or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID)"
         }
     }

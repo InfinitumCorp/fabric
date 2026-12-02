@@ -40,12 +40,12 @@ val canSign = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").al
 
 android {
     namespace = "com.infinitum.fabric"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.infinitum.fabric"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 25
         versionName = "0.22.0"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")

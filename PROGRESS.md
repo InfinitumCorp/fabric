@@ -62,6 +62,14 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - The privacy notice has to say that usage is collected into the person's Infinitum user file, and how to export or erase it (HRVST `GET /v1/me/export`, `POST /v1/me/erase`).
 - Checked: relay `npm test` (336 pass, 0 fail; the in-process SFU scale test timed out once and passed on re-run), `app` core tests and typecheck, android-native lint, unit tests and debug build, shell lint/tests, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) builds. The release APK was installed over 0.21.0 on the TECNO KM4 and launched with no crash.
 
+## HRVST and API 36 (feat/fabric-android-8h-claude-build, 2026-12-02, later round)
+
+- The three collector copies are again byte-for-byte the official one (InfinitumCorp/hrvst `src/collector/hrvst-usage.js` at c59050e): every event carries a random `eid` so HRVST stores a retried batch once; typed helpers (`screen`, `feature`, `error`, `timing`, `assign`, …); page errors and web vitals are captured automatically (only a hash of an error message is sent).
+- android-native and the Expo app send an `eid` with each event too (android-native retries batches, so duplicates were possible).
+- **Crash and ANR reporting**, as HRVST's own Android app does it (`HrvstExitPlugin`): on Android 11+, crashes, native crashes and ANRs of earlier runs go to HRVST once each as `error.app {kind, fatal, app_version}`, never a stack or message. The first launch only notes where to start. android-native: `HrvstExits`; WebView shell: `Exits.java` behind `FabricShell.pastExits()`, read by `public/hrvst-boot.js`. Tests: `HrvstExitsTest`, `ExitsTest`, `test/hrvst-boot.test.js`.
+- **Target API 36** for both Android apps (Google Play requires it for updates since 31 August 2026). The shell registers an `OnBackInvokedCallback` on Android 13+, because Android 16 no longer calls `onBackPressed`; Back still steps back in the page and otherwise leaves the app running in the background. android-native uses Compose `BackHandler`, already compatible.
+- Android shell 0.22.0 (versionCode 25). Lint, unit tests, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) builds; installed over 0.21.0 on the TECNO KM4, launched, Back checked, no crash. android-native: lint, unit tests and debug build.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

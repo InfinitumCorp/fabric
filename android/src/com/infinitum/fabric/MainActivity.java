@@ -1,5 +1,6 @@
 package com.infinitum.fabric;
 
+import android.annotation.SuppressLint;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
@@ -22,6 +23,7 @@ import android.view.Gravity;
 import android.graphics.Typeface;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.window.OnBackInvokedDispatcher;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -68,6 +70,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        registerBack();
         prefs = getSharedPreferences("fabric", MODE_PRIVATE);
         if (RELEASE) {
             relay = Uri.parse(DEFAULT_RELAY);
@@ -449,8 +452,25 @@ public class MainActivity extends Activity {
         web.saveState(out);
     }
 
+    /** Back before Android 13. From 13 on, registerBack's callback takes it (Android 16 only uses that). */
     @Override
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation")
     public void onBackPressed() {
+        handleBack();
+    }
+
+    /**
+     * Android 16 (targetSdk 36) no longer calls onBackPressed: Back arrives through the
+     * OnBackInvokedDispatcher instead. Only one of the two paths is live on a given device.
+     */
+    private void registerBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
+    }
+
+    private void handleBack() {
         // Keep the app (and any call in progress) alive in the background, as a messenger should,
         // instead of finishing the activity and orphaning the page.
         if (popup != null && popup.back()) return; // the sign-in window first

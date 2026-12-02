@@ -32,12 +32,12 @@ val adsEnabled = (project.findProperty("fabricAds") as String?)?.lowercase() != 
 
 android {
     namespace = "app.infinitumfabric.client"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "app.infinitumfabric.client"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

@@ -1191,7 +1191,7 @@ export async function createRelay({
       try { msg = parseUntrusted(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });
       // only a post to a large group or channel may be bigger than an envelope; the poster's plan limits it there
-      if (raw.length > MAX_ENVELOPE_BYTES && !(me && msg.type === 'space_post')) return ws.close(1009, 'message too big');
+      if (raw.length > MAX_ENVELOPE_BYTES && !(me && (msg.type === 'space_post' || msg.type === 'space_edit_post'))) return ws.close(1009, 'message too big');
       const wait = limits.message.take(connKey);
       if (wait) {
         send(ws, { type: 'error', error: 'rate limited', retryAfter: wait, ref: msg.ref });

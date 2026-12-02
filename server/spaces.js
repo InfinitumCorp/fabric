@@ -12,6 +12,7 @@ import { slowAllows, cleanSlow, communityName, COMMUNITY_ID_RE } from '../shared
 
 const MAX_CHANNEL_SUBSCRIBERS = 5_000_000;
 const PAGE = 50;
+const EDIT_WINDOW_MS = 2 * 86_400_000;
 const rid = (n = 16) => randomBytes(n).toString('base64url');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   if (!db.prepare('PRAGMA table_info(space_posts)').all().some((c) => c.name === 'bytes')) {
     db.exec('ALTER TABLE space_posts ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0; UPDATE space_posts SET bytes = length(CAST(body AS BLOB)) WHERE deleted = 0;');
   }
+  if (!db.prepare('PRAGMA table_info(space_posts)').all().some((c) => c.name === 'edited')) db.exec('ALTER TABLE space_posts ADD COLUMN edited INTEGER');
   const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
   for (const [name, ddl] of [
     ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
@@ -91,7 +93,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const mine = me ? q('SELECT emoji FROM space_reactions WHERE seq = ? AND handle = ?').get(p.seq, me)?.emoji || null : null;
     const s = space(p.sid);
     return {
-      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views,
+      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views, ...(p.edited ? { edited: p.edited } : {}),
       // channels speak as the channel; who of the admins posted is shown to admins only
       author: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? p.author : null,
       body: JSON.parse(p.body), reactions: Object.fromEntries(r.map((x) => [x.emoji, x.n])), mine,
@@ -394,6 +396,27 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const p = q('SELECT * FROM space_posts WHERE seq = ?').get(Number(r.lastInsertRowid));
       push(membersOf(s.id), (h) => ({ type: 'space_post', post: postOut(p, h) }));
       return { post: postOut(p, me) };
+    },
+
+    // Only the author may change a post (admins can delete it, never reword it), within two days,
+    // under the current key epoch and inside the author's storage, counted at the new size.
+    edit_post(me, { sid, seq, body }) {
+      const { s } = need(sid, me, 'read');
+      const p = q('SELECT * FROM space_posts WHERE seq = ? AND sid = ? AND deleted = 0').get(Number(seq), s.id);
+      if (!p) throw err('unknown post', 404);
+      if (p.author !== me || !can(roleOf(s.id, me), 'post', s.kind)) throw err('not allowed', 403);
+      if (now() - p.at > EDIT_WINDOW_MS) throw err('too old to edit', 403);
+      const b = postBody(body, s.visibility, entitlements(me).uploadBytes);
+      if (!b) throw err(s.visibility === 'public' ? 'empty post' : `post too large for your plan or malformed (up to ${Math.round(entitlements(me).uploadBytes / 1048576)} MB)`, 413);
+      if (s.visibility === 'private' && b.e !== s.epoch) throw err('stale key epoch', 409);
+      const json = JSON.stringify(b);
+      const bytes = Buffer.byteLength(json);
+      const cap = entitlements(me).storageBytes ?? TIERS.free.storageBytes;
+      if (postBytes(me) - p.bytes + bytes > cap) throw err(`storage full for your plan (${Math.round(cap / 1073741824)} GB of posts in large groups and channels); delete old posts to make room`, 413);
+      q('UPDATE space_posts SET body = ?, bytes = ?, edited = ? WHERE seq = ?').run(json, bytes, Math.max(now(), p.at + 1), p.seq);
+      const e = q('SELECT * FROM space_posts WHERE seq = ?').get(p.seq);
+      push(membersOf(s.id), (h) => ({ type: 'space_edited', post: postOut(e, h) }));
+      return { post: postOut(e, me) };
     },
 
     posts(me, { sid, before, limit = PAGE }) {

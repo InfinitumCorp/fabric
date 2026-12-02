@@ -54,6 +54,9 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   let spaces = [];          // my spaces (summaries from the relay)
   let openSid = null;       // the space on screen
   let posts = [];           // posts of the open space
+  let editing = null;       // my post being edited in the composer
+  let older = { busy: false, done: false }; // paging back through the open space
+  const EDIT_WINDOW_MS = 2 * 86_400_000; // the relay refuses edits after this
   let plan = null;          // plus_status from the relay
   let statusAd = null; let statusAdAt = 0; let statusAdHidden = false;
   const keysOf = (sid) => ((vault.get().spaceKeys ??= {})[sid] ??= {});
@@ -199,14 +202,18 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     view.classList.add('sp-open');
     renderList(); renderHead();
     $('sp-posts').replaceChildren(el('li', 'muted small sp-loading', 'Loading…'));
+    stopEditing();
+    older = { busy: false, done: false };
     try { posts = (await request({ type: 'space_posts', sid })).posts; } catch (e) { toast(e.message); return; }
+    if (openSid !== sid) return;
+    older.done = posts.length < 50;
     await decryptAll(posts);
     renderPosts();
     markViewed();
     loadChannelAd();
   }
   function closeSpace() {
-    openSid = null; posts = []; channelAd = null;
+    openSid = null; posts = []; channelAd = null; stopEditing();
     setFabricAdPlace('');
     $('sp-feed').classList.add('hidden');
     $('sp-empty').classList.remove('hidden');
@@ -315,6 +322,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     head.append(el('span', 'sp-author', s.kind === 'group' ? showHandle(p.author || '') : s.name));
     if (p.author && s.kind === 'channel') head.append(el('span', 'sp-signed', ` · by ${showHandle(p.author)}`));
     head.append(el('span', 'sp-time', ` · ${fmtTime(p.at)}`));
+    if (p.edited) { const ed = el('span', 'sp-time', 'edited'); ed.title = fmtTime(p.edited); head.append(document.createTextNode(' · '), ed); }
     li.append(head);
     if (p.plain) {
       if (p.plain.t) {
@@ -343,6 +351,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     views.append(icon(SVG.eye), document.createTextNode(fmtCount(p.views)));
     views.title = `${p.views.toLocaleString('en-US')} views`;
     foot.append(reacts, views);
+    if (p.author === me() && p.plain?.t && can(s.role, 'post', s.kind) && Date.now() - p.at < EDIT_WINDOW_MS) foot.append(btn('ghost small', 'Edit', () => startEditing(p)));
     if (p.author === me() || can(s.role, 'delete_post', s.kind)) foot.append(btn('sp-del ghost small', 'Delete', () => delPost(p)));
     if (s.discussion) foot.append(btn('ghost small', 'Comments', () => openSpace(s.discussion)));
     if (p.plain?.t) foot.append(btn('ghost small', s.protected ? 'Can’t forward' : 'Forward', () => {
@@ -499,24 +508,88 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     try { await request({ type: 'space_delete_post', sid: p.sid, seq: p.seq }); } catch (e) { toast(e.message); }
   }
 
+  function startEditing(p) {
+    editing = p;
+    const box = $('sp-text');
+    box.value = p.plain.t;
+    box.placeholder = 'Edit post';
+    box.setAttribute('aria-label', 'Edit post');
+    box.focus();
+  }
+  function stopEditing() {
+    if (!editing) return;
+    editing = null;
+    const box = $('sp-text');
+    box.value = '';
+    box.placeholder = 'Post';
+    box.setAttribute('aria-label', 'Post');
+  }
+
+  // older posts load when the list is scrolled to its top
+  async function loadOlder() {
+    const s = cur();
+    if (!s || older.busy || older.done || !posts.length) return;
+    older.busy = true;
+    const sid = s.id;
+    try {
+      const page = (await request({ type: 'space_posts', sid, before: posts[0].seq })).posts;
+      if (openSid !== sid) return;
+      if (page.length < 50) older.done = true;
+      const fresh = page.filter((p) => !posts.some((x) => x.seq === p.seq));
+      if (!fresh.length) return;
+      await decryptAll(fresh);
+      if (openSid !== sid) return;
+      const ol = $('sp-posts');
+      const fromBottom = ol.scrollHeight - ol.scrollTop;
+      posts = [...fresh, ...posts];
+      renderPosts();
+      ol.scrollTop = ol.scrollHeight - fromBottom;
+      markViewed();
+    } catch { /* try again on the next scroll */ } finally { older.busy = false; }
+  }
+  $('sp-posts').addEventListener('scroll', () => { if ($('sp-posts').scrollTop < 80) loadOlder(); }, { passive: true });
+
   $('sp-composer').onsubmit = async (e) => {
     e.preventDefault();
     const s = cur(); const t = $('sp-text').value.trim();
     if (!s || !t) return;
+    const edit = editing && editing.sid === s.id ? editing : null;
+    if (edit && t === edit.plain?.t) { stopEditing(); return; }
     try {
       let body;
       if (s.e2ee) {
         const k = keyFor(s.id, s.epoch);
         if (!k) throw new Error('No key for this space on this device yet.');
-        body = await sealPost(k, s.id, s.epoch, { t });
+        // an edit keeps the post's photo; only its words change
+        body = await sealPost(k, s.id, s.epoch, edit ? { ...edit.plain, t } : { t });
       } else body = { text: t };
+      if (edit) {
+        const r = await request({ type: 'space_edit_post', sid: s.id, seq: edit.seq, body });
+        stopEditing();
+        applyEdit(r.post);
+        return;
+      }
       $('sp-text').value = '';
       await request({ type: 'space_post', sid: s.id, id: newId(), body });
     } catch (err) {
       toast(/stale key epoch/.test(err.message) ? 'The key just changed. Wait for it, then send again.' : err.message);
     }
   };
-  $('sp-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('sp-composer').requestSubmit(); } });
+  $('sp-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('sp-composer').requestSubmit(); }
+    else if (e.key === 'Escape' && editing) { e.preventDefault(); stopEditing(); }
+  });
+  /** A post that changed (mine just now, or a space_edited event): swap it in and redraw it. */
+  async function applyEdit(np) {
+    const i = posts.findIndex((p) => p.seq === np.seq);
+    if (np.sid !== openSid || i < 0) return;
+    await decryptAll([np]);
+    const j = posts.findIndex((p) => p.seq === np.seq);
+    if (j < 0) return;
+    np.views = Math.max(np.views || 0, posts[j].views || 0);
+    posts[j] = np;
+    redrawPost(np);
+  }
   $('sp-close').onclick = closeSpace;
 
   // ---------- create / join ----------
@@ -779,7 +852,13 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         return true;
       }
       case 'space_unpost':
-        if (msg.sid === openSid) { posts = posts.filter((p) => p.seq !== msg.seq); renderPosts(); }
+        if (msg.sid === openSid) {
+          if (editing?.seq === msg.seq) stopEditing();
+          posts = posts.filter((p) => p.seq !== msg.seq); renderPosts();
+        }
+        return true;
+      case 'space_edited':
+        if (msg.post && typeof msg.post === 'object') applyEdit(msg.post);
         return true;
       case 'space_reacted': {
         const p = msg.sid === openSid && posts.find((x) => x.seq === msg.seq);

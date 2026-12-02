@@ -1328,7 +1328,8 @@ export default {
   "linked": "linked",
   "primary device": "primary device",
   "linked device": "linked device",
-  "typing…": "typing…"
+  "typing…": "typing…",
+  "Edit post": "Edit post"
  },
  "ar": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". يعمل على هذا الجهاز؛ لا تُرسَل المنشورات إلى أي مكان لترجمتها.",
@@ -2657,7 +2658,8 @@ export default {
   "linked": "مرتبط",
   "primary device": "الجهاز الرئيسي",
   "linked device": "جهاز مرتبط",
-  "typing…": "يكتب…"
+  "typing…": "يكتب…",
+  "Edit post": "تعديل المنشور"
  },
  "de": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Das läuft auf diesem Gerät; Beiträge werden zum Übersetzen nirgendwohin gesendet.",
@@ -3986,7 +3988,8 @@ export default {
   "linked": "verknüpft",
   "primary device": "Hauptgerät",
   "linked device": "verknüpftes Gerät",
-  "typing…": "schreibt…"
+  "typing…": "schreibt…",
+  "Edit post": "Beitrag bearbeiten"
  },
  "es": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Se ejecuta en este dispositivo; las publicaciones nunca se envían a ningún lugar para traducirse.",
@@ -5315,7 +5318,8 @@ export default {
   "linked": "vinculado",
   "primary device": "dispositivo principal",
   "linked device": "dispositivo vinculado",
-  "typing…": "escribiendo…"
+  "typing…": "escribiendo…",
+  "Edit post": "Editar publicación"
  },
  "fr": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Elle s’exécute sur cet appareil ; les publications ne sont jamais envoyées ailleurs pour être traduites.",
@@ -6644,7 +6648,8 @@ export default {
   "linked": "associé",
   "primary device": "appareil principal",
   "linked device": "appareil associé",
-  "typing…": "écrit…"
+  "typing…": "écrit…",
+  "Edit post": "Modifier la publication"
  },
  "pt": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Ele roda neste dispositivo; as postagens nunca são enviadas a lugar nenhum para serem traduzidas.",
@@ -7973,7 +7978,8 @@ export default {
   "linked": "vinculado",
   "primary device": "dispositivo principal",
   "linked device": "dispositivo vinculado",
-  "typing…": "digitando…"
+  "typing…": "digitando…",
+  "Edit post": "Editar publicação"
  },
  "ru": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Он работает на этом устройстве; публикации никуда не отправляются для перевода.",
@@ -9302,7 +9308,8 @@ export default {
   "linked": "связанное",
   "primary device": "основное устройство",
   "linked device": "связанное устройство",
-  "typing…": "печатает…"
+  "typing…": "печатает…",
+  "Edit post": "Изменить публикацию"
  },
  "uk": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Працює на цьому пристрої; дописи нікуди не надсилаються для перекладу.",
@@ -10631,7 +10638,8 @@ export default {
   "linked": "пов’язаний",
   "primary device": "основний пристрій",
   "linked device": "пов’язаний пристрій",
-  "typing…": "друкує…"
+  "typing…": "друкує…",
+  "Edit post": "Змінити допис"
  },
  "zh": {
   ". It runs on this device; posts are never sent anywhere to be translated.": "。它在本设备上运行；帖子绝不会被发送到任何地方进行翻译。",
@@ -11960,6 +11968,7 @@ export default {
   "linked": "已关联",
   "primary device": "主设备",
   "linked device": "已关联设备",
-  "typing…": "正在输入…"
+  "typing…": "正在输入…",
+  "Edit post": "编辑帖子"
  }
 };

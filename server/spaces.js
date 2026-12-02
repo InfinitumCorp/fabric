@@ -49,6 +49,9 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   if (!db.prepare('PRAGMA table_info(space_members)').all().some((c) => c.name === 'read_seq')) {
     db.exec('ALTER TABLE space_members ADD COLUMN read_seq INTEGER NOT NULL DEFAULT 0; UPDATE space_members SET read_seq = COALESCE((SELECT MAX(seq) FROM space_posts p WHERE p.sid = space_members.sid), 0);');
   }
+  if (!db.prepare('PRAGMA table_info(space_members)').all().some((c) => c.name === 'muted')) {
+    db.exec('ALTER TABLE space_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+  }
   const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
   for (const [name, ddl] of [
     ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
@@ -82,6 +85,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
   const topSeq = (sid) => q('SELECT MAX(seq) AS n FROM space_posts WHERE sid = ?').get(sid).n || 0;
 
+  const mutedFor = (sid, me) => Boolean(q('SELECT muted FROM space_members WHERE sid = ? AND handle = ?').get(sid, me)?.muted);
+
   // capped, so a busy channel costs one bounded index walk
   function unreadOf(sid, me) {
     const m = q('SELECT read_seq FROM space_members WHERE sid = ? AND handle = ?').get(sid, me);
@@ -96,7 +101,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       owner: s.kind === 'group' || roleOf(s.id, me) !== 'member' ? s.owner : undefined,
       epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
-      ...(me && roleOf(s.id, me) ? { unread: unreadOf(s.id, me) } : {}),
+      ...(me && roleOf(s.id, me) ? { unread: unreadOf(s.id, me), ...(mutedFor(s.id, me) ? { muted: true } : {}) } : {}),
       e2ee: s.visibility === 'private',
       slow: Number(s.slow_seconds) || 0,
       protected: Boolean(s.protected),
@@ -458,6 +463,14 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const unread = unreadOf(s.id, me);
       push([me], { type: 'space_read', sid: s.id, unread });
       return { sid: s.id, unread };
+    },
+
+    // Mute is the member's own choice, kept on the relay so all their devices follow it.
+    mute(me, { sid, on }) {
+      const { s } = need(sid, me, 'read');
+      q('UPDATE space_members SET muted = ? WHERE sid = ? AND handle = ?').run(on ? 1 : 0, s.id, me);
+      push([me], { type: 'space_muted', sid: s.id, muted: Boolean(on) });
+      return { sid: s.id, muted: Boolean(on) };
     },
 
     pins(me, { sid }) {

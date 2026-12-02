@@ -51,3 +51,21 @@ test('space unread: capped at 999', () => {
   assert.equal(unreadIn(ops, '@bo.veil', g.id), 999);
   store.close();
 });
+
+test('space mute: per member, kept on the relay, told to my other devices', () => {
+  const { store, ops, pushed } = setup();
+  const { space: ch } = ops.create('@ana.veil', { kind: 'channel', visibility: 'public', name: 'Quiet', handle: 'quietone' });
+  ops.join('@bo.veil', { handle: 'quietone' });
+  const mine = (h) => ops.list(h).spaces.find((s) => s.id === ch.id);
+  assert.equal(mine('@bo.veil').muted, undefined);
+  assert.deepEqual(ops.mute('@bo.veil', { sid: ch.id, on: true }), { sid: ch.id, muted: true });
+  assert.deepEqual(pushed.at(-1), { to: ['@bo.veil'], m: { type: 'space_muted', sid: ch.id, muted: true } });
+  assert.equal(mine('@bo.veil').muted, true);
+  assert.equal(mine('@ana.veil').muted, undefined); // only my own list
+  ops.post('@ana.veil', { sid: ch.id, id: pid(), body: { text: 'still counted' } });
+  assert.equal(mine('@bo.veil').unread, 1);
+  ops.mute('@bo.veil', { sid: ch.id, on: false });
+  assert.equal(mine('@bo.veil').muted, undefined);
+  assert.throws(() => ops.mute('@cy.veil', { sid: ch.id, on: true }), (e) => e.status === 403);
+  store.close();
+});

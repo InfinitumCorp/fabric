@@ -183,7 +183,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       const sub = el('div', 'contact-sub muted small', `${kind} · ${fmtCount(s.members)} ${s.kind === 'channel' ? 'subscribers' : 'members'}${s.e2ee ? ' · 🔒' : ''}`);
       const bottom = el('div', 'contact-bottom');
       bottom.append(sub);
-      if (s.unread > 0 && s.id !== openSid) bottom.append(el('span', 'badge', s.unread >= 999 ? '999+' : String(s.unread)));
+      if (s.muted) top.firstChild.append(' ', el('span', 'chat-flag', '🔕'));
+      if (s.unread > 0 && s.id !== openSid) bottom.append(el('span', 'badge' + (s.muted ? ' muted' : ''), s.unread >= 999 ? '999+' : String(s.unread)));
       m.append(top, bottom);
       li.append(m);
       li.onclick = () => openSpace(s.id);
@@ -783,6 +784,15 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       box.append(el('p', 'muted small', 'The link carries the key after the #, which browsers never send to the relay. Share it only with people who should read this space.'));
       reload().catch((e) => toast(e.message));
     }
+    {
+      const lab = el('label', 'pref');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = Boolean(s.muted);
+      cb.onchange = async () => {
+        try { s.muted = (await request({ type: 'space_mute', sid: s.id, on: cb.checked })).muted; renderList(); } catch (e) { cb.checked = !cb.checked; toast(e.message); }
+      };
+      lab.append(cb, el('span', '', 'Mute'));
+      box.append(lab);
+    }
     if (can(s.role, 'edit', s.kind) && s.visibility === 'public') {
       const lab = el('label', 'pref');
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = s.ads;
@@ -932,6 +942,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       case 'space_read': {
         const s = spaces.find((x) => x.id === msg.sid);
         if (s && Number.isInteger(msg.unread)) { s.unread = msg.sid === openSid ? 0 : msg.unread; renderList(); }
+        return true;
+      }
+      case 'space_muted': {
+        const s = spaces.find((x) => x.id === msg.sid);
+        if (s) { s.muted = Boolean(msg.muted); renderList(); }
         return true;
       }
       case 'space_pinned':

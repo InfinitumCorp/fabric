@@ -50,8 +50,12 @@ jobs:
         working-directory: android-native
         run: ./gradlew lint test assembleDebug assembleDebugAndroidTest --stacktrace
 
+      - name: WebView shell (the APK on infinitumfabric.app) - lint and assemble debug
+        working-directory: android
+        run: ./gradlew :shell:lintDebug :shell:assembleDebug --stacktrace
+
       - name: SHA256 of debug APKs
-        run: sha256sum android-native/app/build/outputs/apk/debug/*.apk android-native/app/build/outputs/apk/androidTest/debug/*.apk
+        run: sha256sum android-native/app/build/outputs/apk/debug/*.apk android-native/app/build/outputs/apk/androidTest/debug/*.apk android/shell/build/outputs/apk/debug/*.apk
 
       - uses: actions/upload-artifact@v4
         with:

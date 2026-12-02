@@ -570,6 +570,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_BURNER_POOL`, `FABRIC_BURNER_COOLDOWN_DAYS`, `FABRIC_BURNER_CHECKOUT_URL` | Burner numbers, when on (see Burner numbers). |
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
+| `FABRIC_HRVST_URL` | The https origin of the HRVST server that keeps usage in each person's Infinitum user file. Unset (the default), nothing is collected. Set, the web client, the Android shell and android-native send coarse usage once a Cumulus ID token is present (`public/hrvst-boot.js`, `server/hrvst.js`), and the page's CSP allows that origin. That HRVST server must list this relay's origin in its `HRVST_USAGE_ORIGINS`. Refused on MIL, defense and VEIL editions (`FABRIC_EDITION`). |
 | `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
 
 ### Supabase backend

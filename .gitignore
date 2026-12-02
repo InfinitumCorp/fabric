@@ -20,3 +20,6 @@ captures/
 *.apk
 *.aab
 .DS_Store
+
+# The Kotlin package app.infinitumfabric.client.data is source, not relay state.
+!android-native/app/src/main/java/app/infinitumfabric/client/data/

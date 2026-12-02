@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
-import { createRelay } from '../server/relay.js';
+import { createRelay, powSurgeFromEnv } from '../server/relay.js';
+import { PowGovernor } from '../server/limits.js';
 import { leadingZeroBits, solvePow, checkPow } from '../shared/pow.js';
 import { generateUserIdentity, generateSigningKey, ownershipProof } from '../shared/crypto.js';
 import { signDeviceList, newDeviceId } from '../shared/devices.js';
@@ -116,4 +117,57 @@ test('relay: Scalvs does the work for its address on a fresh database', async (t
   for (let i = 0; i < 80 && !logs.some((l) => /\[scalvs\] online/.test(l)); i++) await new Promise((r) => setTimeout(r, 100));
   assert.ok(logs.some((l) => /\[scalvs\] online/.test(l)), logs.join('\n'));
   assert.deepEqual(logs.filter((l) => /refused sign-in/.test(l)), []);
+});
+
+test('PowGovernor: base work on a normal hour, one more bit per doubling, capped, forgets after an hour', () => {
+  let t = 0;
+  const g = new PowGovernor({ baseBits: 16, maxBits: 20, normalPerHour: 10, now: () => t });
+  for (let i = 0; i < 10; i++) g.record();
+  assert.equal(g.bits(), 16, 'a normal hour');
+  g.record();
+  assert.equal(g.bits(), 17, 'just over normal');
+  for (let i = 0; i < 9; i++) g.record(); // 20 = 2x
+  assert.equal(g.bits(), 18);
+  for (let i = 0; i < 1000; i++) g.record();
+  assert.equal(g.bits(), 20, 'capped');
+  t += 61 * 60_000;
+  assert.equal(g.lastHour(), 0);
+  assert.equal(g.bits(), 16, 'the surge has passed');
+  assert.equal(new PowGovernor({ baseBits: 16, normalPerHour: 0 }).bits(), 16, 'surge off');
+  assert.equal(new PowGovernor({ baseBits: 0, maxBits: 8, normalPerHour: 1 }).bits(), 0, 'work off stays off');
+});
+
+test('powSurgeFromEnv: defaults and checks', () => {
+  assert.deepEqual(powSurgeFromEnv({}, 16), { normalPerHour: 200, maxBits: 20 });
+  assert.deepEqual(powSurgeFromEnv({ FABRIC_REGISTER_POW_SURGE: '0' }, 16), { normalPerHour: 0, maxBits: 20 });
+  assert.deepEqual(powSurgeFromEnv({}, 26), { normalPerHour: 200, maxBits: 28 });
+  assert.throws(() => powSurgeFromEnv({ FABRIC_REGISTER_POW_MAX_BITS: '12' }, 16), /16-28/);
+  assert.throws(() => powSurgeFromEnv({ FABRIC_REGISTER_POW_SURGE: '-1' }, 16));
+});
+
+test('relay: a surge of new addresses raises the work for the next one', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, registerPowBits: 4, powSurge: { normalPerHour: 1, maxBits: 8 }, cid: null });
+  t.after(() => relay.close());
+  const solve = (a) => (h) => solvePow({ nonce: h.nonce, handle: a.handle, bits: h.powBits });
+  const a = await account('@surgeone.veil');
+  const first = await tryRegister(relay.port, a, solve(a));
+  assert.equal(first.hello.powBits, 4);
+  assert.equal(first.res.type, 'registered', first.res.error);
+  const b = await account('@surgetwo.veil');
+  assert.equal((await tryRegister(relay.port, b, solve(b))).res.type, 'registered'); // 2 in the hour: over normal
+  const c = await account('@surgethree.veil');
+  const third = await tryRegister(relay.port, c);
+  assert.equal(third.hello.powBits, 6, '2 = 2x normal: two more bits');
+  assert.equal(third.res.error, 'proof of work needed');
+  assert.equal(third.res.powBits, 6);
+  // work at the old size no longer does
+  const weak = await tryRegister(relay.port, c, async (h) => {
+    for (let i = 0; ; i++) {
+      const cnt = String(i);
+      if (await checkPow({ nonce: h.nonce, handle: c.handle, counter: cnt, bits: 4 })
+        && !(await checkPow({ nonce: h.nonce, handle: c.handle, counter: cnt, bits: 6 }))) return cnt;
+    }
+  });
+  assert.equal(weak.res.error, 'proof of work needed');
+  assert.equal((await tryRegister(relay.port, c, solve(c))).res.type, 'registered');
 });

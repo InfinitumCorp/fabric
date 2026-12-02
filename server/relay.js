@@ -56,7 +56,7 @@ import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
 import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
-import { Buckets } from './limits.js';
+import { Buckets, PowGovernor } from './limits.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -137,6 +137,21 @@ function powBitsFromEnv(env = process.env) {
 }
 
 /** New addresses one network (/24 or /48) may make per day (FABRIC_NEW_ADDRESSES_PER_DAY, default 50; 0 = no cap). */
+/**
+ * Work that rises with a surge of new addresses (server/limits.js PowGovernor):
+ * FABRIC_REGISTER_POW_SURGE new addresses an hour count as normal (default 200; 0 = fixed work),
+ * FABRIC_REGISTER_POW_MAX_BITS caps the work (default base + 4, at most POW_MAX_BITS).
+ */
+export function powSurgeFromEnv(env = process.env, baseBits = powBitsFromEnv(env)) {
+  const raw = env.FABRIC_REGISTER_POW_SURGE;
+  const normalPerHour = raw === undefined || raw === '' ? 200 : Number(raw);
+  if (!Number.isInteger(normalPerHour) || normalPerHour < 0) throw new Error('FABRIC_REGISTER_POW_SURGE must be a whole number, 0 for fixed work');
+  const rawMax = env.FABRIC_REGISTER_POW_MAX_BITS;
+  const maxBits = rawMax === undefined || rawMax === '' ? Math.min(POW_MAX_BITS, baseBits + 4) : Number(rawMax);
+  if (!Number.isInteger(maxBits) || maxBits < baseBits || maxBits > POW_MAX_BITS) throw new Error(`FABRIC_REGISTER_POW_MAX_BITS must be ${baseBits}-${POW_MAX_BITS}`);
+  return { normalPerHour, maxBits };
+}
+
 function newAddressesFromEnv(env = process.env) {
   if (env.FABRIC_NEW_ADDRESSES_PER_DAY === undefined || env.FABRIC_NEW_ADDRESSES_PER_DAY === '') return 50;
   const n = Number(env.FABRIC_NEW_ADDRESSES_PER_DAY);
@@ -174,6 +189,8 @@ export async function createRelay({
   dataSales = dataSalesFromEnv(), // buyer side of the data economy: off unless FABRIC_DATA_SALES=1
   peers = peersFromEnv(), // { urls, secret }: other relay processes on the same database (server/peers.js)
   registerPowBits = powBitsFromEnv(),
+  powSurge = undefined, // { normalPerHour, maxBits }; default from the environment
+  powClock = undefined, // tests
   heartbeatMs = HEARTBEAT_MS,
   phone = phoneFromEnv(),
   links = linksFromEnv(),
@@ -205,6 +222,7 @@ export async function createRelay({
   });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
+  const powGov = new PowGovernor({ baseBits: registerPowBits, ...(powSurge ?? powSurgeFromEnv(process.env, registerPowBits)), ...(powClock ? { now: powClock } : {}) });
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
   /** Send to every online device of these accounts on this process; `msg` may be a function of the handle. */
   const localPush = (handles, msg) => {
@@ -752,7 +770,7 @@ export async function createRelay({
       }
       return mailbox;
     };
-    send(ws, { type: 'hello', relayKey: publicOnly(relayIdentity.publicJwk), nonce, ...(registerPowBits ? { powBits: registerPowBits } : {}) });
+    send(ws, { type: 'hello', relayKey: publicOnly(relayIdentity.publicJwk), nonce, ...(powGov.bits() ? { powBits: powGov.bits() } : {}) });
 
     const deliverQueued = () => {
       for (const env of store.queued(me.addr)) send(ws, { type: 'deliver', envelope: env });
@@ -893,9 +911,10 @@ export async function createRelay({
         if (needsCid && (!cidProof || store.cidHandle(cidProof.key))) return fail('Sign in with Cumulus://ID first.');
         // otherwise a new address costs a little work (shared/pow.js), unless a CID that has none yet backs it
         const cidBacked = Boolean(cidSvc && cidProof && !store.cidHandle(cidProof.key));
-        if (!existing && registerPowBits && !cidBacked
-          && !(await checkPow({ nonce, handle, counter: msg.pow, bits: registerPowBits }))) {
-          return fail('proof of work needed', { powBits: registerPowBits });
+        const powBits = powGov.bits();
+        if (!existing && powBits && !cidBacked
+          && !(await checkPow({ nonce, handle, counter: msg.pow, bits: powBits }))) {
+          return fail('proof of work needed', { powBits });
         }
         let expected;
         try { expected = await ownershipProof(relayIdentity.privateJwk, dev.dh, nonce); } catch { return fail('bad key'); }
@@ -907,6 +926,7 @@ export async function createRelay({
         }
 
         if (!existing || payload.version > existing.payload.version) applyList(handle, list);
+        if (!existing) powGov.record();
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
         cidProof = null;
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };

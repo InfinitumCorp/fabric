@@ -64,3 +64,40 @@ export const MAX_SOCKETS_PER_IP = 32;
 
 /** Per-day caps on what counts toward revenue share, so nobody can farm their own allocation. */
 export const DAILY_CAPS = { usage: 2000, network: 2000, research: 200 };
+
+/**
+ * Registration work that rises with a surge of new addresses (sybil resistance). A relay that
+ * normally sees `normalPerHour` new addresses asks for one more bit of work (twice the hashes)
+ * each time the last hour's count doubles past that, up to `maxBits`. Honest people pay the
+ * base cost on a normal day; a bot farm pays exponentially more the harder it pushes. In memory,
+ * per process: a restart forgets the last hour, which only makes it lenient, never stricter.
+ */
+export class PowGovernor {
+  constructor({ baseBits, maxBits = baseBits, normalPerHour = 0, now = () => Date.now() }) {
+    Object.assign(this, { baseBits, maxBits: Math.max(baseBits, maxBits), normalPerHour, now });
+    this.slots = new Map(); // minute -> new addresses that minute
+  }
+
+  /** A new address was registered. */
+  record() {
+    const m = Math.floor(this.now() / 60_000);
+    this.slots.set(m, (this.slots.get(m) || 0) + 1);
+    for (const k of this.slots.keys()) if (k <= m - 60) this.slots.delete(k);
+  }
+
+  /** New addresses in the last 60 minutes. */
+  lastHour() {
+    const m = Math.floor(this.now() / 60_000);
+    let n = 0;
+    for (const [k, v] of this.slots) if (k > m - 60) n += v;
+    return n;
+  }
+
+  /** Bits of work a new address costs right now. */
+  bits() {
+    if (!this.baseBits || !this.normalPerHour) return this.baseBits;
+    const n = this.lastHour();
+    if (n <= this.normalPerHour) return this.baseBits;
+    return Math.min(this.maxBits, this.baseBits + Math.floor(Math.log2(n / this.normalPerHour)) + 1);
+  }
+}

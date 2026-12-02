@@ -7,7 +7,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 | Piece | Where | Notes |
 |---|---|---|
 | Relay and web client | `https://relay.infinitumfabric.app` on the Yandex Cloud server `fabric-russia` | DNS only, no Cloudflare proxy, so it is reachable in Russia without a VPN. nginx terminates HTTPS (Let's Encrypt) in front of the `fabric-relay` systemd unit. |
-| Landing page | `https://infinitumfabric.app` (Cloudflare) | `.github/workflows/auto-deploy.yml` deploys `main` every 30 minutes once CI is green. Cumulus ID and billing return links live here as Android App Links. |
+| Landing page | `https://infinitumfabric.app` (Cloudflare) | `.github/workflows/auto-deploy.yml` deploys `main` when CI on it finishes green (no schedule). Cumulus ID and billing return links live here as Android App Links. |
 | Android (WebView shell) | `android/` | Loads the relay web client. Release builds are signed with the FabriC++ release key. |
 | Android (native) | `android-native/` | Kotlin app with Cumulus ID sign-in (Russia mirror fallback), plans and billing, Amplitude. Talks to the relay host. |
 | Desktop | `desktop/` | Electron app for Windows and macOS. Loads the relay web client. Builds are unsigned. |

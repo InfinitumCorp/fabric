@@ -10,5 +10,6 @@ contextBridge.exposeInMainWorld('FabricDesktop', {
   getSettings: () => ipcRenderer.invoke('desk:get'),
   setSetting: (key, value) => ipcRenderer.invoke('desk:set', String(key), value),
   spellLanguages: () => ipcRenderer.invoke('desk:spell-langs'),
+  setLabels: (labels) => ipcRenderer.invoke('desk:labels', labels),
   onCommand: (fn) => { ipcRenderer.on('desk:command', (_e, c) => { if (typeof c === 'string') fn(c); }); },
 });

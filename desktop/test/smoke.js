@@ -92,11 +92,14 @@ async function openChat(page, handle) {
       let badType = false;
       try { await d.setSetting('closeToTray', 'yes'); } catch { badType = true; }
       const langs = await d.spellLanguages();
-      return { version: d.version, before, on: on.openAtLogin, off: off.openAtLogin, refused, badType, langs: langs.length };
+      // the tray menu's words: the shell keeps the good ones and drops the rest
+      const labels = await d.setLabels({ 'Lock now': 'Заблокировать', '{0} unread': 'Непрочитанных: {0}', 'Quit FabriC++': '&Quit', evil: 'x' });
+      await d.setLabels({}); // back to English
+      return { version: d.version, before, on: on.openAtLogin, off: off.openAtLogin, refused, badType, langs: langs.length, labels };
     });
     if (!bridge) throw new Error('window.FabricDesktop is missing');
-    if (!bridge.on || bridge.off || !bridge.refused || !bridge.badType) throw new Error(`settings bridge: ${JSON.stringify(bridge)}`);
-    step(`settings bridge v${bridge.version}: start-at-login toggles, unknown and mistyped settings refused, ${bridge.langs} spelling languages`);
+    if (!bridge.on || bridge.off || !bridge.refused || !bridge.badType || bridge.labels !== 2) throw new Error(`settings bridge: ${JSON.stringify(bridge)}`);
+    step(`settings bridge v${bridge.version}: start-at-login toggles, unknown and mistyped settings refused, ${bridge.langs} spelling languages, tray labels checked`);
     const login = await app.evaluate(({ app }) => app.getLoginItemSettings().openAtLogin);
     if (login) throw new Error('a dev run registered a real login item');
 

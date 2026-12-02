@@ -80,6 +80,13 @@ if (QS_AI.get('media') === 'test' && QS_AI.get('ai') === 'fake') installFakeMode
 if (QS_AI.get('media') === 'test' && QS_AI.get('ai') === 'open') hideBuiltInModels();
 const ai = createAi({ target: i18n.locale }); // messages translate into the interface language
 i18n.subscribe(() => ai.setTarget(i18n.locale));
+// The desktop shell's own words (tray menu, spelling menu, unread count) follow the interface
+// language; desktop/labels.js lists the same keys and checks what it gets.
+const SHELL_LABELS = ['Open FabriC++', 'Saved messages', 'Turn notifications back on', 'Mute notifications for 1 hour',
+  'Lock now', 'Start at login', 'Quit FabriC++', 'No suggestions', 'Add to dictionary', '{0} unread'];
+const sendShellLabels = () => window.FabricDesktop?.setLabels?.(Object.fromEntries(SHELL_LABELS.map((k) => [k, i18n.lookup(k) ?? k]))).catch(() => {});
+sendShellLabels();
+i18n.subscribe(sendShellLabels);
 const aiPrefs = () => { db.ai ??= { replies: true }; return normalizePrefs(db.ai); };
 const LANG_RE = /^[a-z]{2,3}$/;
 const translating = (peer) => translatingIn(aiPrefs(), peer);

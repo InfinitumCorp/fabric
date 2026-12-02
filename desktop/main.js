@@ -15,6 +15,7 @@ const {
   desktopCapturer, ipcMain, systemPreferences, globalShortcut,
 } = require('electron');
 const pkg = require('./package.json');
+const { cleanLabels, label } = require('./labels.js');
 
 const RELEASE_RELAY = 'https://relay.infinitumfabric.app/';
 const DEV = pkg.fabricDev === true || (!app.isPackaged && process.argv.includes('--dev'));
@@ -26,6 +27,8 @@ const RELAY = new URL(DEV ? DEV_RELAY : RELEASE_RELAY);
 const TITLE = 'FabriC++™';
 const ACCENT = { r: 0x24, g: 0x54, b: 0xdd };
 const asset = (f) => path.join(__dirname, 'assets', f);
+let labels = {}; // the shell's own words in the page's language (labels.js); English until the page sends them
+const L = (key, ...vars) => label(labels, key, ...vars);
 
 // Separate profiles so a dev build never shares a vault or sign-in with the release app.
 // FABRIC_DEV_PROFILE (dev builds only) points a run at a throwaway profile, as `npm run smoke` does.
@@ -110,6 +113,13 @@ function setupBridge() {
     if (!fromPage(e)) throw new Error('not allowed');
     if (key === 'openAtLogin') { settings.openAtLogin = Boolean(value); saveSettings(); applySettings(); return publicSettings(); }
     return setSetting(key, value);
+  });
+  ipcMain.handle('desk:labels', (e, input) => {
+    if (!fromPage(e)) throw new Error('not allowed');
+    labels = cleanLabels(input);
+    if (tray) tray.setContextMenu(trayMenu());
+    showUnread(unread); // the tooltip and badge text
+    return Object.keys(labels).length;
   });
   ipcMain.handle('desk:spell-langs', (e) => (fromPage(e) ? [...(ses?.availableSpellCheckerLanguages || [])].sort() : []));
 }
@@ -207,8 +217,8 @@ function wireContextMenu(wc) {
     const items = [];
     if (p.misspelledWord) {
       for (const s of p.dictionarySuggestions.slice(0, 5)) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
-      if (!p.dictionarySuggestions.length) items.push({ label: 'No suggestions', enabled: false });
-      items.push({ label: 'Add to dictionary', click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' });
+      if (!p.dictionarySuggestions.length) items.push({ label: L('No suggestions'), enabled: false });
+      items.push({ label: L('Add to dictionary'), click: () => wc.session.addWordToSpellCheckerDictionary(p.misspelledWord) }, { type: 'separator' });
     }
     if (p.isEditable) items.push({ role: 'cut', enabled: p.editFlags.canCut }, { role: 'copy', enabled: p.editFlags.canCopy }, { role: 'paste', enabled: p.editFlags.canPaste }, { type: 'separator' }, { role: 'selectAll' });
     else items.push({ role: 'copy' });
@@ -361,11 +371,11 @@ function makeTray() {
 function trayMenu() {
   const dnd = settings.dndUntil > Date.now();
   return Menu.buildFromTemplate([
-    { label: 'Open FabriC++', click: showWindow },
-    { label: 'Saved messages', click: () => { showWindow(); command('saved'); } },
+    { label: L('Open FabriC++'), click: showWindow },
+    { label: L('Saved messages'), click: () => { showWindow(); command('saved'); } },
     { type: 'separator' },
     {
-      label: dnd ? 'Turn notifications back on' : 'Mute notifications for 1 hour',
+      label: dnd ? L('Turn notifications back on') : L('Mute notifications for 1 hour'),
       click: () => {
         settings.dndUntil = dnd ? 0 : Date.now() + 3600e3;
         saveSettings();
@@ -373,13 +383,13 @@ function trayMenu() {
         tray.setContextMenu(trayMenu());
       },
     },
-    { label: 'Lock now', click: () => command('lock') },
+    { label: L('Lock now'), click: () => command('lock') },
     {
-      label: 'Start at login', type: 'checkbox', checked: Boolean(publicSettings().openAtLogin),
+      label: L('Start at login'), type: 'checkbox', checked: Boolean(publicSettings().openAtLogin),
       click: (item) => { settings.openAtLogin = item.checked; saveSettings(); applySettings(); },
     },
     { type: 'separator' },
-    { label: 'Quit FabriC++', click: () => { quitting = true; app.quit(); } },
+    { label: L('Quit FabriC++'), click: () => { quitting = true; app.quit(); } },
   ]);
 }
 
@@ -420,10 +430,16 @@ function setUnread(n) {
   if (n === unread) return;
   if (n > unread && settings.flashFrame && !win.isFocused() && settings.dndUntil <= Date.now()) win.flashFrame(true);
   unread = n;
-  const label = n ? `${n} unread` : '';
+  showUnread(n);
+}
+
+/** The count in the title, tray and taskbar (or dock badge). */
+function showUnread(n) {
+  if (!win) return;
+  const text = n ? L('{0} unread', n) : '';
   win.setTitle(n ? `(${n}) ${TITLE}` : TITLE);
-  if (tray) { tray.setImage(trayImage(n)); tray.setToolTip(n ? `${TITLE} · ${label}` : TITLE); }
-  if (process.platform === 'win32') win.setOverlayIcon(n ? overlayImage() : null, label);
+  if (tray) { tray.setImage(trayImage(n)); tray.setToolTip(n ? `${TITLE} · ${text}` : TITLE); }
+  if (process.platform === 'win32') win.setOverlayIcon(n ? overlayImage() : null, text);
   else app.setBadgeCount(n);
 }
 

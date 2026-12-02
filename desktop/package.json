@@ -39,6 +39,7 @@
     },
     "files": [
       "main.js",
+      "labels.js",
       "package.json",
       "ui/**",
       "assets/**"

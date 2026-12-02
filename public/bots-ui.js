@@ -7,6 +7,7 @@
 // what you send it. The notice says that in every bot chat.
 
 import { markupOf, answerOf, isBotHandle, parseBotLink, FORGE_HANDLE } from '/shared/bots.js';
+import { userText } from '/user-text.js';
 
 const INFO_TTL_MS = 10 * 60_000;
 const rid = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]);
@@ -237,7 +238,7 @@ export function installBots(x) {
       const item = el('button', 'bot-menu-item');
       item.type = 'button';
       const name = c.multi ? `/${c.command}@${c.bot.slice(1, -5)}` : `/${c.command}`;
-      item.append(el('strong', '', name), el('span', 'muted small', c.description));
+      item.append(el('strong', '', name), userText(el('span', 'muted small', c.description)));
       item.onclick = () => { hideMenu(); $('text').value = ''; x.sendText(name, null, {}, x.active()); };
       menu.append(item);
     }

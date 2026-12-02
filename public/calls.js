@@ -1116,6 +1116,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     avatar.className = 'tile-avatar';
     const name = document.createElement('div');
     name.className = 'tile-name';
+    name.setAttribute('translate', 'no'); // a person's name
     el.append(v, avatar, a, name);
     Object.assign(L, { el, avatarEl: avatar, nameEl: name });
     return el;

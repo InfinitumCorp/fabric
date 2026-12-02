@@ -43,7 +43,8 @@ import { waExtrasOf, dropFromBlocked, mentionsMe } from '/shared/wa.js';
 import { installWa } from '/wa.js';
 import { installStatus } from '/status.js';
 import { installExtras } from '/extras.js';
-import { i18n } from './i18n/start.js'; // interface language: build-time catalogs, no runtime calls
+import { i18n } from './i18n/start.js';
+import { markByClass, userText } from './user-text.js'; // interface language: build-time catalogs, no runtime calls
 import { privateLookup } from '/shared/numberlookup.js';
 
 // ---------- local vault (keys + history stay on this device, encrypted) ----------
@@ -101,13 +102,12 @@ function persist() {
 }
 
 const $ = (id) => document.getElementById(id);
-// What people wrote (messages, names, files, polls) is never run through the interface
-// translator (@infinitum/i18n); only the app's own wording is.
-const USER_TEXT = /(^|\s)(msg-text|quote-text|quote-from|contact-name|preview|pin-text|file-name|poll-label|sp-author|st-name|spoiler|bot-about|sp-ad-title|ev-title|ev-place|ev-note)(\s|$)/;
+// What people wrote is never run through the interface translator; only the app's own wording is
+// (public/user-text.js).
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
-  if (cls && USER_TEXT.test(cls)) n.setAttribute('translate', 'no');
+  markByClass(n, cls);
   if (text != null) n.textContent = text;
   return n;
 };
@@ -1346,10 +1346,10 @@ function renderMessages() {
     const shown = flipped ? m.sentTr.text : translated ? m.tr.text : m.text;
     if (q && shown.toLowerCase().includes(q)) { { const t = el('span', 'msg-text'); t.append(...highlighted(shown, q, 'msg-text').childNodes); li.append(t); } li.classList.add('hit'); hits++; lastHit = li; }
     else if (wa?.renderBody(li, m)) { /* a location or contact card */ }
-    if (m.transcript) li.append(el('div', 'muted small', m.transcript));
+    if (m.transcript) li.append(userText(el('div', 'muted small', m.transcript)));
     if (m.preview) {
       const card = el('div', 'wa-card');
-      card.append(el('div', 'eyebrow', m.preview.site), el('div', 'wa-title', m.preview.title));
+      card.append(userText(el('div', 'eyebrow', m.preview.site)), el('div', 'wa-title', m.preview.title));
       if (m.preview.description) card.append(el('div', 'wa-sub', m.preview.description));
       li.append(card);
     }

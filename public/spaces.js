@@ -9,6 +9,7 @@ import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/space
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
+import { markByClass, userText } from '/user-text.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -46,7 +47,7 @@ const SVG = {
 
 export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, sendKey, forwardText, translation: tl = null }) {
   const $ = (id) => document.getElementById(id);
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; markByClass(e, cls); if (text != null) e.textContent = text; return e; };
   const btn = (cls, text, onclick, title) => { const b = el('button', cls, text); b.type = 'button'; if (onclick) b.onclick = onclick; if (title) { b.title = title; b.setAttribute('aria-label', title); } return b; };
   const icon = (svg, cls = '') => { const s = el('span', `sp-ico ${cls}`); s.innerHTML = svg; return s; }; // fixed markup from SVG above
 
@@ -434,7 +435,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   function adEl(ad, onHide) {
     const li = el('li', 'sp-ad');
     const head = el('div', 'sp-ad-head');
-    head.append(el('span', 'sp-ad-label', ad.label), el('span', 'muted small', ad.advertiser));
+    head.append(el('span', 'sp-ad-label', ad.label), userText(el('span', 'muted small', ad.advertiser)));
     const why = btn('sp-ad-why', 'Why this ad?', () => openWhy(ad));
     const hide = btn('sp-ad-hide', '✕', onHide, 'Hide this sponsored post');
     head.append(why, hide);
@@ -586,7 +587,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         joinTarget = { ...t, space };
         const pv = $('spj-preview'); pv.replaceChildren();
         pv.append(el('strong', '', space.name), el('div', 'muted small', `${space.kind === 'group' ? 'Large group' : space.visibility === 'public' ? `Public channel · ${showHandle(space.handle)}` : 'Private channel'} · ${space.members.toLocaleString('en-US')} ${space.kind === 'channel' ? 'subscribers' : 'members'}`));
-        if (space.about) pv.append(el('p', 'small', space.about));
+        if (space.about) pv.append(userText(el('p', 'small', space.about)));
         pv.append(el('p', `small sp-privacy ${space.e2ee ? 'ok' : 'open'}`, space.e2ee ? '🔒 End-to-end encrypted.' : 'Public: not end-to-end encrypted. Anyone can read it.'));
         $('spj-ok').textContent = space.role ? 'Open' : space.kind === 'channel' ? 'Subscribe' : 'Join';
         return;
@@ -613,7 +614,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const s = cur(); if (!s) return;
     const box = $('spi-body'); box.replaceChildren();
     box.append(el('h3', '', s.name));
-    if (s.about) box.append(el('p', 'small', s.about));
+    if (s.about) box.append(userText(el('p', 'small', s.about)));
     box.append(el('p', `small sp-privacy ${s.e2ee ? 'ok' : 'open'}`, s.e2ee
       ? '🔒 End-to-end encrypted. Removing someone stops the relay serving them at once; your device then makes a new key and sends it to everyone else over their encrypted one-to-one sessions.'
       : 'Public channel: not end-to-end encrypted. Anyone with the address can read every post.'));

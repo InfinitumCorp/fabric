@@ -418,6 +418,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       li.className = `phone-item phone-${e.kind} phone-${e.dir}`;
       const text = document.createElement('span');
       text.className = 'phone-item-text';
+      text.setAttribute('translate', 'no'); // numbers, names and text messages
       text.textContent = label(e);
       const meta = document.createElement('span');
       meta.className = 'muted small';

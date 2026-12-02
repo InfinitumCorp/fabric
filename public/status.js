@@ -10,6 +10,7 @@ import {
   statusAudience, cleanBroadcast, MAX_BROADCAST, lockHash, lockCheck, MIN_LOCK_CODE,
 } from '/shared/status.js';
 import { setFabricAdPlace } from '/ad-place.js';
+import { userText } from '/user-text.js';
 
 const MAX_AUDIENCE = 256;
 const rid = (prefix, n) => prefix + [...crypto.getRandomValues(new Uint8Array(n))].map((b) => (b % 36).toString(36)).join('');
@@ -135,7 +136,9 @@ export function installStatus(api) {
   function ring(h, cls, label, onclick) {
     const b = button('', 'st-ring ' + cls, onclick);
     b.setAttribute('role', 'listitem');
-    b.append(api.avatarEl(h), el('span', 'st-name', label));
+    const name = el('span', 'st-name', label);
+    if (h !== me()) userText(name); // someone's name; "My status" and "Add status" are the app's
+    b.append(api.avatarEl(h), name);
     return b;
   }
   function renderStrip() {
@@ -254,7 +257,7 @@ export function installStatus(api) {
       if (!s) { close(); return; }
       bars.replaceChildren(...list.map((_, k) => el('span', 'st-bar' + (k < i ? ' done' : k === i ? ' now' : ''))));
       bars.querySelector('.now')?.style.setProperty('--st-ms', `${SHOW_MS}ms`);
-      head.replaceChildren(api.avatarEl(h), el('div', 'st-who', mine ? 'My status' : h), el('span', 'st-when', ago(s.ts)), button('✕', 'icon-btn st-close', close));
+      head.replaceChildren(api.avatarEl(h), mine ? el('div', 'st-who', 'My status') : userText(el('div', 'st-who', h)), el('span', 'st-when', ago(s.ts)), button('✕', 'icon-btn st-close', close));
       stage.replaceChildren();
       stage.style.background = s.media ? '#000' : (s.bg || STATUS_BGS[0]);
       if (s.media?.data) {

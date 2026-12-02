@@ -31,7 +31,7 @@ import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
 import { openSeal } from '/shared/sealbox.js';
 import { applyAction, actionPayload, quoteOf, extrasOf, reactionSummary, QUICK_REACTIONS, isTtl, ttlLabel } from '/shared/actions.js';
 import {
-  mediaOf, mediaLabel, fmtBytes, fmtDuration, MAX_MEDIA_BYTES, receiptPayload, applyReceipt, unreadFrom,
+  mediaOf, mediaLabel, mediaParts, fmtBytes, fmtDuration, MAX_MEDIA_BYTES, receiptPayload, applyReceipt, unreadFrom,
   freshTyping, TYPING_SEND_EVERY, TYPING_SHOW_FOR, groupOf, newGroup, mergeGroup, groupKey, isGroupKey, groupIdOf,
   orderChats, MAX_PINNED,
 } from '/shared/chat.js';
@@ -593,6 +593,8 @@ const prefsOf = () => (db.chatPrefs ??= {});
 const userPrefs = () => (db.prefs ??= { receipts: true, typing: true, notify: false });
 const groupFor = (key) => (isGroupKey(key) ? groupsOf()[groupIdOf(key)] || null : null);
 const chatName = (key) => (key === SAVED ? 'Saved messages' : groupFor(key)?.name || key);
+/** A chat's name in a node: someone's name or a group's is left alone; "Saved messages" is the app's and gets translated. */
+const nameInto = (node, key) => { node.textContent = chatName(key); if (key === SAVED) node.removeAttribute('translate'); else node.setAttribute('translate', 'no'); return node; };
 const inGroup = (g) => Boolean(g && !g.left && g.members.includes(db.handle));
 /** Handles a message in this chat goes to (never me). */
 function recipientsOf(key) {
@@ -1149,19 +1151,28 @@ function chatKeys() {
   return keys;
 }
 const shortName = (h) => h.replace(/^@/, '').replace(/\.veil$/, '');
+/** The chat list's last line, as segments (shared/chat.js mediaParts): interface words get translated, what people wrote doesn't. */
 function previewOf(key, last) {
   const draft = desk?.draftOf(key);
-  if (draft) return 'Draft: ' + plainText(draft).replace(/\s+/g, ' ');
-  if (!last) return isGroupKey(key) ? (db.threads[key]?.at(-1)?.text || 'No messages yet') : 'No messages yet';
-  const who = last.from === db.handle ? 'You: ' : isGroupKey(key) ? `${shortName(last.from)}: ` : '';
-  if (last.deleted) return who + 'Message deleted';
+  if (draft) return ['Draft: ', { u: plainText(draft).replace(/\s+/g, ' ') }];
+  if (!last) {
+    const t = isGroupKey(key) ? db.threads[key]?.at(-1)?.text : '';
+    return t ? [{ u: t }] : ['No messages yet'];
+  }
+  const who = last.from === db.handle ? ['You: '] : isGroupKey(key) ? [{ u: shortName(last.from) }, ': '] : [];
+  if (last.deleted) return [...who, 'Message deleted'];
   const text = last.from !== db.handle && !last.sentTr && last.tr?.text && translating(key) ? last.tr.text : last.text; // as shown in the chat
-  if (last.once) return who + 'View-once photo';
-  if (last.loc) return who + '📍 ' + (last.loc.label || 'Location');
-  if (last.card) return who + '👤 Contact';
-  if (last.sticker) return who + 'Sticker';
-  if (last.event) return who + '📅 ' + last.event.title + (last.evCancelled ? ' (cancelled)' : '');
-  return who + mediaLabel(last.media, plainText(text));
+  if (last.once) return [...who, 'View-once photo'];
+  if (last.loc) return [...who, '📍 ', last.loc.label ? { u: last.loc.label } : 'Location'];
+  if (last.card) return [...who, '👤 Contact'];
+  if (last.sticker) return [...who, 'Sticker'];
+  if (last.event) return [...who, '📅 ', { u: last.event.title }, ...(last.evCancelled ? [' (cancelled)'] : [])];
+  return [...who, ...mediaParts(last.media, plainText(text))];
+}
+/** Segments into a node: interface text as plain text, user text marked translate="no". */
+function partsInto(node, parts) {
+  for (const p of parts) node.append(typeof p === 'string' ? p : userText(el('span', '', p.u)));
+  return node;
 }
 function renderContacts() {
   const ul = $('contacts');
@@ -1186,7 +1197,7 @@ function renderContacts() {
     li.dataset.key = h;
     const left = el('div', 'contact-main');
     const top = el('div', 'contact-top');
-    const name = el('div', 'contact-name', chatName(h));
+    const name = nameInto(el('div', 'contact-name'), h);
     if (db.contacts[h]?.verified) name.append(' ', el('span', 'verified', '✓'));
     if (p.muted) name.append(' ', el('span', 'chat-flag', '🔕'));
     if (p.pinned) name.append(' ', el('span', 'chat-flag', '📌'));
@@ -1195,7 +1206,8 @@ function renderContacts() {
     top.append(name, el('span', 'contact-time', lastAny ? shortWhen(lastAny.ts) : ''));
     const bottom = el('div', 'contact-bottom');
     const typing = typingNow[h]?.until > Date.now();
-    bottom.append(el('div', 'preview' + (typing ? ' typing' : desk?.draftOf(h) ? ' draft' : ''), typing ? (isGroupKey(h) ? `${shortName(typingNow[h].who)} is typing…` : 'typing…') : previewOf(h, last)));
+    const pv = el('div', 'preview' + (typing ? ' typing' : desk?.draftOf(h) ? ' draft' : ''));
+    bottom.append(partsInto(pv, typing ? (isGroupKey(h) ? [{ u: shortName(typingNow[h].who) }, ' is typing…'] : ['typing…']) : previewOf(h, last)));
     if (db.unread[h]) bottom.append(el('span', 'badge' + (p.muted ? ' muted' : ''), String(db.unread[h])));
     if (!p.muted) totalUnread += db.unread[h] || 0;
     left.append(top, bottom);
@@ -1236,7 +1248,7 @@ function renderSearchHits(q) {
     b.type = 'button';
     const top = el('div', 'contact-top');
     top.append(el('span', 'contact-name', h), el('span', 'contact-time', shortWhen(m.ts)));
-    b.append(top, highlighted(m.text, q, 'preview'));
+    b.append(top, userText(highlighted(m.text, q, 'preview')));
     b.onclick = () => { openThread(h).then(() => openThreadSearch(q)); };
     box.append(b);
   }
@@ -1359,10 +1371,19 @@ function renderMessages() {
     else if (desk) { const t = el('span', 'msg-text'); desk.formatInto(t, shown); wa?.markMentions(t); li.append(t); }
     else li.append(el('span', 'msg-text', shown));
     const time = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const ed = m.edited ? 'edited · ' : '';
     const seen = mine && m.read && userPrefs().receipts !== false;
-    const meta = el('div', 'meta', mine ? `${ed}${time} · ${seen ? 'read' : m.status || ''}${m.sealed ? ' · sealed' : ''}${m.silent ? ' · no sound' : ''}` : ed + time);
-    if (m.pinned) meta.prepend(el('span', 'pin-mark', 'pinned · '));
+    // one span per word, so each matches the interface catalog ("06:33 · read" as a whole would not)
+    const meta = el('div', 'meta');
+    if (m.edited) meta.append(el('span', '', 'edited'), ' · ');
+    meta.append(time);
+    if (mine) {
+      const st = seen ? 'read' : m.status || '';
+      const failed = /^failed: ([\s\S]*)$/.exec(st);
+      meta.append(' · ', ...(failed ? [el('span', '', 'failed'), `: ${failed[1]}`] : st ? [el('span', '', st)] : []));
+      if (m.sealed) meta.append(' · ', el('span', '', 'sealed'));
+      if (m.silent) meta.append(' · ', el('span', '', 'no sound'));
+    }
+    if (m.pinned) { const pin = el('span', 'pin-mark'); pin.append(el('span', '', 'pinned'), ' · '); meta.prepend(pin); }
     if (m.starred) meta.prepend(el('span', 'star-mark', '★ '));
     if (m.ttl) meta.title = `Disappears ${new Date(m.ts + m.ttl * 1000).toLocaleString()}`;
     if (mine) meta.prepend(el('span', 'ticks' + (seen ? ' read' : ''), seen || /^(delivered|queued)/.test(m.status || '') ? '✓✓ ' : /^sending|^offline/.test(m.status || '') ? '○ ' : /^failed/.test(m.status || '') ? '! ' : '✓ '));
@@ -1799,7 +1820,7 @@ async function openThread(h) {
 function renderThreadHead() {
   if (!active) return;
   const g = groupFor(active);
-  $('peer').textContent = chatName(active);
+  nameInto($('peer'), active);
   const status = $('peer-status');
   if (active === SAVED) {
     status.textContent = 'Notes to yourself · kept on this device';
@@ -1999,7 +2020,7 @@ function renderCallLog() {
     const mid = el('div', 'contact-main');
     const top = el('div', 'contact-top');
     top.append(el('span', 'contact-name', h), el('span', 'contact-time', shortWhen(m.ts)));
-    mid.append(top, el('div', 'preview', m.text));
+    mid.append(top, userText(el('div', 'preview', m.text)));
     const voice = el('button', 'icon-btn');
     voice.type = 'button'; voice.title = `FabVoice ${h}`; voice.setAttribute('aria-label', voice.title);
     voice.append(svgIcon('M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a1 1 0 01-1 1A16 16 0 014 5a1 1 0 011-1z'));
@@ -2033,7 +2054,7 @@ function renderSettings() {
   $('photo-pick').textContent = hasPhoto ? 'Change photo' : 'Add photo';
   $('photo-remove').classList.toggle('hidden', !hasPhoto);
   $('settings-handle').textContent = db.handle;
-  $('settings-device').textContent = `${db.deviceName}${db.primary ? ' · primary device' : ' · linked device'}`;
+  $('settings-device').replaceChildren(db.deviceName, ' · ', el('span', '', db.primary ? 'primary device' : 'linked device'));
   const p = userPrefs();
   $('pref-receipts').checked = p.receipts !== false;
   $('pref-typing').checked = p.typing !== false;
@@ -2154,7 +2175,7 @@ function openForward(m) {
   for (const h of handles) {
     const b = el('button', 'fwd-to');
     b.type = 'button';
-    b.append(chatAvatar(h), el('span', 'contact-name', chatName(h)));
+    b.append(chatAvatar(h), nameInto(el('span', 'contact-name'), h));
     b.onclick = async () => {
       $('fwd-dialog').close();
       await sendText(m.text, null, { fwd: true, ...(m.media?.data ? { media: m.media } : {}) }, h);
@@ -2681,7 +2702,7 @@ function showApp() {
   for (const id of ['onboard', 'unlock']) $(id).classList.add('hidden');
   $('app').classList.remove('hidden');
   $('me').textContent = db.handle;
-  $('me-device').textContent = `${db.deviceName}${db.primary ? ' · primary' : ' · linked'}`;
+  $('me-device').replaceChildren(db.deviceName, ' · ', el('span', '', db.primary ? 'primary' : 'linked'));
   document.title = `FabriC++ · ${db.handle}`;
   desk?.onSignedIn();
   renderContacts();

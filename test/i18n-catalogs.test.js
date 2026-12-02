@@ -7,11 +7,15 @@ import { LOCALES } from '../public/i18n/i18n.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../public/i18n/locales/${f}`, import.meta.url), 'utf8'));
 const en = read('en.json');
-const { keep } = read('i18n.config.json');
+const { keep, extra } = read('i18n.config.json');
 
 test('catalogs.js is built from the locale files (run node tools/i18n-catalogs.mjs)', () => {
   assert.deepEqual(catalogs.en, en);
   for (const code of Object.keys(catalogs).filter((c) => c !== 'en')) assert.deepEqual(catalogs[code], read(`${code}.json`), code);
+});
+
+test('short words the extractor skips (message status) are in en.json', () => {
+  for (const k of extra) assert.equal(en[k], k, k);
 });
 
 test('every shipped language: all strings, placeholders and brand names kept', () => {

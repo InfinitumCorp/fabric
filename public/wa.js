@@ -271,7 +271,15 @@ export function installWa(api) {
       const b = button('', 'fwd-to wa-starred', () => { d.close(); api.openThread(k).then?.(() => setTimeout(() => api.jumpTo(m.id), 50)); });
       const main = el('div', 'contact-main');
       main.append(el('div', 'contact-time', `${api.chatName(k)} · ${m.from === me() ? 'You' : m.from} · ${when(m.ts)}`),
-        el('div', 'preview', m.loc ? '📍 Location' : m.card ? `👤 ${m.card.handle}` : m.poll ? `📊 ${m.poll.q}` : m.text || (m.media ? m.media.name || 'Photo' : '')));
+        el('div', 'preview'));
+      // interface words ("📍 Location", "Photo") are translated, what someone wrote is not
+      const pv = main.lastChild;
+      const said = (prefix, text) => { if (prefix) pv.append(prefix); const s = el('span', '', text); s.setAttribute('translate', 'no'); pv.append(s); };
+      if (m.loc) pv.append('📍 Location');
+      else if (m.card) said('👤 ', m.card.handle);
+      else if (m.poll) said('📊 ', m.poll.q);
+      else if (m.text || m.media?.name) said('', m.text || m.media.name);
+      else if (m.media) pv.append('Photo');
       b.append(main);
       const li = el('li'); li.append(b); ul.append(li);
     }

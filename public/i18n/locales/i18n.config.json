@@ -1,1 +1,32 @@
-{ "context": "FabriC++: end-to-end encrypted messenger (chats, groups, spaces, channels, calls, bots, status updates) with on-device AI. Short WhatsApp/Telegram-style UI wording.", "keep": ["FabriC++", "Infinitum", "Cumulus://ID", "Matrix", "$FIRM", "FIRM Wallet", "Conjure", "VEIL"] }
+{
+ "context": "FabriC++: end-to-end encrypted messenger (chats, groups, spaces, channels, calls, bots, status updates) with on-device AI. Short WhatsApp/Telegram-style UI wording.",
+ "keep": [
+  "FabriC++",
+  "Infinitum",
+  "Cumulus://ID",
+  "Matrix",
+  "$FIRM",
+  "FIRM Wallet",
+  "Conjure",
+  "VEIL"
+ ],
+ "extra": [
+  "read",
+  "delivered",
+  "queued",
+  "saved",
+  "sending",
+  "offline",
+  "sent from another device",
+  "failed",
+  "sealed",
+  "no sound",
+  "edited",
+  "pinned",
+  "primary",
+  "linked",
+  "primary device",
+  "linked device",
+  "typing…"
+ ]
+}

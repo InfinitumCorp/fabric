@@ -309,6 +309,7 @@ export function installDesk(api) {
         const info = el('div', 'contact-main');
         info.append(el('div', 'contact-time', new Date(s.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + (s.silent ? ' · without sound' : '')),
           el('div', 'preview', plainText(s.text)));
+        info.lastChild.setAttribute('translate', 'no'); // the scheduled message itself
         li.append(info,
           button('Send now', 'ghost', () => { s.at = 0; runScheduled(); d.close(); }),
           button('Delete', 'ghost', () => { db().scheduled = db().scheduled.filter((x) => x !== s); api.persist(); draw(); renderThreadExtras(); }));

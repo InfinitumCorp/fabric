@@ -2,10 +2,11 @@
 // never run through the interface translator (@infinitum/i18n): it rewrites rendered text that
 // matches an English UI string, so a message reading "Cancel" would otherwise show as "Отмена".
 // Elements with one of these classes are marked translate="no"; other user text is marked at the
-// place it is drawn with userText().
+// place it is drawn with userText(). (`.preview` lines mix both, e.g. "You: " and the message, so
+// they are marked part by part.)
 
 export const USER_TEXT_CLASSES = [
-  'msg-text', 'msg-from', 'msg-link', 'quote-text', 'quote-from', 'contact-name', 'preview', 'pin-text',
+  'msg-text', 'msg-from', 'msg-link', 'quote-text', 'quote-from', 'contact-name', 'pin-text',
   'file-name', 'shared-link', 'poll-label', 'poll-q', 'spoiler', 'reply-chip', 'tr-original',
   'wa-title', 'wa-sub', 'wa-about',
   'sp-author', 'sp-text', 'sp-ad-title', 'sp-ad-body', 'sp-ad-label',

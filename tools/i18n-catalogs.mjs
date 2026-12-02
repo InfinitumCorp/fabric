@@ -4,6 +4,9 @@
 //   node tools/i18n-catalogs.mjs           (writes catalogs.js)
 //   node tools/i18n-catalogs.mjs --check   (only checks; exit 1 on a problem)
 //   node tools/i18n-catalogs.mjs --check --only ru   (one language)
+// The extractor only takes lowercase words it can tell are prose, so short words the page shows on
+// their own (message status: "read", "saved") are listed under `extra` in i18n.config.json; they
+// are added to en.json here, after extraction.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -31,7 +34,14 @@ export function check(en, cat, keep = []) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const read = (f) => JSON.parse(readFileSync(path.join(DIR, f), 'utf8'));
   const en = read('en.json');
-  const { keep = [] } = read('i18n.config.json');
+  const { keep = [], extra = [] } = read('i18n.config.json');
+  const missingExtra = extra.filter((k) => !(k in en));
+  if (missingExtra.length) {
+    if (process.argv.includes('--check')) { console.error(`en: extra strings missing: ${missingExtra.join(', ')}`); process.exit(1); }
+    for (const k of missingExtra) en[k] = k;
+    writeFileSync(path.join(DIR, 'en.json'), JSON.stringify(en, null, 2) + '\n');
+    console.log(`en: added ${missingExtra.length} extra string(s)`);
+  }
   const shipped = new Set(LOCALES.map((l) => l.code));
   const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
   const codes = readdirSync(DIR).map((f) => /^([a-z]{2})\.json$/.exec(f)?.[1]).filter((c) => c && shipped.has(c) && (!only || c === only));

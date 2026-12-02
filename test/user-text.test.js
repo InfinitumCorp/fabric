@@ -22,3 +22,13 @@ test('user text: marking sets translate="no"', () => {
   const b = node(); markByClass(b, 'muted small'); assert.equal(b.attrs.translate, undefined);
   const c = node(); assert.equal(userText(c), c); assert.equal(c.attrs.translate, 'no');
 });
+
+test('media lines keep captions and file names apart from interface words', async () => {
+  const { mediaParts, joinParts, mediaLabel } = await import('../shared/chat.js');
+  assert.deepEqual(mediaParts({ type: 'image' }, 'Cancel'), ['📷 Photo', ' · ', { u: 'Cancel' }]);
+  assert.deepEqual(mediaParts({ type: 'file', name: 'Settings.pdf' }), ['📎 ', { u: 'Settings.pdf' }]);
+  assert.deepEqual(mediaParts(null, 'Hello'), [{ u: 'Hello' }]);
+  assert.deepEqual(mediaParts(null, ''), []);
+  assert.equal(joinParts(mediaParts({ type: 'audio', dur: 65 }, 'hi')), '🎤 Voice message (1:05) · hi');
+  assert.equal(mediaLabel({ type: 'video', dur: 5 }), 'Video note (0:05)');
+});

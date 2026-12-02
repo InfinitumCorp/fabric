@@ -66,13 +66,25 @@ export function fmtBytes(n) {
 }
 
 /** One-line description for chat-list previews and quotes. */
+/**
+ * A message's media and text as segments: strings are interface text (translated), `{ u }` is
+ * what someone wrote or named (a caption, a file name), which the interface translator leaves alone.
+ */
+export function mediaParts(media, text = '') {
+  if (!media) return text ? [{ u: text }] : [];
+  const dur = media.dur ? ` (${fmtDuration(media.dur)})` : '';
+  const base = media.type === 'image' ? ['📷 Photo']
+    : media.type === 'audio' ? ['🎤 Voice message', ...(dur ? [dur] : [])]
+      : media.type === 'video' ? ['Video note', ...(dur ? [dur] : [])]
+        : ['📎 ', { u: String(media.name ?? '') }];
+  return text ? [...base, ' · ', { u: text }] : base;
+}
+
+/** The same as one plain string. */
+export const joinParts = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.u)).join('');
+
 export function mediaLabel(media, text = '') {
-  if (!media) return text;
-  const base = media.type === 'image' ? '📷 Photo'
-    : media.type === 'audio' ? `🎤 Voice message${media.dur ? ` (${fmtDuration(media.dur)})` : ''}`
-      : media.type === 'video' ? `Video note${media.dur ? ` (${fmtDuration(media.dur)})` : ''}`
-      : `📎 ${media.name}`;
-  return text ? `${base} · ${text}` : base;
+  return joinParts(mediaParts(media, text));
 }
 
 // ---------- read receipts ----------

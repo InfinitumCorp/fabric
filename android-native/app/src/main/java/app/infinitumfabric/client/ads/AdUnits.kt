@@ -1,0 +1,18 @@
+package app.infinitumfabric.client.ads
+
+import app.infinitumfabric.client.BuildConfig
+
+/** Google's published sample units. They only ever serve test ads. */
+object TestAdUnits {
+    const val APP_ID = "ca-app-pub-3940256099942544~3347511713"
+    const val BANNER = "ca-app-pub-3940256099942544/6300978111"
+    const val INTERSTITIAL = "ca-app-pub-3940256099942544/1033173712"
+}
+
+/** The units this build uses. A blank unit means that format is off. */
+object AdUnits {
+    val enabled: Boolean get() = BuildConfig.ADS_ENABLED
+    val banner: String get() = BuildConfig.ADMOB_BANNER_ID
+    val interstitial: String get() = BuildConfig.ADMOB_INTERSTITIAL_ID
+    fun usable(unit: String): Boolean = enabled && unit.startsWith("ca-app-pub-") && '/' in unit
+}

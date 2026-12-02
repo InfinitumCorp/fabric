@@ -18,6 +18,7 @@ class HrvstUsageTest {
     private val server = MockWebServer()
     private var enabled = true
     private val seen = mutableListOf<RecordedRequest>()
+    private var eventsStatus = 200
 
     @Before
     fun start() {
@@ -30,6 +31,7 @@ class HrvstUsageTest {
                     return MockResponse().setBody(cfg.toString())
                 }
                 seen += request
+                if (request.path == "/v1/usage/events") return MockResponse().setResponseCode(eventsStatus).setBody("{}")
                 return MockResponse().setBody("{}")
             }
         }
@@ -80,5 +82,44 @@ class HrvstUsageTest {
         assertFalse(HrvstUsage.event("message.send", mapOf("kind" to "alice@example.com"))!!.has("props"))
         assertEquals(true, HrvstUsage.event("call.start", mapOf("video" to true))!!.getJSONObject("props").getBoolean("video"))
         assertEquals("conversation", screenName(Screen.Conversation("alice")))
+    }
+
+    private fun names(req: RecordedRequest): List<String> {
+        val arr = JSONObject(req.body.readUtf8()).getJSONArray("events")
+        return (0 until arr.length()).map { arr.getJSONObject(it).getString("name") }
+    }
+
+    @Test
+    fun failedBatchWaitsAndGoesWithTheNext() {
+        val u = usage()
+        eventsStatus = 503
+        assertFalse(u.track("tok", "app.open"))
+        assertFalse(u.track("tok", "tab.open", mapOf("tab" to "chats")))
+        assertEquals(2, u.pending)
+        eventsStatus = 200
+        assertTrue(u.track("tok", "tab.open", mapOf("tab" to "plan")))
+        assertEquals(0, u.pending)
+        val events = seen.filter { it.path == "/v1/usage/events" }
+        assertEquals(listOf("app.open", "tab.open", "tab.open"), names(events.last()))
+    }
+
+    @Test
+    fun malformedBatchIsDropped() {
+        val u = usage()
+        eventsStatus = 400
+        assertFalse(u.track("tok", "app.open"))
+        assertEquals(0, u.pending)
+    }
+
+    @Test
+    fun queueIsCappedAndNeverCrossesPeople() {
+        val u = usage()
+        eventsStatus = 503
+        repeat(HrvstUsage.MAX_WAITING + 5) { u.track("a", "app.open") }
+        assertEquals(HrvstUsage.MAX_WAITING, u.pending)
+        u.track("b", "app.open")
+        assertEquals(1, u.pending) // a's actions are not sent under b's token
+        u.clear()
+        assertEquals(0, u.pending)
     }
 }

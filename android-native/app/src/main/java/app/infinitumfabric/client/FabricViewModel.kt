@@ -399,6 +399,7 @@ class FabricViewModel(
         val session = store.loadSession()
         store.saveSession(null)
         store.savePending(null)
+        hrvst?.let { usage -> viewModelScope.launch(Dispatchers.IO) { usage.clear() } }
         if (session != null) {
             viewModelScope.launch(Dispatchers.IO) { runCatching { cid.signOut(session.token) } }
         }

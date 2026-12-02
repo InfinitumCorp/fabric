@@ -30,18 +30,50 @@ class HrvstUsage(
     private var config: Pair<String, String>? = null // endpoint, app
     private var recordFor: String? = null // the token the collection record was created with
 
-    /** Sends one event now. Call off the main thread. Returns false when nothing was sent. */
+    /** Events not yet accepted (offline, server busy), oldest first; at most [MAX_WAITING]. */
+    private val waiting = ArrayDeque<JSONObject>()
+    private var waitingFor: String? = null // the token the waiting events were recorded under
+
+    /** Events waiting to be sent again. */
+    val pending: Int @Synchronized get() = waiting.size
+
+    /**
+     * Records one event and sends it with any still waiting. Call off the main thread.
+     * Returns false when nothing was accepted. Like the official collector, a batch that fails
+     * (offline, server busy, signed out) stays queued, at most [MAX_WAITING], and goes with the
+     * next event; a batch the server calls malformed (400, 413) is dropped.
+     */
     @Synchronized
     fun track(token: String, name: String, props: Map<String, Any> = emptyMap()): Boolean {
         if (token.isBlank()) return false
         val event = event(name, props) ?: return false
-        val (endpoint, app) = config ?: loadConfig() ?: return false
-        if (recordFor != token) {
-            if (!post(endpoint, "/consents", token, JSONObject().put("app", app))) return false
-            recordFor = token
+        if (waitingFor != token) {
+            waiting.clear() // never send one person's actions under another's token
+            waitingFor = token
         }
         event.put("at", Instant.now().toString())
-        return post(endpoint, "/events", token, JSONObject().put("app", app).put("events", JSONArray().put(event)))
+        val (endpoint, app) = config ?: loadConfig() ?: return false
+        waiting.addLast(event)
+        while (waiting.size > MAX_WAITING) waiting.removeFirst()
+        if (recordFor != token) {
+            if (post(endpoint, "/consents", token, JSONObject().put("app", app)) != 0) return false
+            recordFor = token
+        }
+        val batch = JSONArray()
+        waiting.forEach { batch.put(it) }
+        return when (post(endpoint, "/events", token, JSONObject().put("app", app).put("events", batch))) {
+            0 -> { waiting.clear(); true }
+            400, 413 -> { waiting.clear(); false }
+            else -> false
+        }
+    }
+
+    /** Drops queued events, for example at sign-out or after the person erased their user file. */
+    @Synchronized
+    fun clear() {
+        waiting.clear()
+        waitingFor = null
+        recordFor = null
     }
 
     private fun loadConfig(): Pair<String, String>? {
@@ -56,16 +88,22 @@ class HrvstUsage(
         return (endpoint to cfg.optString("app", "fabric")).also { config = it }
     }
 
-    private fun post(endpoint: String, path: String, token: String, body: JSONObject): Boolean {
+    /** 0 when accepted, otherwise the HTTP status (or -1 when the request did not complete). */
+    private fun post(endpoint: String, path: String, token: String, body: JSONObject): Int {
         val req = Request.Builder()
             .url("$endpoint$path")
             .header("Authorization", "Bearer $token")
             .post(body.toString().toRequestBody(json))
             .build()
-        return http.newCall(req).execute().use { it.isSuccessful }
+        return try {
+            http.newCall(req).execute().use { if (it.isSuccessful) 0 else it.code }
+        } catch (_: java.io.IOException) {
+            -1
+        }
     }
 
     companion object {
+        const val MAX_WAITING = 100
         private val TAB = Regex("^[a-z][a-z0-9_-]{0,23}$")
         private val KIND = Regex("^(text|photo|video|file|voice|sticker)$")
 

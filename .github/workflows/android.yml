@@ -1,8 +1,11 @@
 name: Android
 
+# Both apps build only from their own folders (the WebView shell loads the web client from the relay).
 on:
   push:
+    paths: ["android/**", "android-native/**", ".github/workflows/android.yml"]
   pull_request:
+    paths: ["android/**", "android-native/**", ".github/workflows/android.yml"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

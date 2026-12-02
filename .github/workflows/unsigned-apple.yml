@@ -4,8 +4,10 @@
 name: Unsigned Apple builds
 
 on:
-  # macOS runners are the slowest and costliest: only when the Apple builds could change
-  pull_request:
+  # macOS runners are the slowest and costliest: only when the Apple builds could change. On a
+  # push, paths are checked against that push; on a pull request GitHub checks them against the
+  # whole PR, which would re-run this on every later commit to a branch that once touched desktop/.
+  push:
     paths: ["desktop/**", "app/**", ".github/workflows/unsigned-apple.yml"]
   workflow_dispatch:
 

@@ -55,6 +55,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   let openSid = null;       // the space on screen
   let posts = [];           // posts of the open space
   let editing = null;       // my post being edited in the composer
+  let pins = [];            // pinned posts of the open space, newest pin first
+  let pinIdx = 0;
   let older = { busy: false, done: false }; // paging back through the open space
   const EDIT_WINDOW_MS = 2 * 86_400_000; // the relay refuses edits after this
   let plan = null;          // plus_status from the relay
@@ -87,6 +89,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         </header>
         <div class="sp-privacy" id="sp-privacy"></div>
         <div class="ai-needs sp-tr-needs hidden" id="sp-tr-needs"></div>
+        <button type="button" class="pin-bar hidden" id="sp-pin-bar"></button>
         <ol class="sp-posts" id="sp-posts"></ol>
         <form class="composer sp-composer" id="sp-composer">
           <textarea id="sp-text" rows="1" maxlength="4096" placeholder="Post" aria-label="Post"></textarea>
@@ -208,12 +211,13 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     if (openSid !== sid) return;
     older.done = posts.length < 50;
     await decryptAll(posts);
+    loadPins(sid);
     renderPosts();
     markViewed();
     loadChannelAd();
   }
   function closeSpace() {
-    openSid = null; posts = []; channelAd = null; stopEditing();
+    openSid = null; posts = []; channelAd = null; stopEditing(); pins = []; renderPinBar();
     setFabricAdPlace('');
     $('sp-feed').classList.add('hidden');
     $('sp-empty').classList.remove('hidden');
@@ -352,6 +356,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     views.title = `${p.views.toLocaleString('en-US')} views`;
     foot.append(reacts, views);
     if (p.author === me() && p.plain?.t && can(s.role, 'post', s.kind) && Date.now() - p.at < EDIT_WINDOW_MS) foot.append(btn('ghost small', 'Edit', () => startEditing(p)));
+    if (can(s.role, 'edit', s.kind)) foot.append(btn('ghost small', p.pinned ? 'Unpin' : 'Pin', () => pinPost(p, !p.pinned)));
     if (p.author === me() || can(s.role, 'delete_post', s.kind)) foot.append(btn('sp-del ghost small', 'Delete', () => delPost(p)));
     if (s.discussion) foot.append(btn('ghost small', 'Comments', () => openSpace(s.discussion)));
     if (p.plain?.t) foot.append(btn('ghost small', s.protected ? 'Can’t forward' : 'Forward', () => {
@@ -508,6 +513,53 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     try { await request({ type: 'space_delete_post', sid: p.sid, seq: p.seq }); } catch (e) { toast(e.message); }
   }
 
+  // ---------- pinned posts ----------
+  async function loadPins(sid) {
+    let list;
+    try { list = (await request({ type: 'space_pins', sid })).posts; } catch { return; }
+    if (openSid !== sid) return;
+    await decryptAll(list);
+    if (openSid !== sid) return;
+    pins = list; pinIdx = 0;
+    renderPinBar();
+  }
+  const pinLabel = (p) => p.plain?.t || (p.plain?.img ? 'Photo or file' : '🔒');
+  function renderPinBar() {
+    const bar = $('sp-pin-bar');
+    bar.classList.toggle('hidden', !pins.length);
+    if (!pins.length) { pinIdx = 0; bar.replaceChildren(); return; }
+    pinIdx %= pins.length;
+    const text = el('span', 'pin-text', pinLabel(pins[pinIdx]));
+    userText(text);
+    bar.replaceChildren(el('span', 'eyebrow', pins.length > 1 ? `Pinned ${pinIdx + 1} of ${pins.length}` : 'Pinned'), text);
+    bar.title = pins.length > 1 ? 'Show in chat; click again for the next pinned message' : 'Show in chat';
+  }
+  $('sp-pin-bar').onclick = async () => {
+    if (!pins.length) return;
+    const target = pins[pinIdx % pins.length];
+    pinIdx = (pinIdx + 1) % pins.length;
+    renderPinBar();
+    // page back until the pinned post is on screen (a few pages at most)
+    for (let i = 0; i < 20 && !posts.some((p) => p.seq === target.seq) && !older.done && openSid === target.sid; i++) await loadOlder();
+    const li = $('sp-posts').querySelector(`li.sp-post[data-seq="${target.seq}"]`);
+    if (!li) return;
+    li.scrollIntoView({ block: 'center' });
+    li.classList.add('flash');
+    setTimeout(() => li.classList.remove('flash'), 1200);
+  };
+  async function pinPost(p, on) {
+    try {
+      await request({ type: 'space_pin', sid: p.sid, seq: p.seq, on });
+      toast(on ? 'Pinned' : 'Unpinned');
+    } catch (e) { toast(e.message); }
+  }
+  async function onPinned(msg) {
+    if (msg.sid !== openSid || !Number.isInteger(msg.seq)) return;
+    const p = posts.find((x) => x.seq === msg.seq);
+    if (p) { p.pinned = msg.pinned || undefined; redrawPost(p); }
+    loadPins(msg.sid);
+  }
+
   function startEditing(p) {
     editing = p;
     const box = $('sp-text');
@@ -589,6 +641,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     np.views = Math.max(np.views || 0, posts[j].views || 0);
     posts[j] = np;
     redrawPost(np);
+    if (pins.some((x) => x.seq === np.seq)) { pins = pins.map((x) => (x.seq === np.seq ? np : x)); renderPinBar(); }
   }
   $('sp-close').onclick = closeSpace;
 
@@ -855,7 +908,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         if (msg.sid === openSid) {
           if (editing?.seq === msg.seq) stopEditing();
           posts = posts.filter((p) => p.seq !== msg.seq); renderPosts();
+          if (pins.some((x) => x.seq === msg.seq)) { pins = pins.filter((x) => x.seq !== msg.seq); renderPinBar(); }
         }
+        return true;
+      case 'space_pinned':
+        onPinned(msg);
         return true;
       case 'space_edited':
         if (msg.post && typeof msg.post === 'object') applyEdit(msg.post);

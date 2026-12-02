@@ -13,6 +13,7 @@ import { slowAllows, cleanSlow, communityName, COMMUNITY_ID_RE } from '../shared
 const MAX_CHANNEL_SUBSCRIBERS = 5_000_000;
 const PAGE = 50;
 const EDIT_WINDOW_MS = 2 * 86_400_000;
+const MAX_PINS = 50;
 const rid = (n = 16) => randomBytes(n).toString('base64url');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -40,7 +41,9 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   if (!db.prepare('PRAGMA table_info(space_posts)').all().some((c) => c.name === 'bytes')) {
     db.exec('ALTER TABLE space_posts ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0; UPDATE space_posts SET bytes = length(CAST(body AS BLOB)) WHERE deleted = 0;');
   }
-  if (!db.prepare('PRAGMA table_info(space_posts)').all().some((c) => c.name === 'edited')) db.exec('ALTER TABLE space_posts ADD COLUMN edited INTEGER');
+  const postCols = new Set(db.prepare('PRAGMA table_info(space_posts)').all().map((c) => c.name));
+  if (!postCols.has('edited')) db.exec('ALTER TABLE space_posts ADD COLUMN edited INTEGER');
+  if (!postCols.has('pinned')) db.exec('ALTER TABLE space_posts ADD COLUMN pinned INTEGER; CREATE INDEX IF NOT EXISTS space_posts_pinned ON space_posts (sid, pinned) WHERE pinned IS NOT NULL;');
   const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
   for (const [name, ddl] of [
     ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
@@ -93,7 +96,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const mine = me ? q('SELECT emoji FROM space_reactions WHERE seq = ? AND handle = ?').get(p.seq, me)?.emoji || null : null;
     const s = space(p.sid);
     return {
-      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views, ...(p.edited ? { edited: p.edited } : {}),
+      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views, ...(p.edited ? { edited: p.edited } : {}), ...(p.pinned ? { pinned: true } : {}),
       // channels speak as the channel; who of the admins posted is shown to admins only
       author: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? p.author : null,
       body: JSON.parse(p.body), reactions: Object.fromEntries(r.map((x) => [x.emoji, x.n])), mine,
@@ -419,6 +422,25 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { post: postOut(e, me) };
     },
 
+    // Owner and admins pin a post for everyone in the space (newest pin first); members read them.
+    pin(me, { sid, seq, on }) {
+      const { s } = need(sid, me, 'edit');
+      const p = q('SELECT * FROM space_posts WHERE seq = ? AND sid = ? AND deleted = 0').get(Number(seq), s.id);
+      if (!p) throw err('unknown post', 404);
+      if (on && !p.pinned && q('SELECT COUNT(*) AS n FROM space_posts WHERE sid = ? AND deleted = 0 AND pinned IS NOT NULL').get(s.id).n >= MAX_PINS) {
+        throw err(`at most ${MAX_PINS} pinned posts; unpin one first`, 409);
+      }
+      q('UPDATE space_posts SET pinned = ? WHERE seq = ?').run(on ? now() : null, p.seq);
+      push(membersOf(s.id), { type: 'space_pinned', sid: s.id, seq: p.seq, pinned: Boolean(on) });
+      return { seq: p.seq, pinned: Boolean(on) };
+    },
+
+    pins(me, { sid }) {
+      const { s } = need(sid, me, 'read');
+      const rows = q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND pinned IS NOT NULL ORDER BY pinned DESC, seq DESC LIMIT ?').all(s.id, MAX_PINS);
+      return { sid: s.id, posts: rows.map((p) => postOut(p, me)) };
+    },
+
     posts(me, { sid, before, limit = PAGE }) {
       const { s } = need(sid, me, 'read');
       const n = Math.min(PAGE, Math.max(1, Number(limit) | 0));
@@ -433,7 +455,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const p = q('SELECT * FROM space_posts WHERE seq = ? AND sid = ?').get(Number(seq), s.id);
       if (!p) throw err('unknown post', 404);
       if (p.author !== me && !can(roleOf(s.id, me), 'delete_post', s.kind)) throw err('not allowed', 403);
-      q("UPDATE space_posts SET deleted = 1, body = '{}', bytes = 0 WHERE seq = ?").run(p.seq);
+      q("UPDATE space_posts SET deleted = 1, body = '{}', bytes = 0, pinned = NULL WHERE seq = ?").run(p.seq);
       q('DELETE FROM space_reactions WHERE seq = ?').run(p.seq);
       push(membersOf(s.id), { type: 'space_unpost', sid: s.id, seq: p.seq });
       return { deleted: p.seq };

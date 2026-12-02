@@ -391,7 +391,7 @@ mark { background: #ffe58a; color: inherit; padding: 0 1px; }
 /* ---------- message actions (v0.16) ---------- */
 .msg { position: relative; }
 .msg:focus-visible { outline: 2px solid var(--line-strong); outline-offset: 2px; }
-.msg.flash { box-shadow: inset 0 0 0 2px #e0b400; }
+.msg.flash, .sp-post.flash { box-shadow: inset 0 0 0 2px #e0b400; }
 .msg.deleted { background: transparent; border: 1px dashed var(--line); color: var(--faint); font-style: italic; }
 .msg.mine.deleted { color: var(--faint); }
 .msg.mine.deleted .meta { color: var(--faint); }

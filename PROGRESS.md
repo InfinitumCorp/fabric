@@ -47,9 +47,17 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - **Downloads**: `<a download>` blob:/data: links (backup file, chat files and photos, exports) were dropped silently. The page script hands them to `Saver.java`: Downloads on Android 10+, the system "save as" picker on 8 and 9. Names and MIME types are sanitised; 64 MB cap.
 - **Cumulus://ID sign-in pop-up**: `window.open` sign-in now shows over the app (`AuthPopup.java`) until `/cid-callback.html` closes it; only the relay and `*.cumuluscloud.app` stay in the app, anything else opens in the browser. Back closes it.
 - AdMob unchanged: banner on Status and public channels only, Google TEST units unless `FABRIC_ADMOB_*` / `-PfabricAdmob*` are set; a release build refuses test units unless `FABRIC_ALLOW_TEST_ADS=1`.
+- Shell unit tests (`android/test`, JUnit, run in CI): saved file names, MIME types, which hosts may show the sign-in window, notification text. CI now uploads the shell's debug APK (`fabric-shell-debug`).
+- android-native: the unused `ads/Ads.kt` and its `ADS_ENABLED=false` flag are gone (the banner actually shown is `ui/FabricAds.kt`, which ignored the flag); the banner is destroyed when Status/Channels close.
+- Expo app (`app/`, the iOS target): AdMob through `react-native-google-mobile-ads` 17.4.0. Google **TEST** app IDs in `app.json` and TEST banner units; real units via `EXPO_PUBLIC_ADMOB_BANNER_ANDROID` / `EXPO_PUBLIC_ADMOB_BANNER_IOS`, and the app IDs in `app.json` must be swapped at the same time. One consent-gated banner under the signed-in screen; none on MIL builds. Tests: `app/src/core/ads.test.ts`.
+- desktop: `tar` 8.0.5 override under electron-builder clears the open Dependabot alerts; `npm audit` is clean in every package.
 - Tests: `test/android-shell.test.js`. Lint, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) build; installed on the TECNO KM4 and launched without errors.
 
 ## Open
+
+- **Android notifications while the app is closed.** Shell notifications come from the page, so they arrive only while Android keeps the app's process running. Android 14/15 freezes cached apps, so after a while in the background nothing arrives until the app is opened. Reliable delivery needs push (Firebase Cloud Messaging: a Firebase project and a relay sender key) or an opt-in foreground service with a persistent notification. Both need William's decision.
+- **AdMob units for the Expo app and the WebView shell.** Both run on Google TEST units. FabriC++ units for them have to be created in AdMob; android-native already has its own.
+- **android-native on the TECNO** is signed with a key not on this PC, so a new build cannot be installed over it without uninstalling (which would delete its data). Not done.
 
 - **Desktop code signing.** Windows needs a code-signing certificate (Azure Trusted Signing is about $10 a month); macOS needs the Apple Developer Program ($99 a year). Not bought; builds stay unsigned until William decides.
 - **SSH to the Yandex servers** times out from the office PC since its public IP changed; the security group needs the new IP. HTTPS to the relay works.

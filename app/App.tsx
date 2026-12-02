@@ -6,6 +6,7 @@ import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
 import { Billing, BILLING_HIDDEN } from "./src/Billing";
 import { enableHrvst } from "./src/core/hrvst";
+import { AdBanner } from "./src/AdBanner";
 
 export default function App() {
   const cid = useCumulusId();
@@ -32,6 +33,7 @@ export default function App() {
             </View>
             {BILLING_HIDDEN ? null : <Billing token={cid.session.token} />}
             <FirmSuite />
+            <AdBanner />
           </>
         ) : (
           <CumulusIdSignIn onSignedIn={cid.setSession} />

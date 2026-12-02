@@ -8,7 +8,7 @@
 import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/spaces.js';
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
-import { setFabricAdPlace } from '/ad-place.js';
+import { setFabricAdPlace, setFabricAdsAllowed } from '/ad-place.js';
 import { markByClass, userText } from '/user-text.js';
 
 const subtle = globalThis.crypto.subtle;
@@ -199,7 +199,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   async function openSpace(sid) {
     openSid = sid;
     const opened = cur();
-    setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' ? 'channel' : '');
+    setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' && opened.ads !== false ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
     $('sp-empty').classList.add('hidden');
     view.classList.add('sp-open');
@@ -892,7 +892,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   function onRelay(msg) {
     switch (msg.type) {
       case 'plus_status':
-        plan = msg; renderPlus();
+        plan = msg; renderPlus(); setFabricAdsAllowed(Boolean(plan.plan?.ads));
         if (!plan.plan.ads) { statusAd = null; $('contacts')?.querySelector('.sp-ad')?.remove(); } else loadStatusAd();
         return true;
       case 'space_post': {
@@ -966,6 +966,6 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   return {
     connected, onRelay, onKey, renderStatusAd, show, openCreate,
     retranslate() { if (openSid) renderPosts(); },
-    onShow(name) { if (name === 'spaces') refresh(); if (name === 'plus') { renderPlus(); request({ type: 'plus_status' }).then((p) => { plan = p; renderPlus(); }).catch(() => {}); } },
+    onShow(name) { if (name === 'spaces') refresh(); if (name === 'plus') { renderPlus(); request({ type: 'plus_status' }).then((p) => { plan = p; renderPlus(); setFabricAdsAllowed(Boolean(plan.plan?.ads)); }).catch(() => {}); } },
   };
 }

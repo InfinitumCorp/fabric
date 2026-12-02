@@ -517,8 +517,15 @@ ads stay out of the conversations: nothing is served in a 1:1 chat, a group or t
   fixed list). Channel owners can turn them off. Private channels and large groups never show ads.
 
 Never used, and not available to the relay anyway: message content, contacts, groups, activity in
-other apps or on websites, device identifiers. No ad network or tracker is connected and the app loads
-no third-party code (the CSP forbids it). Every ad is labelled **Sponsored**, has **Why this ad?**
+other apps or on websites, device identifiers. The web client and desktop app connect no ad network or
+tracker and load no third-party code (the CSP forbids it).
+
+**Mobile apps (Google AdMob):** the Android apps and the Expo (iOS) app also show an AdMob banner in
+the same two places, and may show a paced interstitial when someone leaves them (not in the first two
+minutes, at least ten minutes apart, six per session). Same rules: never in chats, never for Plus, not on
+a channel with ads turned off. Google's consent form (UMP) runs before any ad request. Debug builds,
+the WebView shell and the Expo app use Google's TEST ids until FabriC++'s own units are configured; see
+PROGRESS.md. Every ad is labelled **Sponsored**, has **Why this ad?**
 (the exact reason, from the relay) and can be hidden. Frequency caps: each campaign at most
 `freqCap` (1–10, default 3) times per person per day, and at most 8 sponsored posts per person per
 day in total. Those counts are kept under a hash keyed with the day and deleted when the day ends,
@@ -704,13 +711,13 @@ This repository holds two FABRIC client lines, kept side by side:
 | Folder | What it is | Build |
 |---|---|---|
 | `server/relay.js`, `public/`, `shared/` | The FabriC++ relay (PQXDH v3, sealed sends) and the web client every app below loads | `npm start`, `npm test` |
-| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, no Gradle. This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
+| `android/` | FabriC++ for Android: a small Java WebView shell around the web client (Gradle, for AdMob and the consent SDK). This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
 | `desktop/` | FabriC++ for Windows and macOS (Electron shell) | see `desktop/` |
 | `android-native/` | The native Kotlin Android client from the Matrix track (merged into `main` in #11), with Sign in with Cumulus://ID (#17) | `cd android-native && ./gradlew assembleDebug`; see `android-native/README.md` |
 | `app/` | The Expo (React Native) mobile app from the same track (#8) | see `app/` |
 | `server/docker-compose.yml` | Local Synapse dev server for the Matrix track | see `PROGRESS.md` |
 | `landing/` | Public landing page (#12) | Wrangler |
 
-CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` builds `android-native/`.
+CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` lints, tests and builds `android-native/` and the `android/` shell; `app-core.yml` tests and typechecks `app/`; `desktop.yml` runs the desktop smoke test; `unsigned-apple.yml` builds unsigned macOS and iOS.
 
 No licence file has been added. Infinitum Corporation has not chosen a licence for this repository.

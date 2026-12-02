@@ -8,13 +8,37 @@
 
 const TOKEN_KEY = 'fabric-cid-token';
 
-/** The events this app records, and the property values each may carry. */
+/**
+ * The events this app records, and the property values each may carry. `app.open` follows HRVST's
+ * event catalog (src/harvest-catalog.ts): `platform` is required there, or the server drops it.
+ */
 export const HRVST_EVENTS = Object.freeze({
-  'app.open': {},
+  'app.open': {
+    platform: /^(web|android|ios|desktop)$/,
+    os: /^(windows|macos|linux|android|ios|chromeos|other)$/,
+    app_version: /^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$/,
+  },
   'tab.open': { tab: /^[a-z][a-z0-9_-]{0,23}$/ },
   'message.send': { kind: /^(text|photo|video|file|voice|sticker)$/ },
   'call.start': { video: 'boolean' },
 });
+
+/** Properties an event must carry, or it is not sent. */
+const REQUIRED = Object.freeze({ 'app.open': ['platform'] });
+
+/**
+ * Where this page runs, from the user agent: the Android app (`FabricAndroid/x`), the desktop app
+ * (`FabricDesktop/x`) or a browser. Only the platform, the OS family and the app version.
+ */
+export function hrvstPlatform(ua = globalThis.navigator?.userAgent || '') {
+  const shell = /FabricAndroid\/([0-9][0-9a-z.-]*)/.exec(ua);
+  const desk = /FabricDesktop\/([0-9][0-9a-z.-]*)/.exec(ua);
+  const os = /CrOS/.test(ua) ? 'chromeos' : /Android/.test(ua) ? 'android' : /iPhone|iPad|iPod/.test(ua) ? 'ios'
+    : /Windows/.test(ua) ? 'windows' : /Mac OS X|Macintosh/.test(ua) ? 'macos' : /Linux/.test(ua) ? 'linux' : 'other';
+  if (shell) return { platform: 'android', os, app_version: shell[1] };
+  if (desk) return { platform: 'desktop', os, app_version: desk[1] };
+  return { platform: 'web', os };
+}
 
 function readToken() {
   try { return sessionStorage.getItem(TOKEN_KEY) || null; } catch { return null; }
@@ -36,6 +60,7 @@ export function hrvstEvent(name, props = {}) {
     const v = props?.[key];
     if (rule === 'boolean' ? typeof v === 'boolean' : typeof v === 'string' && rule.test(v)) out[key] = v;
   }
+  if ((REQUIRED[name] || []).some((key) => !(key in out))) return null;
   return { name, props: out };
 }
 
@@ -52,7 +77,7 @@ export function hrvstTrack(name, props) {
 function openOnce() {
   if (opened || !usage || !readToken()) return;
   opened = true;
-  hrvstTrack('app.open');
+  hrvstTrack('app.open', hrvstPlatform());
 }
 
 /** Called when Cumulus://ID sign-in finishes on this device. */

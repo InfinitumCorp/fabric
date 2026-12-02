@@ -365,7 +365,7 @@ class FabricViewModel(
     private fun liveToken(): String? = store.loadSession()?.takeIf { it.isLive() }?.token
 
     /** HRVST usage. Failures stay off the screen. */
-    private fun reportHrvst(token: String) = trackHrvst("app.open", emptyMap(), token)
+    private fun reportHrvst(token: String) = trackHrvst("app.open", HrvstUsage.appOpen(BuildConfig.VERSION_NAME), token)
 
     private fun trackHrvst(name: String, props: Map<String, Any>, token: String? = liveToken()) {
         if (token == null) return

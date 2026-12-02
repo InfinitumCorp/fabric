@@ -4,8 +4,28 @@
 // Defense editions are refused.
 
 const APP = "fabric";
+const VERSION = /^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$/;
 
-export async function enableHrvst(token: string, env: Record<string, string | undefined> = process.env): Promise<void> {
+/** Where the app runs, as React Native's Platform.OS gives it. */
+export type HrvstDevice = { os: string; version?: string };
+
+/**
+ * `app.open` properties as HRVST's event catalog (src/harvest-catalog.ts) wants them: `platform`
+ * is required there, or the server drops the event. Platform, OS family and app version only.
+ */
+export function appOpenProps(device: HrvstDevice): Record<string, string> | null {
+  const os = device.os === "android" || device.os === "ios" ? device.os : null;
+  if (!os) return null;
+  const props: Record<string, string> = { platform: os, os };
+  if (device.version && VERSION.test(device.version)) props.app_version = device.version;
+  return props;
+}
+
+export async function enableHrvst(
+  token: string,
+  env: Record<string, string | undefined> = process.env,
+  device: HrvstDevice = { os: "android" },
+): Promise<void> {
   const edition = String(env.EXPO_PUBLIC_EDITION || "").trim().toLowerCase();
   if (/^(mil|defense|veil)($|[-_])/.test(edition)) return;
   const raw = String(env.EXPO_PUBLIC_HRVST_URL || "").trim();
@@ -17,9 +37,11 @@ export async function enableHrvst(token: string, env: Record<string, string | un
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const consent = await fetch(`${endpoint}/consents`, { method: "POST", headers, body: JSON.stringify({ app: APP }) });
   if (!consent.ok) return;
+  const props = appOpenProps(device);
+  if (!props) return;
   await fetch(`${endpoint}/events`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ app: APP, events: [{ name: "app.open", at: new Date().toISOString() }] }),
+    body: JSON.stringify({ app: APP, events: [{ name: "app.open", at: new Date().toISOString(), props }] }),
   });
 }

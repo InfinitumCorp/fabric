@@ -106,10 +106,25 @@ class HrvstUsage(
         const val MAX_WAITING = 100
         private val TAB = Regex("^[a-z][a-z0-9_-]{0,23}$")
         private val KIND = Regex("^(text|photo|video|file|voice|sticker)$")
+        private val VERSION = Regex("""^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$""")
+
+        /**
+         * `app.open` as HRVST's event catalog (src/harvest-catalog.ts) wants it: `platform` is
+         * required there, or the server drops the event. Platform, OS family and app version only.
+         */
+        fun appOpen(version: String): Map<String, Any> =
+            mapOf("platform" to "android", "os" to "android", "app_version" to version)
+
+        /** Properties an event must carry, or it is not sent. */
+        private val REQUIRED: Map<String, List<String>> = mapOf("app.open" to listOf("platform"))
 
         /** The events this app records and the property each may carry. */
         val EVENTS: Map<String, Map<String, (Any) -> Boolean>> = mapOf(
-            "app.open" to emptyMap(),
+            "app.open" to mapOf(
+                "platform" to { v: Any -> v == "android" },
+                "os" to { v: Any -> v == "android" },
+                "app_version" to { v: Any -> v is String && VERSION.matches(v) },
+            ),
             "tab.open" to mapOf("tab" to { v: Any -> v is String && TAB.matches(v) }),
             "message.send" to mapOf("kind" to { v: Any -> v is String && KIND.matches(v) }),
             "call.start" to mapOf("video" to { v: Any -> v is Boolean }),
@@ -121,6 +136,7 @@ class HrvstUsage(
             val out = JSONObject().put("name", name)
             val kept = JSONObject()
             for ((key, ok) in spec) props[key]?.takeIf(ok)?.let { kept.put(key, it) }
+            if (REQUIRED[name].orEmpty().any { !kept.has(it) }) return null
             if (kept.length() > 0) out.put("props", kept)
             return out
         }

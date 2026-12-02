@@ -27,7 +27,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 // The official collector, exactly as shipped in public/.
 vm.runInThisContext(readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8'));
-const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent } = await import('../public/hrvst-boot.js');
+const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform } = await import('../public/hrvst-boot.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -68,9 +68,22 @@ test('nothing is sent before sign-in; after it, the record is created and events
   const sent = calls.filter((c) => c.url.endsWith('/events')).flatMap((c) => c.body.events);
   const names = sent.map((e) => e.name);
   assert.ok(names.includes('app.open'));
+  assert.ok(sent.find((e) => e.name === 'app.open').props.platform, 'app.open carries the platform HRVST requires');
   assert.ok(names.includes('message.send'));
   assert.ok(names.includes('tab.open'), 'queued before sign-in, sent after');
   for (const e of sent) {
-    for (const v of Object.values(e.props || {})) assert.ok(typeof v === 'boolean' || /^[a-z]+$/.test(v), `coarse value only: ${v}`);
+    for (const v of Object.values(e.props || {})) assert.ok(typeof v === 'boolean' || /^[a-z]+$|^\d+(\.\d+)*$/.test(v), `coarse value only: ${v}`);
   }
+});
+
+test('app.open carries the platform the HRVST catalog requires', () => {
+  assert.equal(hrvstEvent('app.open'), null, 'no platform, not sent (HRVST would drop it)');
+  assert.deepEqual(hrvstEvent('app.open', { platform: 'tv' }), null);
+  const shell = 'Mozilla/5.0 (Linux; Android 15; KM4) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36 FabricAndroid/0.21.0';
+  assert.deepEqual(hrvstPlatform(shell), { platform: 'android', os: 'android', app_version: '0.21.0' });
+  const desk = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Electron/33.0 Safari/537.36 FabricDesktop/1.4.2';
+  assert.deepEqual(hrvstPlatform(desk), { platform: 'desktop', os: 'windows', app_version: '1.4.2' });
+  assert.deepEqual(hrvstPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1'), { platform: 'web', os: 'ios' });
+  assert.deepEqual(hrvstEvent('app.open', { ...hrvstPlatform(shell), model: 'KM4' }),
+    { name: 'app.open', props: { platform: 'android', os: 'android', app_version: '0.21.0' } }, 'device model never leaves');
 });

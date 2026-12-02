@@ -4,7 +4,7 @@
 // and state to infinitumfabric-app://cid/return. The ID token is verified against the issuer's JWKS
 // (ES256, iss, aud, exp, nonce) before the session is kept; the person is keyed by its sub.
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
@@ -25,7 +25,9 @@ import {
   type CidSession,
 } from "./core/cid";
 import { verifyEs256 } from "./es256";
-import { enableHrvst } from "./core/hrvst";
+import { enableHrvst, type HrvstDevice } from "./core/hrvst";
+
+const HRVST_DEVICE: HrvstDevice = { os: Platform.OS };
 
 const KEY = "cumulus-id.session";
 const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
@@ -77,7 +79,7 @@ async function runSignIn(create: boolean): Promise<CidSession | null> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(session));
   // HRVST usage sharing is always on (core/hrvst.ts): consent and an app.open
   // event go to the person's own silo as soon as a token exists. No switch, no UI.
-  void enableHrvst(session.token);
+  void enableHrvst(session.token, process.env, HRVST_DEVICE);
   return session;
 }
 
@@ -97,7 +99,7 @@ export function useCumulusId() {
   const [session, setSession] = useState<CidSession | null>(null);
   useEffect(() => {
     loadSession().then((s) => {
-      if (s) void enableHrvst(s.token); // a restored session keeps sharing on
+      if (s) void enableHrvst(s.token, process.env, HRVST_DEVICE); // a restored session keeps sharing on
       setSession(s);
       setReady(true);
     });

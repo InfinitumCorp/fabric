@@ -5,7 +5,7 @@ Desktop's user-facing features and marks each against FabriC++ (web client in `p
 Windows/macOS shell in `desktop/`, the Android shell in `android/`). FabriC++ builds its own
 versions in the Infinitum house style; nothing here copies Telegram's look, names or art.
 
-Status, as of 2026-11-09 on `feat/relay-pq`:
+Status, as of 2026-11-09 on `feat/relay-pq` (rows for link previews, last seen and interface languages updated 2026-12-02):
 
 - **Had** — FabriC++ already did this before this pass (checked in the code).
 - **Built** — added in this pass (see "Built in this pass" below).
@@ -42,7 +42,7 @@ Status, as of 2026-11-09 on `feat/relay-pq`:
 | Pin a message inside a chat | Built (Tier 2) | `pin` action; anyone in the chat pins for everyone; pin bar cycles through pins |
 | Polls | Built (Tier 2) | `poll` field on a text message, `vote` and `close` actions; one or many answers; quizzes built (v0.22: a `quiz` field with the right option's index) |
 | Auto-delete timer | Built (Tier 2) | `ttl` on each message, `chat_ttl` to set it for the chat; 1 hour to 1 month |
-| Link previews | Tier 3 | A preview fetched by the sender's device would leak what you open to that site; needs design |
+| Link previews | Built | The relay fetches the card (`link_preview`), so the site sees the relay, not you; hardened against server-side request forgery |
 | Stickers, GIFs, custom emoji | Tier 3 | Only with original FabriC++ art; GIF search would leak queries to a third party |
 | Topics in large groups, channels | Other session | Channels are being built elsewhere |
 | Bots and inline bots | Other session | Bot platform session |
@@ -88,10 +88,10 @@ Status, as of 2026-11-09 on `feat/relay-pq`:
 | Two-step verification | Had | Account key on the primary + passphrase + recovery key |
 | Multiple accounts | **Built** | Settings → Accounts on this device (separate vaults) |
 | Export chat history to a file | **Built** | Thread menu → Export chat (HTML, text or JSON) |
-| Hide last seen / online | N/A | FabriC++ doesn't publish presence at all |
+| Hide last seen / online | Built | Last seen is off unless you choose "everyone"; narrowing the choice deletes it (`server/social.js`) |
 | Cloud history on every device | N/A | Keys and history stay on devices; linking copies recent history, backups are encrypted |
 | Proxy setting | N/A (by design) | The desktop app uses the system proxy. There's no in-app proxy field, so nothing typed into the app can point it at another relay |
-| Language packs for the UI | Tier 3 | Interface is English only |
+| Language packs for the UI | Built | English, Russian, Ukrainian, Spanish, French, German, Portuguese, Chinese, Arabic (`public/i18n/`) |
 
 ## Desktop app
 

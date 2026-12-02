@@ -692,7 +692,7 @@ Current status and the open question about this branch versus the Matrix build o
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: built behind `FABRIC_DATA_SALES=1` (licensed buyers, noised and suppressed daily totals, every release in the ledger). Still to do: the buyer contract itself, and finer breakdowns (by country or app version) under the same budget.
 7. **Relay scale & privacy**: stronger sybil resistance than the registration work, the per-network cap on new addresses and `FABRIC_CID_REQUIRED` already give, and relays on several hosts (Postgres). Several relay processes on one host sharing one database are built (`FABRIC_PEERS`). Per-account storage caps are built: posts in large groups and channels by plan, and envelopes waiting for all of an account's devices together (`FABRIC_ACCOUNT_QUEUE_MAX_MB`).
-8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low. Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
+8. **Burner numbers, further**: live-mode billing. Built: buying pool numbers from Twilio automatically when the pool runs low (`FABRIC_BURNER_RESTOCK`, off by default, with a daily cap kept in the database), numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
 
 ## Repository layout: two client lines
 

@@ -154,6 +154,8 @@ export function openStore(file = null, { importJson = null } = {}) {
       if (!v) { v = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64url'); db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(k, v); v = db.prepare('SELECT value FROM meta WHERE key = ?').get(k).value; } // another process may have made it first
       return v;
     },
+    metaGet: (key) => db.prepare('SELECT value FROM meta WHERE key = ?').get(String(key))?.value ?? null,
+    metaSet: (key, value) => { db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(String(key), String(value)); },
     cidHandle: (key) => db.prepare('SELECT handle FROM cid_links WHERE key = ?').get(String(key))?.handle || null,
     cidOf: (handle) => db.prepare('SELECT key, linked_at AS linkedAt FROM cid_links WHERE handle = ?').get(String(handle)) || null,
     linkCid: (key, handle, at = Date.now()) => db.prepare('INSERT INTO cid_links (key, handle, linked_at) VALUES (?, ?, ?)').run(String(key), String(handle), at),

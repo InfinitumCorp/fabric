@@ -23,6 +23,12 @@
 //   FABRIC_BURNER_COOLDOWN_DAYS   how long a burned number rests before anyone else gets it (default 90)
 //   FABRIC_BURNER_CHECKOUT_URL    https page where people buy bundles (shown in the app)
 //   FABRIC_BURNER_CHECKOUT_LINKS  Stripe test-mode links per bundle (server/plus.js): `burner_checkout`
+//   FABRIC_BURNER_POOL_LOW        warn when fewer free numbers than this are left
+//   FABRIC_BURNER_POOL_ALERT_URL  https URL that gets a POST when the pool runs low
+//   FABRIC_BURNER_RESTOCK         numbers to buy from Twilio each time the pool runs low (default 0: off;
+//                                 this spends money on the Twilio account, at most 20 per restock)
+//   FABRIC_BURNER_RESTOCK_PER_DAY hard cap on numbers bought in one UTC day (default = RESTOCK, max 50)
+//   FABRIC_BURNER_RESTOCK_COUNTRY ISO country to buy local numbers in (default US)
 // Each purchased number's Voice URL is {FABRIC_PUBLIC_URL}/api/phone/incoming and its Messaging
 // URL is {FABRIC_PUBLIC_URL}/api/phone/sms (both HTTP POST).
 
@@ -60,11 +66,22 @@ export function phoneFromEnv(env = process.env) {
       checkoutUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_CHECKOUT_URL || '') ? env.FABRIC_BURNER_CHECKOUT_URL : null,
       lowWater: Math.max(0, Math.floor(Number(env.FABRIC_BURNER_POOL_LOW) || 0)),
       alertUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_POOL_ALERT_URL || '') ? env.FABRIC_BURNER_POOL_ALERT_URL : null,
+      restock: restockFromEnv(env),
     },
   };
   try { cfg.numbers = JSON.parse(env.FABRIC_PHONE_NUMBERS || '{}'); } catch { /* ignored: bad JSON */ }
   const required = ['accountSid', 'authToken', 'apiKey', 'apiSecret', 'appSid', 'publicUrl'];
   return required.every((k) => cfg[k]) ? cfg : null;
+}
+
+/** Automatic restock settings; null (off) unless FABRIC_BURNER_RESTOCK is a positive count. */
+export function restockFromEnv(env = process.env) {
+  const count = Math.min(20, Math.max(0, Math.floor(Number(env.FABRIC_BURNER_RESTOCK) || 0)));
+  if (!count) return null;
+  const perDay = Math.min(50, Math.max(1, Math.floor(Number(env.FABRIC_BURNER_RESTOCK_PER_DAY) || count)));
+  const country = String(env.FABRIC_BURNER_RESTOCK_COUNTRY || 'US').toUpperCase();
+  if (!/^[A-Z]{2}$/.test(country)) return null;
+  return { count, perDay, country };
 }
 
 // ---------- Twilio formats ----------
@@ -134,7 +151,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
-  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, lowWater: 0, alertUrl: null, ...cfg.burner };
+  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, lowWater: 0, alertUrl: null, restock: null, ...cfg.burner };
   if (burnerCfg.enabled) for (const n of burnerCfg.pool) store.addToPool(n);
 
   // Pool running low: the operator buys numbers (nothing is bought here). A warning in the log and,
@@ -144,7 +161,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   let poolAlertAt = 0;
   function poolState(now = Date.now()) {
     const st = store.poolStats(now);
-    return { ...st, lowWater: burnerCfg.lowWater, low: burnerCfg.lowWater > 0 && st.free < burnerCfg.lowWater };
+    return { ...st, lowWater: burnerCfg.lowWater, low: burnerCfg.lowWater > 0 && st.free < burnerCfg.lowWater, ...(burnerCfg.restock ? { restock: restockState(now) } : {}) };
   }
   function checkPool(now = Date.now()) {
     if (!burnerCfg.enabled || !burnerCfg.lowWater) return null;
@@ -159,7 +176,62 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         .then(() => fetchImpl(burnerCfg.alertUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(alert), signal: AbortSignal.timeout(10_000) }))
         .catch((e) => log(`[phone] pool alert not sent: ${e.message}`));
     }
+    if (burnerCfg.restock) restock(now).catch((e) => log(`[phone] restock failed: ${e.message}`));
     return alert;
+  }
+
+  // Automatic restock (FABRIC_BURNER_RESTOCK): buys local numbers from Twilio and adds them to the
+  // pool. Spends money, so it is capped per UTC day in the database (a restart can't reset it), runs
+  // one at a time, and stops at the first refusal from Twilio.
+  let restocking = null;
+  const restockDayKey = (now) => `burner_restock:${new Date(now).toISOString().slice(0, 10)}`;
+  function restockState(now = Date.now()) {
+    if (!burnerCfg.restock) return null;
+    const { count, perDay, country } = burnerCfg.restock;
+    return { count, perDay, country, boughtToday: Number(store.metaGet(restockDayKey(now)) || 0) };
+  }
+  function restock(now = Date.now()) {
+    if (!restocking) restocking = buyNumbers(now).finally(() => { restocking = null; });
+    return restocking;
+  }
+  async function buyNumbers(now) {
+    const st = restockState(now);
+    const want = Math.min(st.count, st.perDay - st.boughtToday);
+    if (want <= 0) { log(`[phone] restock skipped: ${st.boughtToday} bought today (cap ${st.perDay})`); return []; }
+    const base = `${API}/Accounts/${cfg.accountSid}`;
+    const q = new URLSearchParams({ VoiceEnabled: 'true', SmsEnabled: 'true', PageSize: String(want) });
+    const r = await fetchImpl(`${base}/AvailablePhoneNumbers/${st.country}/Local.json?${q}`, { headers: { authorization: auth }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) throw new Error(`Twilio search answered ${r.status}`);
+    const found = ((await r.json().catch(() => ({}))).available_phone_numbers || [])
+      .map((a) => String(a?.phone_number || '')).filter((n) => E164_RE.test(n)).slice(0, want);
+    const bought = [];
+    for (const number of found) {
+      const res = await fetchImpl(`${base}/IncomingPhoneNumbers.json`, {
+        method: 'POST',
+        headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          PhoneNumber: number, FriendlyName: 'FABRIC burner',
+          VoiceUrl: `${cfg.publicUrl}/api/phone/incoming`, VoiceMethod: 'POST',
+          SmsUrl: `${cfg.publicUrl}/api/phone/sms`, SmsMethod: 'POST',
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !E164_RE.test(String(out.phone_number || ''))) { log(`[phone] restock: Twilio refused ${number}: ${String(out.message || res.status).slice(0, 200)}`); break; }
+      // counted as soon as it is paid for, before anything else can fail
+      store.metaSet(restockDayKey(now), restockState(now).boughtToday + 1);
+      store.addToPool(out.phone_number);
+      bought.push(out.phone_number);
+    }
+    const pool = poolState(Date.now());
+    if (bought.length && !pool.low) poolAlertAt = 0; // refilled: the next drop warns (and restocks) again
+    log(`[phone] restock: bought ${bought.length} number(s) in ${st.country}; ${pool.free} free of ${pool.total}`);
+    if (bought.length && burnerCfg.alertUrl) {
+      const note = { event: 'burner_pool_restocked', bought: bought.length, country: st.country, free: pool.free, total: pool.total, at: Date.now() };
+      await fetchImpl(burnerCfg.alertUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(note), signal: AbortSignal.timeout(10_000) })
+        .catch((e) => log(`[phone] restock note not sent: ${e.message}`));
+    }
+    return bought;
   }
   const buckets = {
     token: new Buckets(10, 10 / 60),        // access tokens per device
@@ -510,7 +582,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     return { id, handle, size, period, expiresAt: until };
   }
 
-  return { http, ws, expire, grant, status, pushStatus, poolState, checkPool, burnersEnabled: burnerCfg.enabled };
+  return { http, ws, expire, grant, status, pushStatus, poolState, checkPool, restock, restockState, burnersEnabled: burnerCfg.enabled };
 }
 
 /**

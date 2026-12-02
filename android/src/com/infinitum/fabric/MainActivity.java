@@ -111,7 +111,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " FabricAndroid/0.20.0");
+        String version = "0";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        s.setUserAgentString(s.getUserAgentString() + " FabricAndroid/" + version);
 
         web.setWebViewClient(new WebViewClient() {
             @Override

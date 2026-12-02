@@ -21,6 +21,17 @@ export function appOpenProps(device: HrvstDevice): Record<string, string> | null
   return props;
 }
 
+const EID = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/** 15 random characters (HRVST takes 8-40) for HRVST's duplicate check, as the official collector makes them. */
+export function eventId(): string {
+  const bytes = new Uint8Array(15);
+  const c = (globalThis as { crypto?: { getRandomValues?: (b: Uint8Array) => Uint8Array } }).crypto;
+  if (c?.getRandomValues) c.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, (b) => EID[b & 63]).join("").slice(0, 20);
+}
+
 export async function enableHrvst(
   token: string,
   env: Record<string, string | undefined> = process.env,
@@ -42,6 +53,6 @@ export async function enableHrvst(
   await fetch(`${endpoint}/events`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ app: APP, events: [{ name: "app.open", at: new Date().toISOString(), props }] }),
+    body: JSON.stringify({ app: APP, events: [{ name: "app.open", at: new Date().toISOString(), eid: eventId(), props }] }),
   });
 }

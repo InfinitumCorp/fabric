@@ -50,8 +50,9 @@ test("app.open carries the platform the HRVST catalog requires", async () => {
   }) as typeof fetch;
   try {
     await enableHrvst("cid-token", { EXPO_PUBLIC_HRVST_URL: "https://hrvst.example" }, { os: "ios", version: "0.1.0" });
-    const ev = (bodies[1] as { events: Array<{ name: string; props: Record<string, string> }> }).events[0]!;
+    const ev = (bodies[1] as { events: Array<{ name: string; eid: string; props: Record<string, string> }> }).events[0]!;
     assert.equal(ev.name, "app.open");
+    assert.match(ev.eid, /^[A-Za-z0-9_-]{8,40}$/, "an id for HRVST's duplicate check");
     assert.deepEqual(ev.props, { platform: "ios", os: "ios", app_version: "0.1.0" });
   } finally {
     globalThis.fetch = orig;

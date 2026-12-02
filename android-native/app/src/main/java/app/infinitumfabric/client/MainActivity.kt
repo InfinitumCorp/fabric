@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
+import app.infinitumfabric.client.data.HrvstExits
 import app.infinitumfabric.client.data.PrefsSessionStore
 import app.infinitumfabric.client.domain.GeoLists
 import app.infinitumfabric.client.domain.GeoRoutingSettings
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
             store = PrefsSessionStore(applicationContext),
             geoSettings = GeoRoutingSettings(SharedPrefsStore(getSharedPreferences("fabric_settings", MODE_PRIVATE))),
             geoLoader = { GeoLists.loadDirectory(geoDir) },
+            pastExits = { HrvstExits.pending(applicationContext, BuildConfig.VERSION_NAME) },
         )
     }
 

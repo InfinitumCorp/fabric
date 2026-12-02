@@ -6,6 +6,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -116,7 +117,19 @@ class HrvstUsage(
             mapOf("platform" to "android", "os" to "android", "app_version" to version)
 
         /** Properties an event must carry, or it is not sent. */
-        private val REQUIRED: Map<String, List<String>> = mapOf("app.open" to listOf("platform"))
+        private val REQUIRED: Map<String, List<String>> = mapOf("app.open" to listOf("platform"), "error.app" to listOf("kind"))
+
+        private val random = SecureRandom()
+        private const val EID = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+        /**
+         * 15 random characters, as the official collector makes them, so HRVST stores a batch sent
+         * twice (a retry after a lost reply) once. Not tied to the person or the device.
+         */
+        fun eventId(): String {
+            val bytes = ByteArray(15).also { random.nextBytes(it) }
+            return String(CharArray(bytes.size) { EID[bytes[it].toInt() and 63] })
+        }
 
         /** The events this app records and the property each may carry. */
         val EVENTS: Map<String, Map<String, (Any) -> Boolean>> = mapOf(
@@ -128,12 +141,18 @@ class HrvstUsage(
             "tab.open" to mapOf("tab" to { v: Any -> v is String && TAB.matches(v) }),
             "message.send" to mapOf("kind" to { v: Any -> v is String && KIND.matches(v) }),
             "call.start" to mapOf("video" to { v: Any -> v is Boolean }),
+            // A crash or ANR of an earlier run (HrvstExits): its kind only, never a stack or message.
+            "error.app" to mapOf(
+                "kind" to { v: Any -> v == "crash" || v == "anr" },
+                "fatal" to { v: Any -> v is Boolean },
+                "app_version" to { v: Any -> v is String && VERSION.matches(v) },
+            ),
         )
 
         /** The event as sent, or null when [name] is not listed. Unlisted or bad values are dropped. */
         fun event(name: String, props: Map<String, Any> = emptyMap()): JSONObject? {
             val spec = EVENTS[name] ?: return null
-            val out = JSONObject().put("name", name)
+            val out = JSONObject().put("name", name).put("eid", eventId())
             val kept = JSONObject()
             for ((key, ok) in spec) props[key]?.takeIf(ok)?.let { kept.put(key, it) }
             if (REQUIRED[name].orEmpty().any { !kept.has(it) }) return null

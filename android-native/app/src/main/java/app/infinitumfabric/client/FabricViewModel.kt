@@ -74,6 +74,8 @@ class FabricViewModel(
     private val geoSettings: GeoRoutingSettings = GeoRoutingSettings(MemoryKeyValue()),
     private val geoLoader: () -> GeoLists? = { null },
     private val geoEnv: () -> String? = { System.getenv("INFINITUM_GEO_ENABLED") },
+    /** `error.app` props for crashes and ANRs of earlier runs not yet reported (HrvstExits). */
+    private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
 ) : ViewModel() {
     private val geoHook = GeoHook(geoSettings, geoEnv, geoLoader)
     var screen by mutableStateOf<Screen>(Screen.SignIn)
@@ -365,12 +367,20 @@ class FabricViewModel(
     private fun liveToken(): String? = store.loadSession()?.takeIf { it.isLive() }?.token
 
     /** HRVST usage. Failures stay off the screen. */
-    private fun reportHrvst(token: String) = trackHrvst("app.open", HrvstUsage.appOpen(BuildConfig.VERSION_NAME), token)
+    private fun reportHrvst(token: String) {
+        val usage = hrvstFor(baseUrl)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { usage.track(token, "app.open", HrvstUsage.appOpen(BuildConfig.VERSION_NAME)) }
+            val exits = runCatching { pastExits() }.getOrDefault(emptyList())
+            exits.forEach { runCatching { usage.track(token, "error.app", it) } }
+        }
+    }
+
+    private fun hrvstFor(url: String): HrvstUsage = hrvst?.takeIf { it.relay == url } ?: HrvstUsage(url).also { hrvst = it }
 
     private fun trackHrvst(name: String, props: Map<String, Any>, token: String? = liveToken()) {
         if (token == null) return
-        val url = baseUrl
-        val usage = hrvst?.takeIf { it.relay == url } ?: HrvstUsage(url).also { hrvst = it }
+        val usage = hrvstFor(baseUrl)
         viewModelScope.launch(Dispatchers.IO) { runCatching { usage.track(token, name, props) } }
     }
 
@@ -472,8 +482,9 @@ class FabricViewModelFactory(
     private val store: SessionStore,
     private val geoSettings: GeoRoutingSettings = GeoRoutingSettings(MemoryKeyValue()),
     private val geoLoader: () -> GeoLists? = { null },
+    private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader) as T
+        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader, pastExits = pastExits) as T
 }

@@ -71,6 +71,7 @@ test('nothing is sent before sign-in; after it, the record is created and events
   assert.ok(sent.find((e) => e.name === 'app.open').props.platform, 'app.open carries the platform HRVST requires');
   assert.ok(names.includes('message.send'));
   assert.ok(names.includes('tab.open'), 'queued before sign-in, sent after');
+  for (const e of sent) assert.match(e.eid, /^[A-Za-z0-9_-]{8,40}$/, 'each event has an id for the HRVST duplicate check');
   for (const e of sent) {
     for (const v of Object.values(e.props || {})) assert.ok(typeof v === 'boolean' || /^[a-z]+$|^\d+(\.\d+)*$/.test(v), `coarse value only: ${v}`);
   }

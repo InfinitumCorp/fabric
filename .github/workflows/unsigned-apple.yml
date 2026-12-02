@@ -4,7 +4,9 @@
 name: Unsigned Apple builds
 
 on:
+  # macOS runners are the slowest and costliest: only when the Apple builds could change
   pull_request:
+    paths: ["desktop/**", "app/**", ".github/workflows/unsigned-apple.yml"]
   workflow_dispatch:
 
 concurrency:

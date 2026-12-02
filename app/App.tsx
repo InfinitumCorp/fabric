@@ -6,7 +6,7 @@ import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
 import { Billing, BILLING_HIDDEN } from "./src/Billing";
 import { enableHrvst } from "./src/core/hrvst";
-import { FabricAdBanner } from "./src/Ads";
+import { FabricAdBanner, resetAds } from "./src/Ads";
 
 export default function App() {
   const cid = useCumulusId();
@@ -27,7 +27,7 @@ export default function App() {
               <Text style={styles.whoText} numberOfLines={1}>
                 Signed in with Cumulus ID as {displayName(cid.session.profile)}
               </Text>
-              <Pressable accessibilityRole="button" onPress={cid.signOut}>
+              <Pressable accessibilityRole="button" onPress={() => { resetAds(); void cid.signOut(); }}>
                 <Text style={styles.link}>Sign out</Text>
               </Pressable>
             </View>

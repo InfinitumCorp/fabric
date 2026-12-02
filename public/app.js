@@ -24,7 +24,7 @@ import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
 import { mountSpaces } from '/spaces.js';
-import { mountHrvst, hrvstSignedIn } from '/hrvst-boot.js';
+import { mountHrvst, hrvstSignedIn, trackUsage } from '/hrvst-boot.js';
 import { installParity } from '/parity.js';
 import { mayRevealPresence } from '/shared/parity.js';
 import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
@@ -718,6 +718,7 @@ async function sendText(text, tr = null, extra = null, to = active) {
   const msg = { id, from: db.handle, text, ts, status: registered ? 'sending' : 'offline', out, ...(tr ? { sentTr: tr } : {}), ...extrasOf(wire), ...waExtrasOf(wire), ...(media ? { media } : {}) };
   if (msg.once) delete msg.media.data; // the sender doesn't keep a view-once photo either
   if (!out.some((e) => e.to !== db.handle)) { msg.status = 'failed: ' + (skipped[0] || 'no devices'); delete msg.out; }
+  else trackUsage('message.send', { kind: wire.poll ? 'poll' : wire.loc ? 'location' : wire.sticker ? 'sticker' : media ? (media.type === 'audio' ? 'voice' : 'file') : 'text', group: Boolean(g) });
   (db.threads[to] ??= []).push(msg);
   if (prefsOf()[to]?.archived && !prefsOf()[to]?.muted) delete prefsOf()[to].archived; // sending brings a chat back
   if (to === active) { renderMessages(); renderPqBadge(); }
@@ -1594,6 +1595,7 @@ async function translateEntry(peer, m, { allowDownload = false, onProgress } = {
   if (m.trSkip === textHash(text) && !allowDownload) return;
   try {
     const r = await ai.translate(text, { allowDownload, onProgress });
+    trackUsage('translate.run', { auto: !allowDownload });
     if (!stillCurrent(m, text) || m.tr) return; // edited or deleted while the model ran
     if (!r) { m.trSkip = textHash(text); persist(); return; }
     if (r.needsDownload) { aiNeeds = { peer, from: r.from, mb: ai.translationMb?.(r.from) }; if (peer === active) renderTranslateToggle(); return; }
@@ -1961,6 +1963,7 @@ const VIEWS = ['chats', 'calls', 'phone', 'settings', 'earn', 'security', 'space
 const SUBVIEWS = { earn: 'settings', security: 'settings', spaces: 'chats', plus: 'settings' }; // opened from Settings; back returns there
 let currentTab = 'chats';
 function switchTab(name) {
+  if (currentTab !== name) trackUsage('tab.open', { tab: name });
   currentTab = name;
   const navTab = SUBVIEWS[name] || name;
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === navTab);

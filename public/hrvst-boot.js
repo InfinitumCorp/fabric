@@ -1,6 +1,9 @@
-// Starts the official HRVST collector on launch. There is no switch: once a Cumulus ID
-// token is on this device, enable() records consent and track() sends. The collector
-// file itself is unchanged (public/hrvst-usage.js).
+// Starts the official HRVST collector on launch (public/hrvst-usage.js, a byte-for-byte copy of
+// InfinitumCorp/hrvst src/collector/hrvst-usage.js). Collection is built in: once a Cumulus ID
+// token is on this device, init() creates the collection record and track() sends.
+//
+// Only coarse feature names leave the page (see USAGE_EVENTS): never message text, file names,
+// handles, chat or space ids, numbers or keys. Props are small enums or booleans.
 
 const TOKEN_KEY = 'fabric-cid-token';
 
@@ -16,6 +19,33 @@ function writeToken(token) {
 }
 
 let usage = null;
+
+/** The only events FabriC++ sends, and the only values each prop may take. */
+export const USAGE_EVENTS = {
+  'app.open': {},
+  'tab.open': { tab: /^[a-z]{2,16}$/ },
+  'message.send': { kind: /^(text|file|voice|sticker|poll|location)$/, group: 'boolean' },
+  'translate.run': { auto: 'boolean' },
+};
+
+/** Keep only listed events and props whose values match; anything else is dropped here. */
+export function usageEvent(name, props) {
+  const spec = Object.hasOwn(USAGE_EVENTS, name) ? USAGE_EVENTS[name] : null;
+  if (!spec) return null;
+  const out = {};
+  for (const [k, rule] of Object.entries(spec)) {
+    const v = props?.[k];
+    if (rule === 'boolean' ? typeof v === 'boolean' : typeof v === 'string' && rule.test(v)) out[k] = v;
+  }
+  return { name, props: Object.keys(out).length ? out : undefined };
+}
+
+/** Record one coarse action. A no-op until HRVST is configured on the relay. */
+export function trackUsage(name, props) {
+  const e = usageEvent(name, props);
+  if (!e || !usage) return;
+  try { usage.track(e.name, e.props); } catch { /* never break the app */ }
+}
 let arming = null;
 
 async function arm() {

@@ -3,6 +3,8 @@ package app.infinitumfabric.client
 import app.infinitumfabric.client.ads.AdUnits
 import app.infinitumfabric.client.ads.InterstitialPacer
 import app.infinitumfabric.client.ads.TestAdUnits
+import app.infinitumfabric.client.ads.adFree
+import app.infinitumfabric.client.data.BillingEntitlement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,5 +50,16 @@ class InterstitialPacerTest {
         }
         assertFalse(AdUnits.usable(""))
         assertFalse(AdUnits.usable("ca-app-pub-3940256099942544~3347511713")) // an app id is not a unit
+    }
+
+    @Test
+    fun paidPlansSeeNoAds() {
+        assertFalse(adFree(null))
+        assertTrue(adFree(BillingEntitlement("fabric_personal", "active", 1)))
+        assertTrue(adFree(BillingEntitlement("fabric_business", "trialing", 5)))
+        assertTrue(adFree(BillingEntitlement("fabric_personal", "past_due", 1)))
+        assertFalse(adFree(BillingEntitlement("fabric_personal", "canceled", 1)))
+        assertFalse(adFree(BillingEntitlement("fabric_free", "active", 1)))
+        assertFalse(adFree(BillingEntitlement("veil_plus", "active", 1)))
     }
 }

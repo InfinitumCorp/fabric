@@ -1,6 +1,7 @@
 package app.infinitumfabric.client.ui
 
 import androidx.activity.compose.BackHandler
+import app.infinitumfabric.client.ads.adFree
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -357,7 +358,7 @@ private fun Feed(model: FabricViewModel, title: String, body: String) {
     NavRow(model)
     Text(title, style = MaterialTheme.typography.titleMedium)
     Text(body, style = MaterialTheme.typography.bodySmall)
-    FabricAdBanner()
+    if (!adFree(model.entitlement)) FabricAdBanner()
 }
 
 @Composable

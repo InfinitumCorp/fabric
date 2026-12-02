@@ -229,7 +229,8 @@ class FabricViewModel(
             }
             Screen.Data -> loadData()
             Screen.Settings -> loadSettings()
-            Screen.Status, Screen.Channels -> Unit
+            // ad surfaces: a paid plan hides the banner, so read it fresh
+            Screen.Status, Screen.Channels -> if (billingEnabled) refreshEntitlement()
             else -> Unit
         }
     }

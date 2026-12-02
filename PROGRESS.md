@@ -71,6 +71,12 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - `app.open` on both Android apps also carries `build` (versionCode) and `install_source` (`store` for Google Play, RuStore, AppGallery, Galaxy Store, GetApps and Amazon; `sideload`; or `unknown`), as HRVST's own Android app now sends; the shell hands them to the page through `FabricShell.installInfo()`.
 - Android shell 0.22.0 (versionCode 25). Lint, unit tests, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) builds; installed over 0.21.0 on the TECNO KM4, launched, Back checked, no crash. android-native: lint, unit tests and debug build.
 
+## HRVST device queue in android-native (feat/fabric-android-8h-claude-build, 2026-12-02, latest round)
+
+- android-native `HrvstUsage` now keeps unsent events on the device as the official collector does (`hrvst-usage.js`, `owner` + `storage`): at most 100, none older than 7 days, original `eid`s kept, saved before each send. They are stored with a 64-bit hash of the Cumulus ID `sub` (`HrvstUsage.ownerOf`, same value the web client's `hrvstOwner()` gives; the ID itself is never saved) and sent only when that same person signs in again, otherwise dropped. A token without a `sub` keeps nothing. Sign-out and `clear()` empty it. Storage is the app's private `hrvst_usage` preferences.
+- Tests (`HrvstUsageTest`): owner hash never contains the ID and matches the web client's values; unsent events survive a restart for the same person only; another person's and over-age events are dropped; `clear()` empties the store; no-`sub` token keeps nothing.
+- Still off until the relay's `FABRIC_HRVST_URL` names the HRVST server; no host is invented. Checked: android-native lint, unit tests, debug build.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

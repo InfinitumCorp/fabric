@@ -25,7 +25,40 @@ class HrvstUsage(
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS).build(),
     /** Tests point this at a plain-http mock server. */
     private val requireHttps: Boolean = true,
+    /**
+     * Where unsent events wait across app restarts, as the official collector keeps them in
+     * localStorage: `{ owner, events }`, at most [MAX_WAITING], none older than 7 days, sent only
+     * when the same person is signed in again. Null keeps them in memory only.
+     */
+    private val store: QueueStore? = null,
+    private val now: () -> Instant = Instant::now,
 ) {
+    /** One saved string; null removes it. */
+    interface QueueStore {
+        fun load(): String?
+        fun save(value: String?)
+    }
+
+    /** Events an earlier run left for [restoredOwner], until someone signs in. */
+    private var restored: List<JSONObject> = emptyList()
+    private var restoredOwner: String? = null
+
+    init {
+        runCatching {
+            val saved = store?.load()?.let(::JSONObject)
+            val owner = saved?.optString("owner").orEmpty()
+            val events = saved?.optJSONArray("events")
+            if (owner.isNotEmpty() && events != null) {
+                val oldest = now().minusSeconds(KEEP_SECONDS)
+                restored = (0 until events.length()).mapNotNull { events.optJSONObject(it) }
+                    .filter { e -> EVENTS.containsKey(e.optString("name")) && runCatching { Instant.parse(e.optString("at")) >= oldest }.getOrDefault(false) }
+                    .takeLast(MAX_WAITING)
+                if (restored.isNotEmpty()) restoredOwner = owner
+            }
+        }
+        if (restoredOwner == null) runCatching { store?.save(null) }
+    }
+
     private val base = relay.trimEnd('/')
     private val json = "application/json".toMediaType()
     private var config: Pair<String, String>? = null // endpoint, app
@@ -51,11 +84,13 @@ class HrvstUsage(
         if (waitingFor != token) {
             waiting.clear() // never send one person's actions under another's token
             waitingFor = token
+            adoptRestored(ownerOf(token))
         }
-        event.put("at", Instant.now().toString())
+        event.put("at", now().toString())
         val (endpoint, app) = config ?: loadConfig() ?: return false
         waiting.addLast(event)
         while (waiting.size > MAX_WAITING) waiting.removeFirst()
+        persist(ownerOf(token)) // saved before sending: a run killed mid-send still has them
         if (recordFor != token) {
             if (post(endpoint, "/consents", token, JSONObject().put("app", app)) != 0) return false
             recordFor = token
@@ -63,9 +98,28 @@ class HrvstUsage(
         val batch = JSONArray()
         waiting.forEach { batch.put(it) }
         return when (post(endpoint, "/events", token, JSONObject().put("app", app).put("events", batch))) {
-            0 -> { waiting.clear(); true }
-            400, 413 -> { waiting.clear(); false }
+            0 -> { waiting.clear(); persist(null); true }
+            400, 413 -> { waiting.clear(); persist(null); false }
             else -> false
+        }
+    }
+
+    /** The earlier run's events join the queue when they are this person's; otherwise they go. */
+    private fun adoptRestored(owner: String?) {
+        if (restoredOwner == null) return
+        if (owner != null && owner == restoredOwner) {
+            restored.reversed().forEach { waiting.addFirst(it) }
+            while (waiting.size > MAX_WAITING) waiting.removeFirst()
+        }
+        restored = emptyList()
+        restoredOwner = null
+    }
+
+    private fun persist(owner: String?) {
+        val s = store ?: return
+        runCatching {
+            if (owner == null || waiting.isEmpty()) s.save(null)
+            else s.save(JSONObject().put("owner", owner).put("events", JSONArray().apply { waiting.forEach { put(it) } }).toString())
         }
     }
 
@@ -75,6 +129,9 @@ class HrvstUsage(
         waiting.clear()
         waitingFor = null
         recordFor = null
+        restored = emptyList()
+        restoredOwner = null
+        runCatching { store?.save(null) }
     }
 
     private fun loadConfig(): Pair<String, String>? {
@@ -105,6 +162,27 @@ class HrvstUsage(
 
     companion object {
         const val MAX_WAITING = 100
+        private const val KEEP_SECONDS = 7L * 24 * 60 * 60
+
+        /**
+         * Who a Cumulus ID token belongs to, as a 64-bit hash of its `sub` claim, or null for a
+         * token without one (then nothing is kept on the device). The ID itself is never saved.
+         */
+        fun ownerOf(token: String): String? {
+            val part = token.split('.').getOrNull(1) ?: return null
+            val sub = runCatching {
+                JSONObject(String(java.util.Base64.getUrlDecoder().decode(part.trimEnd('=')), Charsets.UTF_8)).optString("sub")
+            }.getOrNull()
+            if (sub.isNullOrEmpty()) return null
+            // Over the UTF-8 bytes, as the web client hashes the string atob() gives it.
+            val bytes = sub.toByteArray(Charsets.UTF_8)
+            fun fnv(seed: Int): String {
+                var h = seed
+                for (b in bytes) { h = h xor (b.toInt() and 0xff); h *= 0x01000193 }
+                return "%08x".format(h)
+            }
+            return "o" + fnv(0x811c9dc5.toInt()) + fnv(0x01234567)
+        }
         private val TAB = Regex("^[a-z][a-z0-9_-]{0,23}$")
         private val KIND = Regex("^(text|photo|video|file|voice|sticker)$")
         private val VERSION = Regex("""^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$""")

@@ -136,4 +136,90 @@ class HrvstUsageTest {
         u.clear()
         assertEquals(0, u.pending)
     }
+
+    private class MemStore(var value: String? = null) : HrvstUsage.QueueStore {
+        override fun load() = value
+        override fun save(value: String?) { this.value = value }
+    }
+
+    private fun jwt(sub: String?) = "h." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+        (if (sub == null) "{}" else JSONObject().put("sub", sub).toString()).toByteArray()) + ".s"
+
+    @Test
+    fun ownerIsAHashOfTheSubjectNeverTheId() {
+        val a = HrvstUsage.ownerOf(jwt("cid_alice_123"))!!
+        assertTrue(Regex("^o[0-9a-f]{16}$").matches(a))
+        assertEquals(a, HrvstUsage.ownerOf(jwt("cid_alice_123")))
+        assertFalse(a == HrvstUsage.ownerOf(jwt("cid_bob_456")))
+        assertFalse(a.contains("alice"))
+        assertNull(HrvstUsage.ownerOf("opaque"))
+        assertNull(HrvstUsage.ownerOf(jwt(null)))
+    }
+
+    @Test
+    fun ownerMatchesTheWebClientsHash() {
+        // Values from public/hrvst-boot.js hrvstOwner(), so both clients key the queue alike.
+        assertEquals("o6170a52b0025aec1", HrvstUsage.ownerOf(jwt("cid_alice_123")))
+        assertEquals("o03de63afa9c99421", HrvstUsage.ownerOf(jwt("Ünïcødé-用户")))
+    }
+
+    @Test
+    fun unsentEventsSurviveARestartForTheSamePersonOnly() {
+        val disk = MemStore()
+        val alice = jwt("cid_alice")
+        eventsStatus = 503
+        val first = HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk)
+        first.track(alice, "tab.open", mapOf("tab" to "chats"))
+        assertTrue(disk.value!!.contains(HrvstUsage.ownerOf(alice)!!))
+        assertFalse(disk.value!!.contains("cid_alice"))
+
+        // Next launch, same person: the saved event goes first, with its original id.
+        eventsStatus = 200
+        val savedEid = JSONObject(disk.value!!).getJSONArray("events").getJSONObject(0).getString("eid")
+        val second = HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk)
+        assertTrue(second.track(alice, "app.open", OPEN))
+        val last = JSONObject(seen.last { it.path == "/v1/usage/events" }.body.readUtf8()).getJSONArray("events")
+        assertEquals(listOf("tab.open", "app.open"), (0 until last.length()).map { last.getJSONObject(it).getString("name") })
+        assertEquals(savedEid, last.getJSONObject(0).getString("eid"))
+        assertNull(disk.value)
+    }
+
+    @Test
+    fun anotherPersonsSavedEventsAreDropped() {
+        val disk = MemStore()
+        eventsStatus = 503
+        HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk).track(jwt("cid_alice"), "tab.open", mapOf("tab" to "chats"))
+        eventsStatus = 200
+        val bob = HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk)
+        assertTrue(bob.track(jwt("cid_bob"), "app.open", OPEN))
+        val last = JSONObject(seen.last { it.path == "/v1/usage/events" }.body.readUtf8()).getJSONArray("events")
+        assertEquals(1, last.length())
+        assertEquals("app.open", last.getJSONObject(0).getString("name"))
+    }
+
+    @Test
+    fun oldOrForeignSavedEventsAreDroppedAndClearEmptiesTheStore() {
+        val old = java.time.Instant.now().minusSeconds(8L * 24 * 3600).toString()
+        val owner = HrvstUsage.ownerOf(jwt("cid_alice"))
+        val disk = MemStore(JSONObject().put("owner", owner).put("events", org.json.JSONArray()
+            .put(JSONObject().put("name", "tab.open").put("at", old).put("eid", "x"))
+            .put(JSONObject().put("name", "message.read").put("at", java.time.Instant.now().toString()).put("eid", "y"))).toString())
+        HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk)
+        assertNull(disk.value)
+
+        eventsStatus = 503
+        val u = HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk)
+        u.track(jwt("cid_alice"), "tab.open", mapOf("tab" to "chats"))
+        assertTrue(disk.value != null)
+        u.clear()
+        assertNull(disk.value)
+    }
+
+    @Test
+    fun tokenWithoutSubjectKeepsNothingOnTheDevice() {
+        val disk = MemStore()
+        eventsStatus = 503
+        HrvstUsage(server.url("/").toString(), requireHttps = false, store = disk).track("opaque", "tab.open", mapOf("tab" to "chats"))
+        assertNull(disk.value)
+    }
 }

@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
             geoLoader = { GeoLists.loadDirectory(geoDir) },
             pastExits = { HrvstExits.pending(applicationContext, BuildConfig.VERSION_NAME) },
             installSource = { HrvstUsage.installSourceOf(installer()) },
+            hrvstQueue = HrvstQueuePrefs(getSharedPreferences("hrvst_usage", MODE_PRIVATE)),
         )
     }
 
@@ -121,5 +122,13 @@ class MainActivity : ComponentActivity() {
                 model.reportNoBrowser()
             }
         }
+    }
+}
+
+/** The HRVST queue in this app's private preferences (excluded from backup with the rest of the app's data). */
+private class HrvstQueuePrefs(private val prefs: android.content.SharedPreferences) : HrvstUsage.QueueStore {
+    override fun load(): String? = prefs.getString("q", null)
+    override fun save(value: String?) {
+        prefs.edit().apply { if (value == null) remove("q") else putString("q", value) }.apply()
     }
 }

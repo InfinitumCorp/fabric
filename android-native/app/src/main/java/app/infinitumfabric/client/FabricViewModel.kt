@@ -78,6 +78,8 @@ class FabricViewModel(
     private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
     /** How this app was installed, as HRVST's `install_source` (store, sideload, unknown). */
     private val installSource: () -> String? = { null },
+    /** Where unsent HRVST events wait across restarts (bound to the signed-in person); null: memory only. */
+    private val hrvstQueue: HrvstUsage.QueueStore? = null,
 ) : ViewModel() {
     private val geoHook = GeoHook(geoSettings, geoEnv, geoLoader)
     var screen by mutableStateOf<Screen>(Screen.SignIn)
@@ -382,7 +384,7 @@ class FabricViewModel(
         }
     }
 
-    private fun hrvstFor(url: String): HrvstUsage = hrvst?.takeIf { it.relay == url } ?: HrvstUsage(url).also { hrvst = it }
+    private fun hrvstFor(url: String): HrvstUsage = hrvst?.takeIf { it.relay == url } ?: HrvstUsage(url, store = hrvstQueue).also { hrvst = it }
 
     private fun trackHrvst(name: String, props: Map<String, Any>, token: String? = liveToken()) {
         if (token == null) return
@@ -490,8 +492,9 @@ class FabricViewModelFactory(
     private val geoLoader: () -> GeoLists? = { null },
     private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
     private val installSource: () -> String? = { null },
+    private val hrvstQueue: HrvstUsage.QueueStore? = null,
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader, pastExits = pastExits, installSource = installSource) as T
+        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader, pastExits = pastExits, installSource = installSource, hrvstQueue = hrvstQueue) as T
 }

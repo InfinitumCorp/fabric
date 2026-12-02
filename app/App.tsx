@@ -33,7 +33,7 @@ export default function App() {
             </View>
             {BILLING_HIDDEN ? null : <Billing token={cid.session.token} />}
             <FirmSuite />
-            <FabricAdBanner />
+            <FabricAdBanner token={cid.session.token} />
           </>
         ) : (
           <CumulusIdSignIn onSignedIn={cid.setSession} />

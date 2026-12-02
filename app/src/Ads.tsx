@@ -10,7 +10,8 @@ import mobileAds, {
   BannerAdSize,
   InterstitialAd,
 } from "react-native-google-mobile-ads";
-import { adUnits, adsEnabled, createPacer } from "./core/ads";
+import { adFree, adUnits, adsEnabled, createPacer } from "./core/ads";
+import { createRevenueClient, revenueUrl } from "./core/revenue";
 
 const ENABLED = adsEnabled(process.env as Record<string, string | undefined>) && (Platform.OS === "ios" || Platform.OS === "android");
 const UNITS = adUnits(Platform.OS === "ios" ? "ios" : "android", process.env as Record<string, string | undefined>);
@@ -31,16 +32,20 @@ export function adsReady(): Promise<{ ok: boolean; npa: boolean }> {
   return consent;
 }
 
-/** Banner for an ad surface. Takes no space until an ad has loaded. */
-export function FabricAdBanner() {
+/** Banner for an ad surface. Takes no space until an ad has loaded; none on a paid plan. */
+export function FabricAdBanner({ token }: { token: string }) {
   const [state, setState] = useState<{ ok: boolean; npa: boolean } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    adsReady().then((r) => live && setState(r));
+    const client = createRevenueClient({ baseUrl: revenueUrl(process.env.EXPO_PUBLIC_REVENUE_URL), token: async () => token, fetch, paymentsEnabled: false });
+    // no FABRIC entitlement (or the API unreachable) means the free plan
+    client.fabricPlan().catch(() => null)
+      .then((plan) => (adFree(plan) ? { ok: false, npa: true } : adsReady()))
+      .then((r) => live && setState(r));
     return () => { live = false; };
-  }, []);
+  }, [token]);
   if (!state?.ok || failed) return null;
   return (
     <View style={loaded ? styles.slot : styles.hidden}>

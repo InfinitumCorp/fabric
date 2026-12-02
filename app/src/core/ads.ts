@@ -69,3 +69,10 @@ export function createPacer(opts: { now?: () => number; firstAfterMs?: number; m
     },
   };
 }
+
+/** Paid FabriC++ plans see no ads (as Plus never sees a sponsored post on the web client). */
+export function adFree(plan: { plan: string; status: string } | null | undefined): boolean {
+  if (!plan) return false;
+  const paid = plan.plan.startsWith("fabric_") && plan.plan !== "fabric_free";
+  return paid && ["active", "trialing", "past_due"].includes(plan.status.toLowerCase());
+}

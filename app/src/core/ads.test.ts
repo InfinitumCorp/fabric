@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TEST_ADMOB, adUnits, adsEnabled, createPacer, isTestUnit } from "./ads.ts";
+import { TEST_ADMOB, adFree, adUnits, adsEnabled, createPacer, isTestUnit } from "./ads.ts";
 
 test("ads: Google TEST units unless a well-formed unit is configured", () => {
   assert.deepEqual(adUnits("ios", {}), { ...pickUnits("ios"), test: true });
@@ -41,3 +41,12 @@ test("ads: interstitials wait, are spaced and capped per session", () => {
 function pickUnits(p: "ios" | "android") {
   return { banner: TEST_ADMOB[p].banner, interstitial: TEST_ADMOB[p].interstitial };
 }
+
+test("ads: paid FabriC++ plans see none", () => {
+  assert.equal(adFree(null), false);
+  assert.equal(adFree({ plan: "fabric_personal", status: "active" }), true);
+  assert.equal(adFree({ plan: "fabric_business", status: "TRIALING" }), true);
+  assert.equal(adFree({ plan: "fabric_personal", status: "canceled" }), false);
+  assert.equal(adFree({ plan: "fabric_free", status: "active" }), false);
+  assert.equal(adFree({ plan: "veil_plus", status: "active" }), false);
+});

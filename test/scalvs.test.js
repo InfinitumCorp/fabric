@@ -310,3 +310,60 @@ test('open-model files: missing ones are fetched, a cut-off download resumes wit
   assert.deepEqual(ranges, [null, 'bytes=4000-']);
   assert.equal(await ensureModelFiles({ dir, source, model: 'org/m' }), 0, 'nothing fetched twice');
 });
+
+test('open-model files are pinned: the pinned commit, and nothing kept or loaded that does not match', async (t) => {
+  const { localPins, LOCAL_FILES } = await import('../server/scalvs-local.js');
+  const { createHash } = await import('node:crypto');
+  const REV = 'a'.repeat(40);
+  const content = Object.fromEntries(LOCAL_FILES.map((f) => [f, Buffer.from(`contents of ${f}`)]));
+  const urls = [];
+  let evil = false;
+  const server = http.createServer((req, res) => {
+    urls.push(req.url);
+    const file = req.url.split(`/resolve/${REV}/`)[1];
+    const body = file && content[file] ? (evil ? Buffer.from('tampered!') : content[file]) : null;
+    if (!body) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-length': body.length });
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-pins-'));
+  t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const source = `http://127.0.0.1:${server.address().port}`;
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const pins = new Map(LOCAL_FILES.map((f) => [f, { sha256: sha(content[f]), size: content[f].length, revision: REV }]));
+  const model = 'org/m';
+  const dest = (f) => path.join(dir, model, f);
+
+  // the source serves something else: refused, nothing kept
+  evil = true;
+  await assert.rejects(ensureModelFiles({ dir, source, model, pins, tries: 1 }), /does not match its pinned SHA-256/);
+  assert.equal(fs.existsSync(dest('config.json')), false);
+  assert.equal(fs.existsSync(`${dest('config.json')}.part`), false);
+
+  evil = false;
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), LOCAL_FILES.length);
+  assert.ok(urls.every((u) => u.includes(`/resolve/${REV}/`)), 'always the pinned commit');
+  urls.length = 0;
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), 0, 'matching files are not fetched again');
+  assert.deepEqual(urls, []);
+
+  // a file changed on disk is fetched again before the model is loaded
+  fs.writeFileSync(dest('tokenizer.json'), 'changed');
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), 1);
+  assert.deepEqual(fs.readFileSync(dest('tokenizer.json')), content['tokenizer.json']);
+
+  // a file pins don't cover is refused rather than fetched unchecked
+  await assert.rejects(ensureModelFiles({ dir, source, model, pins, files: ['other.json'] }), /no pin/);
+
+  // the real pins: every file at one commit, the shared ones the same as the browser's
+  const real = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8'));
+  const lp = localPins(real);
+  const qwen = real.models['onnx-community/Qwen2.5-0.5B-Instruct'];
+  assert.deepEqual([...lp.keys()], LOCAL_FILES);
+  for (const [f, p] of lp) {
+    assert.equal(p.revision, qwen.revision, f);
+    if (qwen.files[f]) assert.equal(p.sha256, qwen.files[f].sha256, f);
+  }
+  assert.throws(() => localPins({ models: {} }), /no commit/);
+});

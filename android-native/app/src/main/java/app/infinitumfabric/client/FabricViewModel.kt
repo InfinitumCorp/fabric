@@ -16,7 +16,7 @@ import app.infinitumfabric.client.data.CidProfile
 import app.infinitumfabric.client.data.CumulusId
 import app.infinitumfabric.client.data.EconomyPreview
 import app.infinitumfabric.client.data.FabricApi
-import app.infinitumfabric.client.data.shareHrvst
+import app.infinitumfabric.client.data.HrvstUsage
 import app.infinitumfabric.client.data.LedgerHead
 import app.infinitumfabric.client.data.LocalChat
 import app.infinitumfabric.client.data.Purpose
@@ -36,6 +36,20 @@ import app.infinitumfabric.client.domain.signInNotice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** A fixed name per screen for usage events; never the handle a screen carries. */
+internal fun screenName(screen: Screen): String = when (screen) {
+    Screen.SignIn -> "signin"
+    Screen.Chats -> "chats"
+    is Screen.Conversation -> "conversation"
+    Screen.NewChat -> "newchat"
+    is Screen.Contact -> "contact"
+    Screen.Settings -> "settings"
+    Screen.Plan -> "plan"
+    Screen.Data -> "data"
+    Screen.Status -> "status"
+    Screen.Channels -> "channels"
+}
 
 sealed interface Screen {
     data object SignIn : Screen
@@ -113,6 +127,8 @@ class FabricViewModel(
 
     /** True after Checkout or the portal was opened, until entitlements are read again. */
     private var billingOpen = false
+
+    private var hrvst: HrvstUsage? = null
 
     init {
         val saved = store.loadSession()
@@ -222,6 +238,7 @@ class FabricViewModel(
     fun open(next: Screen) {
         error = null
         screen = next
+        trackHrvst("tab.open", mapOf("tab" to screenName(next)))
         when (next) {
             Screen.Plan -> {
                 loadPlan()
@@ -347,9 +364,13 @@ class FabricViewModel(
     private fun liveToken(): String? = store.loadSession()?.takeIf { it.isLive() }?.token
 
     /** HRVST usage. Failures stay off the screen. */
-    private fun reportHrvst(token: String) {
+    private fun reportHrvst(token: String) = trackHrvst("app.open", emptyMap(), token)
+
+    private fun trackHrvst(name: String, props: Map<String, Any>, token: String? = liveToken()) {
+        if (token == null) return
         val url = baseUrl
-        viewModelScope.launch(Dispatchers.IO) { runCatching { shareHrvst(url, token) } }
+        val usage = hrvst?.takeIf { it.relay == url } ?: HrvstUsage(url).also { hrvst = it }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { usage.track(token, name, props) } }
     }
 
     private fun billing(open: (String) -> String) {

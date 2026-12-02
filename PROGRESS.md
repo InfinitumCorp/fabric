@@ -24,6 +24,10 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Burner bundles can be bought in the app in Stripe test mode: `FABRIC_BURNER_CHECKOUT_LINKS` maps each bundle (`1:month`, `5:year`, …) to a test-mode Payment Link; `burner_checkout` returns it with an opaque reference; the existing signed webhook (`/api/plus/stripe`) adds the bundle and extends it on each paid invoice. Tests: `test/burner-checkout.test.js`.
 - Post-quantum ratchet step for v3 sessions (`shared/ratchet.js`): periodic ML-KEM-768 offers (`kp`) answered with an encapsulation (`kc`/`kk`) mixed into the root KDF; backward compatible with apps that don't offer. Tests: `test/pq-ratchet.test.js`.
 - Expo app: minimatch 11.0.10 under `@expo/fingerprint` (two high advisories); `npm audit` is clean in every package.
+- Desktop CI (`.github/workflows/desktop.yml`): the end-to-end smoke test (message, reply, settings bridge, scheduled send, voice call, navigation guard) runs against a throwaway relay under xvfb, then an unpacked Linux package is built.
+- Desktop packaged builds have hardened Electron fuses: no `ELECTRON_RUN_AS_NODE`, no `NODE_OPTIONS`, no `--inspect`, app loaded only from its asar with integrity checked. Verified on a Windows build and in the unsigned macOS build.
+- Android WebView shell: `dataExtractionRules` keep the WebView's keys out of Android 12+ device-to-device transfer (`allowBackup=false` alone does not); the shell is now linted and built in the Android CI job.
+- Number change (Phase 3): verifying a new number moves the link and keeps the account and the discoverable choice; tested.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

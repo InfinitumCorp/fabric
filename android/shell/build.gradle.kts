@@ -40,8 +40,8 @@ android {
         applicationId = "com.infinitum.fabric"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.20.2"
+        versionCode = 24
+        versionName = "0.21.0"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
         buildConfigField("boolean", "RELEASE", release.toString())
         buildConfigField("String", "DEFAULT_RELAY", "\"$relay\"")

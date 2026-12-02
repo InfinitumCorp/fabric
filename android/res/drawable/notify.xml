@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon for message notifications: the launcher's "F++" mark, white on transparent (Android tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="62" android:viewportHeight="62">
+    <group android:translateX="-23" android:translateY="-23">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M25 64.47V43.53H39.13V46H27.77V52.49H37.6V54.96H27.77V64.47ZM46.94 61.08V55.34H41.24V52.94H46.94V47.24H49.37V52.94H55.06V55.34H49.37V61.08ZM61.88 61.08V55.34H56.18V52.94H61.88V47.24H64.3V52.94H70V55.34H64.3V61.08Z" />
+    </group>
+</vector>

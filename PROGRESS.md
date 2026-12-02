@@ -41,6 +41,14 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - SFU media nodes shut down cleanly on SIGTERM/SIGINT (peer connections and sockets closed, so devices rejoin through the relay at once); tests for the node's control socket (unknown and malformed messages, a replaced relay connection, members dropped when the relay goes).
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
+## Android shell 0.21.0 (feat/fabric-android-8h-claude-build)
+
+- **Notifications**: a WebView has no `Notification` API, so new-message notifications never showed in the Android app. `public/android-shell.js` puts a stand-in on the page that hands them to the shell (`Notifier.java`): one per chat (tag), private on the lock screen, tap opens that chat. Android 13+ asks for the permission when notifications are switched on in Settings.
+- **Downloads**: `<a download>` blob:/data: links (backup file, chat files and photos, exports) were dropped silently. The page script hands them to `Saver.java`: Downloads on Android 10+, the system "save as" picker on 8 and 9. Names and MIME types are sanitised; 64 MB cap.
+- **Cumulus://ID sign-in pop-up**: `window.open` sign-in now shows over the app (`AuthPopup.java`) until `/cid-callback.html` closes it; only the relay and `*.cumuluscloud.app` stay in the app, anything else opens in the browser. Back closes it.
+- AdMob unchanged: banner on Status and public channels only, Google TEST units unless `FABRIC_ADMOB_*` / `-PfabricAdmob*` are set; a release build refuses test units unless `FABRIC_ALLOW_TEST_ADS=1`.
+- Tests: `test/android-shell.test.js`. Lint, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) build; installed on the TECNO KM4 and launched without errors.
+
 ## Open
 
 - **Desktop code signing.** Windows needs a code-signing certificate (Azure Trusted Signing is about $10 a month); macOS needs the Apple Developer Program ($99 a year). Not bought; builds stay unsigned until William decides.

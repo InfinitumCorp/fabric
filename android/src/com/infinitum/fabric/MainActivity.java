@@ -49,6 +49,11 @@ public class MainActivity extends Activity {
     private static final int PERMS = 1;
     private static final int PICK_FILE = 2;
     private static final int GEO = 3;
+    private static final int NOTIFY = 5;
+    private AuthPopup popup;
+    private Notifier notifier;
+    private Saver saver;
+    private SharedPreferences prefs;
     private GeolocationPermissions.Callback geoPending;
     private String geoOrigin;
 
@@ -63,7 +68,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        SharedPreferences prefs = getSharedPreferences("fabric", MODE_PRIVATE);
+        prefs = getSharedPreferences("fabric", MODE_PRIVATE);
         if (RELEASE) {
             relay = Uri.parse(DEFAULT_RELAY);
         } else {
@@ -95,6 +100,15 @@ public class MainActivity extends Activity {
         column.addView(adStrip, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         ads = new Ads(this, adStrip, adSlot);
         setContentView(column);
+        notifier = new Notifier(this);
+        saver = new Saver(this);
+        popup = new AuthPopup(this, root, new AuthPopup.Host() {
+            @Override public boolean sameOrigin(Uri u) { return MainActivity.this.sameOrigin(u); }
+            @Override public boolean release() { return RELEASE; }
+            @Override public void openOutside(Uri u) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+            }
+        });
         fitSystemBars(column);
         // the page tells the shell when it switches to dark, so the status and navigation bars match
         web.addJavascriptInterface(new Shell(), "FabricShell");
@@ -107,7 +121,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " FabricAndroid/0.20.0");
+        // Cumulus://ID sign-in opens in a pop-up window (from a tap); AuthPopup shows it over the app
+        s.setSupportMultipleWindows(true);
+        s.setUserAgentString(s.getUserAgentString() + " FabricAndroid/" + BuildConfig.VERSION_NAME);
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -131,6 +147,12 @@ public class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, android.os.Message resultMsg) {
+                if (!userGesture) return false; // only a tap may open a window, as in a browser
+                return popup.create(view, resultMsg);
+            }
+
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> askFor(request));
@@ -196,6 +218,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        setIntent(intent);
+        if (Notifier.isNotificationTap(intent)) { openNotification(intent); return; }
         openBotLink(intent.getData());
     }
 
@@ -257,6 +281,40 @@ public class MainActivity extends Activity {
                 : pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY);
         }
 
+        /** Notification permission for the page's Notification stand-in: granted, denied or default. */
+        @JavascriptInterface
+        public String notifyPermission() {
+            return notifier.permission(prefs.getBoolean("notifyAsked", false));
+        }
+
+        /** Asks Android for notification permission (Android 13+); the answer goes to fabricNotifyPermission. */
+        @JavascriptInterface
+        public void requestNotifyPermission() {
+            runOnUiThread(() -> {
+                String now = notifyPermission();
+                if (!Notifier.needsRuntimePermission() || !"default".equals(now)) { answerNotify(now); return; }
+                prefs.edit().putBoolean("notifyAsked", true).apply();
+                requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIFY);
+            });
+        }
+
+        /** One message notification; the tag replaces an earlier one for the same chat. */
+        @JavascriptInterface
+        public void notify(String tag, String title, String body, boolean silent) {
+            notifier.show(tag, title, body, silent);
+        }
+
+        @JavascriptInterface
+        public void closeNotification(String tag) {
+            notifier.cancel(tag);
+        }
+
+        /** A file the page offers to download (a blob: link with a name), as base64. */
+        @JavascriptInterface
+        public boolean saveFile(String name, String mime, String base64) {
+            return saver.save(name, mime, base64);
+        }
+
         /** Status or a public channel may show an ad. Chats, private groups and calls pass "". */
         @JavascriptInterface
         public void setAdPlace(String place) {
@@ -279,8 +337,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void answerNotify(String state) {
+        if (web != null) web.evaluateJavascript("window.fabricNotifyPermission && window.fabricNotifyPermission(" + org.json.JSONObject.quote(state) + ")", null);
+    }
+
+    /** A tapped notification: the page opens that chat. */
+    private void openNotification(Intent intent) {
+        if (!Notifier.isNotificationTap(intent) || web == null) return;
+        String tag = intent.getStringExtra(Notifier.EXTRA_TAG);
+        intent.removeExtra(Notifier.EXTRA_TAG);
+        if (tag == null) return;
+        web.evaluateJavascript("window.fabricNotificationClick && window.fabricNotificationClick(" + org.json.JSONObject.quote(tag) + ")", null);
+    }
+
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
+        if (code == Saver.CREATE_DOCUMENT) {
+            saver.picked(result, data);
+            return;
+        }
         if (code == PICK_FILE) {
             if (filePicked != null) filePicked.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
             filePicked = null;
@@ -348,6 +423,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == NOTIFY) answerNotify(notifier.permission(true));
         if (code == PERMS && pending != null) { grantAllowed(pending); pending = null; }
         if (code == GEO && geoPending != null) {
             boolean ok = false;
@@ -368,6 +444,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         // Keep the app (and any call in progress) alive in the background, as a messenger should,
         // instead of finishing the activity and orphaning the page.
+        if (popup != null && popup.back()) return; // the sign-in window first
         // The page steps back first (sheet, dialog, chat, sub-screen); only at the chat list does Back
         // leave the app.
         web.evaluateJavascript("(window.fabricBack && window.fabricBack()) === true", (handled) -> {
@@ -391,6 +468,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (ads != null) ads.destroy();
+        if (popup != null) popup.close();
         // A finished activity must not leave its page running: it would keep the microphone
         // and camera of an abandoned call open.
         if (web != null) {

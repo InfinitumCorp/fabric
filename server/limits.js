@@ -69,18 +69,21 @@ export const DAILY_CAPS = { usage: 2000, network: 2000, research: 200 };
  * Registration work that rises with a surge of new addresses (sybil resistance). A relay that
  * normally sees `normalPerHour` new addresses asks for one more bit of work (twice the hashes)
  * each time the last hour's count doubles past that, up to `maxBits`. Honest people pay the
- * base cost on a normal day; a bot farm pays exponentially more the harder it pushes. In memory,
- * per process: a restart forgets the last hour, which only makes it lenient, never stricter.
+ * base cost on a normal day; a bot farm pays exponentially more the harder it pushes. Counted in
+ * the database when `shared` is given (relay processes on one database count together), else in
+ * memory per process.
  */
 export class PowGovernor {
-  constructor({ baseBits, maxBits = baseBits, normalPerHour = 0, now = () => Date.now() }) {
-    Object.assign(this, { baseBits, maxBits: Math.max(baseBits, maxBits), normalPerHour, now });
+  /** `shared`: { newAddressSeen(minute), newAddressesSince(minute) } to count across processes (the store). */
+  constructor({ baseBits, maxBits = baseBits, normalPerHour = 0, now = () => Date.now(), shared = null }) {
+    Object.assign(this, { baseBits, maxBits: Math.max(baseBits, maxBits), normalPerHour, now, shared });
     this.slots = new Map(); // minute -> new addresses that minute
   }
 
   /** A new address was registered. */
   record() {
     const m = Math.floor(this.now() / 60_000);
+    if (this.shared) return this.shared.newAddressSeen(m);
     this.slots.set(m, (this.slots.get(m) || 0) + 1);
     for (const k of this.slots.keys()) if (k <= m - 60) this.slots.delete(k);
   }
@@ -88,6 +91,7 @@ export class PowGovernor {
   /** New addresses in the last 60 minutes. */
   lastHour() {
     const m = Math.floor(this.now() / 60_000);
+    if (this.shared) return this.shared.newAddressesSince(m - 60);
     let n = 0;
     for (const [k, v] of this.slots) if (k > m - 60) n += v;
     return n;

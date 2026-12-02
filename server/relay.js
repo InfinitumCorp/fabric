@@ -222,7 +222,7 @@ export async function createRelay({
   });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
-  const powGov = new PowGovernor({ baseBits: registerPowBits, ...(powSurge ?? powSurgeFromEnv(process.env, registerPowBits)), ...(powClock ? { now: powClock } : {}) });
+  const powGov = new PowGovernor({ baseBits: registerPowBits, shared: store, ...(powSurge ?? powSurgeFromEnv(process.env, registerPowBits)), ...(powClock ? { now: powClock } : {}) });
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
   /** Send to every online device of these accounts on this process; `msg` may be a function of the handle. */
   const localPush = (handles, msg) => {

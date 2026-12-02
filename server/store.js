@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS cid_links (key TEXT PRIMARY KEY, handle TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS cloud_backups (handle TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tickets (id_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, handle TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_links (number_mac TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, verified_at INTEGER NOT NULL, discoverable INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS new_addresses (minute INTEGER PRIMARY KEY, n INTEGER NOT NULL);
 `;
 
 const linkRow = (r) => (r ? { mac: r.number_mac, handle: r.handle, verifiedAt: r.verified_at, discoverable: Boolean(r.discoverable) } : null);
@@ -154,6 +155,13 @@ export function openStore(file = null, { importJson = null } = {}) {
       if (!v) { v = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(32))).toString('base64url'); db.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(k, v); v = db.prepare('SELECT value FROM meta WHERE key = ?').get(k).value; } // another process may have made it first
       return v;
     },
+    // new addresses per minute over the last hour, shared by relay processes on this database
+    // (server/limits.js PowGovernor): counts only, nothing about which addresses
+    newAddressSeen(minute) {
+      db.prepare('INSERT INTO new_addresses (minute, n) VALUES (?, 1) ON CONFLICT (minute) DO UPDATE SET n = n + 1').run(minute);
+      db.prepare('DELETE FROM new_addresses WHERE minute <= ?').run(minute - 60);
+    },
+    newAddressesSince: (minute) => Number(db.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM new_addresses WHERE minute > ?').get(minute).n),
     metaGet: (key) => db.prepare('SELECT value FROM meta WHERE key = ?').get(String(key))?.value ?? null,
     metaSet: (key, value) => { db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(String(key), String(value)); },
     cidHandle: (key) => db.prepare('SELECT handle FROM cid_links WHERE key = ?').get(String(key))?.handle || null,

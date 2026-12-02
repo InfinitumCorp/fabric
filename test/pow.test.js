@@ -171,3 +171,31 @@ test('relay: a surge of new addresses raises the work for the next one', async (
   assert.equal(weak.res.error, 'proof of work needed');
   assert.equal((await tryRegister(relay.port, c, solve(c))).res.type, 'registered');
 });
+
+test('PowGovernor: processes on one database count new addresses together', async () => {
+  const { openStore } = await import('../server/store.js');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const fs = await import('node:fs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-pow-'));
+  const file = path.join(dir, 'relay.db');
+  const a = openStore(file), b = openStore(file);
+  try {
+    let t = 10 * 60 * 60_000;
+    const opts = { baseBits: 10, maxBits: 14, normalPerHour: 4, now: () => t };
+    const ga = new PowGovernor({ ...opts, shared: a });
+    const gb = new PowGovernor({ ...opts, shared: b });
+    for (let i = 0; i < 4; i++) ga.record();
+    assert.equal(gb.bits(), 10);
+    for (let i = 0; i < 4; i++) gb.record(); // 8 across both = 2x normal
+    assert.equal(ga.bits(), 12);
+    assert.equal(gb.bits(), 12);
+    t += 61 * 60_000;
+    assert.equal(ga.lastHour(), 0);
+    ga.record(); // old minutes are pruned as it goes
+    assert.equal(gb.lastHour(), 1);
+  } finally {
+    a.close?.(); b.close?.();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

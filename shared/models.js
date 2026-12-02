@@ -72,6 +72,14 @@ export function assistantFits(deviceMemory) {
 export const TRANSLATION_LANGS = [...new Set([...PAIRS.keys()].flatMap((k) => k.split('>')))].sort();
 
 /**
+ * Languages text in `from` can be translated into. Not every language in TRANSLATION_LANGS works
+ * as a target: Korean, Czech, Thai and others only have models into English.
+ */
+export function translationTargets(from) {
+  return TRANSLATION_LANGS.filter((l) => l !== from && translationRoute(from, l)?.length > 0);
+}
+
+/**
  * The models to run, in order, to translate `from` → `to`: [] when nothing to do, one model for a
  * direct pair, two through English, or null when there's no way.
  */

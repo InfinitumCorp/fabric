@@ -19,7 +19,7 @@ import { PURPOSES } from '/shared/economy.js';
 import { createAi, installFakeModels, hideBuiltInModels } from '/ai.js';
 import { languageName } from '/shared/ai.js';
 import { normalizePrefs, translatingIn, toggleChat, setAuto, shouldAsk, noteFor, stillCurrent, theirLanguage, offerReplyIn, textHash } from '/shared/translate.js';
-import { TRANSLATION_LANGS } from '/shared/models.js';
+import { translationTargets } from '/shared/models.js';
 import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
@@ -1440,7 +1440,10 @@ function renderTranslateOut() {
   const sel = $('translate-out');
   if (!active) return;
   const theirs = theirLanguage(db.threads[active], db.handle, ai.target); // groups too
-  const langs = [...new Set([...(theirs && TRANSLATION_LANGS.includes(theirs) ? [theirs] : []), ...TRANSLATION_LANGS])].filter((l) => l !== ai.target || l === aiPrefs().out[active]);
+  // only languages my writing can be translated into (some have models into English only)
+  const targets = translationTargets(ai.target);
+  const saved = aiPrefs().out[active];
+  const langs = [...new Set([...(theirs && targets.includes(theirs) ? [theirs] : []), ...targets, ...(saved === ai.target ? [saved] : [])])];
   const want = aiPrefs().out[active] || '';
   const key = `${active}|${langs.join(',')}|${want}`;
   if (sel.dataset.key === key) return;
@@ -1644,7 +1647,7 @@ $('translate-toggle').onclick = () => {
 function renderReplyOffer() {
   let box = $('tr-offer');
   const theirs = active && theirLanguage(db.threads[active], db.handle, ai.target);
-  const lang = active && !aiAsk && offerReplyIn(aiPrefs(), active, theirs, { languages: TRANSLATION_LANGS }); // one question at a time
+  const lang = active && !aiAsk && offerReplyIn(aiPrefs(), active, theirs, { languages: translationTargets(ai.target) }); // one question at a time
   if (!lang) { box?.remove(); return; }
   if (!box) { box = el('div', 'tr-offer'); box.id = 'tr-offer'; $('out-preview').before(box); }
   if (box.dataset.key === `${active}|${lang}`) return;

@@ -270,3 +270,18 @@ test('the translator gets one sentence at a time', () => {
   assert.deepEqual(sentences(''), ['']);
   assert.equal(sentences('a. '.repeat(100)).length, 40, 'at most 40');
 });
+
+test('translation targets: only languages there is a model into', async () => {
+  const { translationTargets, translationRoute, TRANSLATION_LANGS } = await import('../shared/models.js');
+  const fromEn = translationTargets('en');
+  for (const l of ['ko', 'cs', 'th', 'he', 'fi', 'bg']) {
+    assert.ok(TRANSLATION_LANGS.includes(l), `${l} can be read`);
+    assert.ok(!fromEn.includes(l), `${l} has no model into it`);
+  }
+  for (const l of ['ru', 'es', 'pt', 'tr', 'pl', 'ja', 'zh']) assert.ok(fromEn.includes(l), l);
+  assert.ok(!fromEn.includes('en'));
+  // from a language with a model into English only, through English
+  assert.ok(translationTargets('cs').includes('ru'));
+  assert.ok(!translationTargets('cs').includes('ko'));
+  for (const from of TRANSLATION_LANGS) for (const to of translationTargets(from)) assert.ok(translationRoute(from, to)?.length, `${from}>${to}`);
+});

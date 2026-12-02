@@ -20,3 +20,4 @@ captures/
 *.apk
 *.aab
 .DS_Store
+.playwright-mcp/

@@ -15,7 +15,7 @@
 // Bots: the Bot API (server/bots.js) at /bot<token>/<method>. Bot accounts are devices the relay
 // runs; new addresses ending in "bot" are reserved for them.
 
-import { parseUntrusted } from './json.js';
+import { parseUntrusted } from '../shared/json.js';
 import http from 'node:http';
 import { isIP } from 'node:net';
 import https from 'node:https';

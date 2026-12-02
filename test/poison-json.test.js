@@ -1,10 +1,10 @@
 // JSON objects with a "toString" or "valueOf" key (not functions) used to make String()/Number()
 // throw inside the relay. With such an object as the message type, the error handler threw too,
-// and the unhandled rejection took the whole relay process down. server/json.js drops those keys.
+// and the unhandled rejection took the whole relay process down. shared/json.js drops those keys.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRelay } from '../server/relay.js';
-import { parseUntrusted } from '../server/json.js';
+import { parseUntrusted } from '../shared/json.js';
 import { signIn } from './phone-helpers.js';
 
 test('parseUntrusted: drops keys that break String() and Number(), keeps the rest', () => {

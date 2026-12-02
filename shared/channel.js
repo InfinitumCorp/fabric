@@ -1,5 +1,6 @@
 // Small authenticated-encryption helpers shared by device linking and backups.
 
+import { parseUntrusted } from './json.js';
 import { b64, unb64, keyId, ecdh } from './crypto.js';
 
 const subtle = globalThis.crypto.subtle;
@@ -22,7 +23,7 @@ export async function sealJson(key, label, obj) {
 
 export async function openJson(key, label, box) {
   const pt = await subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv), additionalData: enc.encode(label) }, key, unb64(box.ct));
-  return JSON.parse(dec.decode(pt));
+  return parseUntrusted(dec.decode(pt));
 }
 
 /** Link channel key: ECDH of the two ephemeral keys, bound to both public keys. */

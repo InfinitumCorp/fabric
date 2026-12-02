@@ -8,7 +8,7 @@
 // requires it, that each new address has one), and finding that account's encrypted backup
 // on a new device. CID never gets a key that can read messages or sign a device list.
 
-import { parseUntrusted } from './json.js';
+import { parseUntrusted } from '../shared/json.js';
 import { createHash, createHmac, createPublicKey, randomBytes, verify as verifySig } from 'node:crypto';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');

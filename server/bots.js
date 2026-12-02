@@ -15,7 +15,7 @@
 // per-bot and per-chat rate limits, markup and media size checks, webhooks over https to public
 // addresses only, one long poll at a time, at most MAX_BOTS_PER_OWNER bots per person.
 
-import { parseUntrusted } from './json.js';
+import { parseUntrusted } from '../shared/json.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import dns from 'node:dns/promises';

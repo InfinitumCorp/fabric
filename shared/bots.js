@@ -12,6 +12,8 @@
 // Pressing an inline button sends `{ kind: 'bot_cb', qid, target, data }` to the bot only; the bot
 // may answer with `{ kind: 'bot_answer', qid, text?, alert? }`.
 
+import { parseUntrusted } from './json.js';
+
 export const BOT_HANDLE_RE = /^@[a-z0-9_]{1,21}bot\.veil$/;
 export const isBotHandle = (h) => typeof h === 'string' && BOT_HANDLE_RE.test(h);
 export const FORGE_HANDLE = '@forgebot.veil';
@@ -95,7 +97,7 @@ export function markupOf(payload) {
 export function markupFromApi(rm) {
   if (rm === undefined || rm === null) return null;
   if (typeof rm === 'string') {
-    try { rm = JSON.parse(rm); } catch { throw new Error('reply_markup is not valid JSON'); }
+    try { rm = parseUntrusted(rm); } catch { throw new Error('reply_markup is not valid JSON'); }
   }
   if (typeof rm !== 'object') throw new Error('reply_markup must be an object');
   let p;

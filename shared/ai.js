@@ -5,6 +5,8 @@
 // is only ever shown as text, suggested replies are never sent without a tap, and every
 // output is clipped and cleaned here before it reaches the page.
 
+import { parseUntrusted } from './json.js';
+
 export const MAX_REPLY = 80;
 export const MAX_REPLIES = 3;
 
@@ -51,7 +53,7 @@ export function summaryLines(text, max = 6) {
 export function parseReplies(text) {
   let items = null;
   try {
-    const j = JSON.parse(String(text).trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    const j = parseUntrusted(String(text).trim().replace(/^```(?:json)?\s*|\s*```$/g, ''));
     items = Array.isArray(j) ? j : Array.isArray(j?.replies) ? j.replies : null;
   } catch { /* not JSON */ }
   items ??= String(text ?? '').split(/\n+/).map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').replace(/^"(.*)"$/, '$1'));

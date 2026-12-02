@@ -12,6 +12,7 @@
 // Abuse control is separate: each account has a delivery key that only its contacts learn
 // (inside ratchet messages). The relay accepts a sealed envelope only with the recipient's key.
 
+import { parseUntrusted } from './json.js';
 import { b64, unb64, keyId, ecdh, generateIdentity, isPublicJwk, publicOnly, isValidHandle } from './crypto.js';
 import { deviceAddr, parseAddr, DEVICE_ID_RE } from './devices.js';
 
@@ -107,7 +108,7 @@ export async function peekSealed({ sealed, me, myDh, myDhPub }) {
   if (!isSealed(sealed)) throw new Error('not a sealed envelope');
   const to = typeof me === 'string' ? me : deviceAddr(me.handle, me.deviceId);
   const key = await aesKey(await ecdh(myDh, sealed.ek), outerInfo(to, publicOnly(sealed.ek), myDhPub));
-  const outer = JSON.parse(dec.decode(unpad(await unbox(key, LABEL, sealed))));
+  const outer = parseUntrusted(dec.decode(unpad(await unbox(key, LABEL, sealed))));
   if (!isValidHandle(outer.from) || !DEVICE_ID_RE.test(String(outer.fromDevice)) || !outer.box) throw new Error('bad sealed envelope');
   return { from: outer.from, fromDevice: outer.fromDevice, box: outer.box, ek: publicOnly(sealed.ek), to };
 }
@@ -119,7 +120,7 @@ export async function peekSealed({ sealed, me, myDh, myDhPub }) {
 export async function openSealed(peeked, { myDh, senderDh }) {
   const from = deviceAddr(peeked.from, peeked.fromDevice);
   const key = await aesKey(await ecdh(myDh, senderDh), innerInfo(from, peeked.to, peeked.ek));
-  const inner = JSON.parse(dec.decode(await unbox(key, LABEL, peeked.box)));
+  const inner = parseUntrusted(dec.decode(await unbox(key, LABEL, peeked.box)));
   const { handle: to, deviceId: toDevice } = parseAddr(peeked.to);
   return { id: inner.id, ts: inner.ts, header: inner.header, ct: inner.ct, from: peeked.from, fromDevice: peeked.fromDevice, to, toDevice, sealed: true };
 }

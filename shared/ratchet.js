@@ -29,6 +29,7 @@
 // never mutate the state they are given: they return a new one, which callers commit only
 // when the operation succeeds.
 
+import { parseUntrusted } from './json.js';
 import {
   b64, unb64, keyId, publicOnly, privateOf, isPublicJwk, ecdh, generateIdentity, signBytes, verifyBytes,
 } from './crypto.js';
@@ -357,7 +358,7 @@ async function dhRatchet(s, header) {
 async function decryptWith(mk, s, header, ct, routing) {
   const { key, iv } = await messageCipher(mk);
   const pt = await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: messageAad(s, header, routing) }, key, unb64(ct));
-  return JSON.parse(dec.decode(pt));
+  return parseUntrusted(dec.decode(pt));
 }
 
 /** Decrypt. Returns { state, payload }; throws (and the caller keeps the old state) on any failure. */

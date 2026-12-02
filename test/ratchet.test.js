@@ -177,6 +177,10 @@ test('SessionManager: simultaneous first messages from both sides both get throu
   assert.equal(fromA.toDevice, DEV[B]);
   assert.deepEqual(await mb.decrypt(fromA, publicIdentity(ids[A])), { text: 'hi from alice' });
   assert.deepEqual(await ma.decrypt(fromB, publicIdentity(ids[B])), { text: 'hi from bob' });
+  // a hostile peer's payload can't carry keys that make String()/Number() throw in the client
+  const poisoned = await mb.decrypt(await ma.encrypt(addr(B), { kind: 'text', text: { toString: 1, valueOf: 1, x: 'y' } }), publicIdentity(ids[A]));
+  assert.deepEqual(poisoned, { kind: 'text', text: { x: 'y' } });
+  assert.equal(String(poisoned.text), '[object Object]');
 
   // and the conversation keeps working in both directions afterwards
   for (let i = 0; i < 3; i++) {

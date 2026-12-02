@@ -32,7 +32,7 @@
 // Each purchased number's Voice URL is {FABRIC_PUBLIC_URL}/api/phone/incoming and its Messaging
 // URL is {FABRIC_PUBLIC_URL}/api/phone/sms (both HTTP POST).
 
-import { parseUntrusted } from './json.js';
+import { parseUntrusted } from '../shared/json.js';
 import { callingCode, CALLING_CODE_RE } from '../shared/calling-code.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isPublicJwk, isValidHandle } from '../shared/crypto.js';

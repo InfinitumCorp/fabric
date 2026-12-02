@@ -38,3 +38,29 @@ test('relay: poisoned messages cost nothing, and never the process', async (t) =
   const b = await signIn(relay.port, '@poisonb.veil');
   b.ws.close();
 });
+
+test('relay HTTP: JSON endpoints take an object; null, lists and bare values are a 400, not a 500', async (t) => {
+  const logs = [];
+  const relay = await createRelay({ port: 0, dataFile: null, log: (m) => logs.push(String(m)), operatorToken: 'op' });
+  t.after(() => relay.close());
+  for (const body of ['null', '[]', '7', '"x"']) {
+    for (const path of ['/api/plus/grants', '/api/economy/settle']) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}${path}`, { method: 'POST', headers: { authorization: 'Bearer op', 'content-type': 'application/json' }, body });
+      assert.equal(r.status, 400, `${path} ${body}`);
+      assert.match((await r.json()).error, /JSON object/);
+    }
+  }
+  assert.deepEqual(logs.filter((l) => /http error/.test(l)), []);
+});
+
+test('relay HTTP: a body over the limit gets 413 and the connection is closed', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const r = await fetch(`http://127.0.0.1:${relay.port}/api/plus/grants`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: 'x'.repeat(200_000) }).catch((e) => e);
+  if (r instanceof Response) {
+    assert.equal(r.status, 413);
+    assert.equal(r.headers.get('connection'), 'close');
+  }
+  // the next request works either way
+  assert.equal((await fetch(`http://127.0.0.1:${relay.port}/api/health`)).status, 200);
+});

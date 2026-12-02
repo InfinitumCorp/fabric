@@ -450,7 +450,11 @@ export async function createRelay({
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
-    try { return parseUntrusted(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    let v;
+    try { v = parseUntrusted(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    // every JSON endpoint takes an object; null, a list or a bare value would break destructuring
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('send a JSON object'), { status: 400 });
+    return v;
   }
 
   async function handleHttp(req, res) {
@@ -697,7 +701,12 @@ export async function createRelay({
   const onRequest = (req, res) => {
     handleHttp(req, res).catch((e) => {
       if (!e.status) log(`[relay] http error: ${e.stack || e}`);
-      if (!res.headersSent) { res.writeHead(e.status || 500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: e.status ? e.message : 'internal error' })); }
+      if (!res.headersSent) {
+        // a body cut off part way leaves the rest of it on the connection: close it rather than reuse it
+        const close = e.status === 413 ? { connection: 'close' } : {};
+        res.writeHead(e.status || 500, { 'content-type': 'application/json', ...close });
+        res.end(JSON.stringify({ error: e.status ? e.message : 'internal error' }));
+      }
     });
   };
   const server = tls ? https.createServer(tls, onRequest) : http.createServer(onRequest);

@@ -1337,5 +1337,19 @@
   "Topic name": "Topic name",
   "Delete this topic and everything posted in it?": "Delete this topic and everything posted in it?",
   "That topic was deleted": "That topic was deleted",
-  "No key for this group on this device yet.": "No key for this group on this device yet."
+  "No key for this group on this device yet.": "No key for this group on this device yet.",
+  "Only admins post in this group. You can react.": "Only admins post in this group. You can react.",
+  "An admin has stopped you posting here. You can still read and react.": "An admin has stopped you posting here. You can still read and react.",
+  "An admin has stopped you posting here until {0}. You can still read and react.": "An admin has stopped you posting here until {0}. You can still read and react.",
+  "This topic is closed. You can react.": "This topic is closed. You can react.",
+  "Members can send messages": "Members can send messages",
+  "Can't post": "Can't post",
+  "Can't post until {0}": "Can't post until {0}",
+  "Let post": "Let post",
+  "Restrict": "Restrict",
+  "Stop {0} posting for…": "Stop {0} posting for…",
+  "They stay in the group and can still read and react.": "They stay in the group and can still read and react.",
+  "Until I lift it": "Until I lift it",
+  "Restricted.": "Restricted.",
+  "They can post again.": "They can post again."
 }

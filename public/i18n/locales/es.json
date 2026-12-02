@@ -1337,5 +1337,19 @@
   "Topic name": "Nombre del tema",
   "Delete this topic and everything posted in it?": "¿Eliminar este tema y todo lo publicado en él?",
   "That topic was deleted": "Ese tema se eliminó",
-  "No key for this group on this device yet.": "Este dispositivo aún no tiene la clave de este grupo."
+  "No key for this group on this device yet.": "Este dispositivo aún no tiene la clave de este grupo.",
+  "Only admins post in this group. You can react.": "En este grupo solo publican los administradores. Puedes reaccionar.",
+  "An admin has stopped you posting here. You can still read and react.": "Un administrador te ha impedido publicar aquí. Aún puedes leer y reaccionar.",
+  "An admin has stopped you posting here until {0}. You can still read and react.": "Un administrador te ha impedido publicar aquí hasta {0}. Aún puedes leer y reaccionar.",
+  "This topic is closed. You can react.": "Este tema está cerrado. Puedes reaccionar.",
+  "Members can send messages": "Los miembros pueden enviar mensajes",
+  "Can't post": "No puede publicar",
+  "Can't post until {0}": "No puede publicar hasta {0}",
+  "Let post": "Permitir publicar",
+  "Restrict": "Restringir",
+  "Stop {0} posting for…": "Impedir que {0} publique durante…",
+  "They stay in the group and can still read and react.": "Seguirá en el grupo y podrá leer y reaccionar.",
+  "Until I lift it": "Hasta que lo quite",
+  "Restricted.": "Restringido.",
+  "They can post again.": "Ya puede volver a publicar."
 }

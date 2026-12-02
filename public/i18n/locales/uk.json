@@ -1337,5 +1337,19 @@
   "Topic name": "Назва теми",
   "Delete this topic and everything posted in it?": "Видалити цю тему й усе, що в ній опубліковано?",
   "That topic was deleted": "Цю тему видалено",
-  "No key for this group on this device yet.": "На цьому пристрої ще немає ключа цієї групи."
+  "No key for this group on this device yet.": "На цьому пристрої ще немає ключа цієї групи.",
+  "Only admins post in this group. You can react.": "У цій групі публікують лише адміністратори. Ви можете ставити реакції.",
+  "An admin has stopped you posting here. You can still read and react.": "Адміністратор заборонив вам публікувати тут. Ви й надалі можете читати та ставити реакції.",
+  "An admin has stopped you posting here until {0}. You can still read and react.": "Адміністратор заборонив вам публікувати тут до {0}. Ви й надалі можете читати та ставити реакції.",
+  "This topic is closed. You can react.": "Цю тему закрито. Ви можете ставити реакції.",
+  "Members can send messages": "Учасники можуть надсилати повідомлення",
+  "Can't post": "Не може писати",
+  "Can't post until {0}": "Не може писати до {0}",
+  "Let post": "Дозволити писати",
+  "Restrict": "Обмежити",
+  "Stop {0} posting for…": "Заборонити {0} писати на…",
+  "They stay in the group and can still read and react.": "Учасник залишиться в групі й зможе читати та ставити реакції.",
+  "Until I lift it": "Доки я не зніму",
+  "Restricted.": "Обмежено.",
+  "They can post again.": "Учасник знову може писати."
 }

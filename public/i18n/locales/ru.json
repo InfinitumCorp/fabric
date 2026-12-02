@@ -1337,5 +1337,19 @@
   "Topic name": "Название темы",
   "Delete this topic and everything posted in it?": "Удалить эту тему и всё, что в ней опубликовано?",
   "That topic was deleted": "Эта тема удалена",
-  "No key for this group on this device yet.": "На этом устройстве ещё нет ключа этой группы."
+  "No key for this group on this device yet.": "На этом устройстве ещё нет ключа этой группы.",
+  "Only admins post in this group. You can react.": "В этой группе публикуют только администраторы. Вы можете ставить реакции.",
+  "An admin has stopped you posting here. You can still read and react.": "Администратор запретил вам публиковать здесь. Вы по-прежнему можете читать и ставить реакции.",
+  "An admin has stopped you posting here until {0}. You can still read and react.": "Администратор запретил вам публиковать здесь до {0}. Вы по-прежнему можете читать и ставить реакции.",
+  "This topic is closed. You can react.": "Эта тема закрыта. Вы можете ставить реакции.",
+  "Members can send messages": "Участники могут отправлять сообщения",
+  "Can't post": "Не может писать",
+  "Can't post until {0}": "Не может писать до {0}",
+  "Let post": "Разрешить писать",
+  "Restrict": "Ограничить",
+  "Stop {0} posting for…": "Запретить {0} писать на…",
+  "They stay in the group and can still read and react.": "Участник останется в группе и сможет читать и ставить реакции.",
+  "Until I lift it": "Пока я не сниму",
+  "Restricted.": "Ограничено.",
+  "They can post again.": "Участник снова может писать."
 }

@@ -22,6 +22,11 @@ export const KINDS = ['group', 'channel'];
 export const ROLES = ['owner', 'admin', 'member'];
 export const MAX_POST_TEXT = 4096;
 export const MAX_ADMINS = 50;
+// Restricting a member in a large group: up to a year, or until lifted (stored as this far-off time).
+export const RESTRICT_MAX = 366 * 86_400;
+export const RESTRICT_FOREVER = 8_640_000_000_000_000;
+/** The lengths an admin picks from, in seconds (Telegram offers the same kind of list). */
+export const RESTRICT_CHOICES = [3600, 86_400, 7 * 86_400, 'forever'];
 // Topics a public channel can pick. Sponsored posts are matched to the topic: that is all the
 // context an ad gets (see server/ads.js).
 export const TOPICS = ['news', 'tech', 'finance', 'sports', 'music', 'gaming', 'education', 'travel', 'food', 'science', 'culture', 'other'];

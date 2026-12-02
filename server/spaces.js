@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { isValidHandle } from '../shared/crypto.js';
 import { TIERS } from '../shared/tiers.js';
 import {
-  SPACE_ID_RE, INVITE_RE, KINDS, TOPICS, REACTIONS, MAX_ADMINS, can, postBody, cleanName, cleanAbout, channelHandle,
+  SPACE_ID_RE, INVITE_RE, KINDS, TOPICS, REACTIONS, MAX_ADMINS, RESTRICT_MAX, RESTRICT_FOREVER, can, postBody, cleanName, cleanAbout, channelHandle,
 } from '../shared/spaces.js';
 import { slowAllows, cleanSlow, communityName, COMMUNITY_ID_RE } from '../shared/parity.js';
 
@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   if (!db.prepare('PRAGMA table_info(space_members)').all().some((c) => c.name === 'muted')) {
     db.exec('ALTER TABLE space_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   }
+  // an admin can stop one member posting in a large group until a time (RESTRICT_FOREVER: until lifted)
+  if (!db.prepare('PRAGMA table_info(space_members)').all().some((c) => c.name === 'restricted_until')) {
+    db.exec('ALTER TABLE space_members ADD COLUMN restricted_until INTEGER');
+  }
   const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
   for (const [name, ddl] of [
     ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
@@ -62,6 +66,8 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
     ['discussion', 'discussion TEXT'],
     ['community', 'community TEXT'],
     ['forum', 'forum INTEGER NOT NULL DEFAULT 0'],
+    // large groups: may ordinary members post? (off: only the owner and admins, like Telegram's "Send messages" permission)
+    ['members_post', 'members_post INTEGER NOT NULL DEFAULT 1'],
   ]) if (!spaceCols.has(name)) db.exec(`ALTER TABLE spaces ADD COLUMN ${ddl}`);
   // topics (forum threads) in large groups; a title is sealed under the space key like a post
   if (!postCols.has('topic')) db.exec('ALTER TABLE space_posts ADD COLUMN topic INTEGER; CREATE INDEX IF NOT EXISTS space_posts_topic ON space_posts (sid, topic, seq);');
@@ -91,6 +97,18 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     return { s, role };
   }
 
+  /** Until when this member may not post (ms), or 0. */
+  const restrictedUntil = (sid, me) => {
+    const u = Number(q('SELECT restricted_until FROM space_members WHERE sid = ? AND handle = ?').get(sid, me)?.restricted_until) || 0;
+    return u > now() ? u : 0;
+  };
+  /** Throws unless `me` (holding `role`) may write in large group `s` right now. Admins always may. */
+  function mayWrite(s, me, role) {
+    if (role !== 'member' || s.kind !== 'group') return;
+    if (!s.members_post) throw err('only admins can post in this group', 403);
+    if (restrictedUntil(s.id, me)) throw err('an admin has stopped you posting in this group for now', 403);
+  }
+
   const topSeq = (sid) => q('SELECT MAX(seq) AS n FROM space_posts WHERE sid = ?').get(sid).n || 0;
 
   const mutedFor = (sid, me) => Boolean(q('SELECT muted FROM space_members WHERE sid = ? AND handle = ?').get(sid, me)?.muted);
@@ -109,7 +127,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       owner: s.kind === 'group' || roleOf(s.id, me) !== 'member' ? s.owner : undefined,
       epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
-      ...(me && roleOf(s.id, me) ? { unread: unreadOf(s.id, me), ...(mutedFor(s.id, me) ? { muted: true } : {}) } : {}),
+      ...(me && roleOf(s.id, me) ? {
+        unread: unreadOf(s.id, me), ...(mutedFor(s.id, me) ? { muted: true } : {}),
+        ...(restrictedUntil(s.id, me) ? { restrictedUntil: restrictedUntil(s.id, me) } : {}),
+      } : {}),
       e2ee: s.visibility === 'private',
       slow: Number(s.slow_seconds) || 0,
       protected: Boolean(s.protected),
@@ -117,6 +138,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       discussion: s.discussion || null,
       community: s.community || null,
       forum: Boolean(s.forum),
+      ...(s.kind === 'group' ? { membersPost: s.members_post !== 0 } : {}),
     };
   }
 
@@ -251,8 +273,9 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { left: true, rotate: s.visibility === 'private' };
     },
 
-    edit(me, { sid, name, about, topic, ads, slow, protected: locked, requests: ask, discussion, forum }) {
+    edit(me, { sid, name, about, topic, ads, slow, protected: locked, requests: ask, discussion, forum, membersPost }) {
       const { s } = need(sid, me, 'edit');
+      if (membersPost !== undefined && s.kind !== 'group') throw err('who may post is set for large groups');
       if (forum !== undefined && forum && s.kind !== 'group') throw err('topics are for large groups');
       if (topic !== undefined && topic !== null && !TOPICS.includes(topic)) throw err('unknown topic');
       let discussionId = s.discussion || null;
@@ -275,6 +298,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (forum !== undefined && Boolean(forum) !== Boolean(s.forum)) {
         q('UPDATE spaces SET forum = ? WHERE id = ?').run(forum ? 1 : 0, s.id);
         push(membersOf(s.id), { type: 'space_forum', sid: s.id, forum: Boolean(forum) });
+      }
+      if (membersPost !== undefined && Boolean(membersPost) !== (s.members_post !== 0)) {
+        q('UPDATE spaces SET members_post = ? WHERE id = ?').run(membersPost ? 1 : 0, s.id);
+        push(membersOf(s.id), { type: 'space_members_post', sid: s.id, membersPost: Boolean(membersPost) });
       }
       return { space: summary(space(s.id), me) };
     },
@@ -390,8 +417,11 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const { s, role } = need(sid, me, 'read');
       // channel subscriber lists are for admins only; group members see each other
       if (s.kind === 'channel' && role === 'member') throw err('only admins see the subscriber list', 403);
-      const rows = q("SELECT handle, role, joined_at AS joinedAt FROM space_members WHERE sid = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at LIMIT 200 OFFSET ?").all(s.id, Math.max(0, Number(offset) | 0));
-      return { members: rows, total: count(s.id) };
+      const rows = q("SELECT handle, role, joined_at AS joinedAt, restricted_until AS ru FROM space_members WHERE sid = ? ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, joined_at LIMIT 200 OFFSET ?").all(s.id, Math.max(0, Number(offset) | 0));
+      // only admins learn who is restricted
+      const t = now();
+      const members = rows.map(({ ru, ...m }) => (role !== 'member' && ru > t ? { ...m, restrictedUntil: ru } : m));
+      return { members, total: count(s.id) };
     },
 
     role(me, { sid, handle, role }) {
@@ -426,6 +456,28 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { unbanned: handle };
     },
 
+    /**
+     * Stop one member posting in a large group for `seconds` (RESTRICT_MAX at most), until lifted
+     * (`seconds: 'forever'`), or lift it (`seconds: 0`). They stay a member and keep reading.
+     */
+    restrict(me, { sid, handle, seconds }) {
+      const { s, role } = need(sid, me, 'remove');
+      if (s.kind !== 'group') throw err('only large groups restrict members; channel subscribers never post');
+      const theirs = roleOf(s.id, handle);
+      if (!theirs) throw err('not a member');
+      if (theirs === 'owner' || (theirs === 'admin' && role !== 'owner')) throw err('not allowed', 403);
+      if (theirs === 'admin') throw err('make them a member first');
+      let until = null;
+      if (seconds === 'forever') until = RESTRICT_FOREVER;
+      else if (seconds !== 0) {
+        if (!Number.isInteger(seconds) || seconds < 60 || seconds > RESTRICT_MAX) throw err('seconds: 0 (lift), 60 to 366 days, or "forever"');
+        until = now() + seconds * 1000;
+      }
+      q('UPDATE space_members SET restricted_until = ? WHERE sid = ? AND handle = ?').run(until, s.id, handle);
+      push([handle], { type: 'space_restricted', sid: s.id, until: until || 0 });
+      return { handle, restrictedUntil: until || 0 };
+    },
+
     /** A new key epoch (private spaces). The admin's device sends the new key to members itself. */
     rotate(me, { sid }) {
       const { s } = need(sid, me, 'rotate');
@@ -438,6 +490,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     post(me, { sid, id, body, topic }) {
       const { s, role } = need(sid, me, 'post');
+      mayWrite(s, me, role);
       let topicId = null;
       if (topic != null && topic !== 0) {
         if (!Number.isInteger(topic) || topic < 0) throw err('bad topic');
@@ -509,7 +562,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     // any member who may post starts a topic
     topic_create(me, { sid, title }) {
-      const { s } = need(sid, me, 'post');
+      const { s, role } = need(sid, me, 'post');
+      mayWrite(s, me, role);
       if (!s.forum) throw err('topics are off in this group');
       const json = topicTitle(s, title);
       if (q('SELECT COUNT(*) AS n FROM space_topics WHERE sid = ?').get(s.id).n >= MAX_TOPICS) throw err(`at most ${MAX_TOPICS} topics; delete one first`, 409);

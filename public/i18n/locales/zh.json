@@ -1337,5 +1337,19 @@
   "Topic name": "话题名称",
   "Delete this topic and everything posted in it?": "删除此话题及其中发布的所有内容？",
   "That topic was deleted": "该话题已被删除",
-  "No key for this group on this device yet.": "此设备上还没有该群组的密钥。"
+  "No key for this group on this device yet.": "此设备上还没有该群组的密钥。",
+  "Only admins post in this group. You can react.": "此群组仅管理员可发言。你可以添加回应。",
+  "An admin has stopped you posting here. You can still read and react.": "管理员已禁止你在此发言。你仍可阅读和添加回应。",
+  "An admin has stopped you posting here until {0}. You can still read and react.": "管理员已禁止你在此发言，直到 {0}。你仍可阅读和添加回应。",
+  "This topic is closed. You can react.": "此话题已关闭。你可以添加回应。",
+  "Members can send messages": "成员可以发送消息",
+  "Can't post": "禁止发言",
+  "Can't post until {0}": "禁止发言至 {0}",
+  "Let post": "允许发言",
+  "Restrict": "限制",
+  "Stop {0} posting for…": "禁止 {0} 发言…",
+  "They stay in the group and can still read and react.": "对方仍留在群组中，可以阅读和添加回应。",
+  "Until I lift it": "直到我解除",
+  "Restricted.": "已限制。",
+  "They can post again.": "对方可以再次发言。"
 }

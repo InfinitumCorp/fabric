@@ -5,7 +5,7 @@
 // the invite link's #fragment (never sent to the relay) or, after a key change, from an admin over
 // the one-to-one end-to-end encrypted session. Public channels are plaintext by design.
 
-import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/spaces.js';
+import { TOPICS, REACTIONS, RESTRICT_CHOICES, RESTRICT_FOREVER, can, channelHandle, showHandle } from '/shared/spaces.js';
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace, setFabricAdsAllowed } from '/ad-place.js';
@@ -19,6 +19,9 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const b64url = (s) => s.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64url = (s) => s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4);
 const newId = () => b64url(b64(crypto.getRandomValues(new Uint8Array(12))));
+/** May I post in space `s` right now? Large groups can be admins-only, or an admin can restrict me. */
+const restrictedNow = (s) => s.kind === 'group' && s.role === 'member' && Number(s.restrictedUntil) > Date.now();
+const mayPostIn = (s) => can(s.role, 'post', s.kind) && !(s.kind === 'group' && s.role === 'member' && (s.membersPost === false || restrictedNow(s)));
 const fmtTime = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtCount = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n));
 const MB = 1024 * 1024;
@@ -243,6 +246,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const locked = el('input'); locked.type = 'checkbox'; locked.checked = Boolean(s.protected);
     const ask = el('input'); ask.type = 'checkbox'; ask.checked = Boolean(s.requests);
     const forum = el('input'); forum.type = 'checkbox'; forum.checked = Boolean(s.forum);
+    const everyone = el('input'); everyone.type = 'checkbox'; everyone.checked = s.membersPost !== false;
     const discussion = el('input', 'text-input'); discussion.placeholder = 'Large group id for comments'; discussion.value = s.discussion || '';
     const cname = el('input', 'text-input'); cname.placeholder = 'Community name';
     const groupId = el('input', 'text-input'); groupId.placeholder = 'Large group id to link';
@@ -254,13 +258,17 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     );
     d.querySelector('label').append(locked, el('span', '', 'Don’t allow forwarding'));
     const askLabel = el('label', 'pref'); askLabel.append(ask, el('span', '', 'Join requests'));
-    if (s.kind === 'group') { const fl = el('label', 'pref'); fl.append(forum, el('span', '', 'Topics')); d.append(fl); }
+    if (s.kind === 'group') {
+      const fl = el('label', 'pref'); fl.append(forum, el('span', '', 'Topics'));
+      const ev = el('label', 'pref'); ev.append(everyone, el('span', '', 'Members can send messages'));
+      d.append(ev, fl);
+    }
     d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), cname, groupId,
       row(
         b('Cancel', 'ghost', () => d.close()),
         b('Save', 'primary', async () => {
           try {
-            await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null, ...(s.kind === 'group' ? { forum: forum.checked } : {}) });
+            await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null, ...(s.kind === 'group' ? { forum: forum.checked, membersPost: everyone.checked } : {}) });
             if (cname.value.trim()) {
               const made = await request({ type: 'space_community_create', name: cname.value.trim(), announce: s.id });
               if (groupId.value.trim() && made.community?.id) await request({ type: 'space_community_link', id: made.community.id, sid: groupId.value.trim() });
@@ -304,9 +312,10 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     p.textContent = s.e2ee
       ? (keyFor(s.id, s.epoch) ? '🔒 End-to-end encrypted. The relay stores only ciphertext; it does see who is a member and when posts are made.' : '🔒 End-to-end encrypted. Waiting for the current key from an admin: new posts can’t be read on this device yet.')
       : 'Public channel: not end-to-end encrypted. Anyone can read these posts, including the relay. Don’t post anything private here.';
-    const mayPost = can(s.role, 'post', s.kind);
+    const mayPost = mayPostIn(s);
     $('sp-composer').classList.toggle('hidden', !mayPost);
     $('sp-readonly').classList.toggle('hidden', mayPost);
+    readonlyLine(s);
     if (can(s.role, 'edit', s.kind) && !$('sp-tools')) {
       const tools = el('button', 'ghost small', 'Channel tools');
       tools.id = 'sp-tools'; tools.type = 'button';
@@ -568,7 +577,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     };
     nav.append(tab('General', 0));
     for (const t of topics) nav.append(tab(`${t.name || '🔒'}${t.closed ? ' · closed' : ''}`, t.id));
-    if (s && can(s.role, 'post', s.kind)) nav.append(btn('folder folder-edit', 'New topic', newTopic, 'Start a topic'));
+    if (s && mayPostIn(s)) nav.append(btn('folder folder-edit', 'New topic', newTopic, 'Start a topic'));
     const t = topics.find((x) => x.id === topicNow);
     if (t && s && (t.by === me() || s.role !== 'member')) {
       nav.append(btn('folder folder-edit', t.closed ? 'Reopen' : 'Close', () => topicEdit(t, { closed: !t.closed })));
@@ -576,8 +585,24 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       if (s.role !== 'member') nav.append(btn('folder folder-edit', 'Delete', () => { if (confirm('Delete this topic and everything posted in it?')) request({ type: 'space_topic_delete', sid: s.id, id: t.id }).catch((e) => toast(e.message)); }));
     }
     // the composer follows whether this topic is open to me
-    const mayPost = s && can(s.role, 'post', s.kind) && !(t?.closed && s.role === 'member');
-    if (s) { $('sp-composer').classList.toggle('hidden', !mayPost); $('sp-readonly').classList.toggle('hidden', mayPost); }
+    const mayPost = s && mayPostIn(s) && !(t?.closed && s.role === 'member');
+    if (s) { $('sp-composer').classList.toggle('hidden', !mayPost); $('sp-readonly').classList.toggle('hidden', mayPost); readonlyLine(s); }
+  }
+  /** Why I can't post here, under the posts. */
+  let liftTimer = null;
+  function readonlyLine(s) {
+    const line = $('sp-readonly');
+    clearTimeout(liftTimer);
+    if (s.kind !== 'group') line.textContent = 'Only the channel\'s admins post here. You can react.';
+    else if (restrictedNow(s)) {
+      line.textContent = s.restrictedUntil >= RESTRICT_FOREVER
+        ? 'An admin has stopped you posting here. You can still read and react.'
+        : `An admin has stopped you posting here until ${fmtTime(s.restrictedUntil)}. You can still read and react.`;
+      // the composer comes back by itself when the time is up (timers cap at about 24 days)
+      const left = s.restrictedUntil - Date.now();
+      if (left < 2 ** 31 - 1) liftTimer = setTimeout(() => { if (s.id === openSid) renderHead(); }, left + 500);
+    } else if (s.membersPost === false && s.role === 'member') line.textContent = 'Only admins post in this group. You can react.';
+    else line.textContent = 'This topic is closed. You can react.';
   }
   // window.prompt is missing in Electron and plain in WebViews, so ask in the app's own dialog
   function askTopicName(heading, value) {
@@ -920,8 +945,16 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         const { members, total } = await request({ type: 'space_members', sid: s.id });
         for (const m of members) {
           const li = el('li');
-          li.append(el('span', 'contact-name', showHandle(m.handle)), el('span', 'muted small', m.role === 'member' ? '' : m.role));
+          const tag = m.role !== 'member' ? m.role
+            : m.restrictedUntil >= RESTRICT_FOREVER ? 'Can\'t post'
+              : m.restrictedUntil > Date.now() ? `Can't post until ${fmtTime(m.restrictedUntil)}` : '';
+          li.append(el('span', 'contact-name', showHandle(m.handle)), el('span', 'muted small', tag));
           if (s.role === 'owner' && m.role !== 'owner') li.append(btn('ghost small', m.role === 'admin' ? 'Make member' : 'Make admin', async () => { await request({ type: 'space_role', sid: s.id, handle: m.handle, role: m.role === 'admin' ? 'member' : 'admin' }); openInfo(); }));
+          if (admin && s.kind === 'group' && m.role === 'member') {
+            li.append(m.restrictedUntil > Date.now()
+              ? btn('ghost small', 'Let post', () => restrictMember(s, m.handle, 0))
+              : btn('ghost small', 'Restrict', () => askRestrict(s, m.handle)));
+          }
           if (admin && m.role !== 'owner' && m.handle !== me() && (m.role === 'member' || s.role === 'owner')) li.append(btn('ghost small', 'Remove', () => removeMember(s, m.handle)));
           ul.append(li);
         }
@@ -939,6 +972,28 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   $('spw-close').onclick = () => whyDlg.close();
   $('spw-plus').onclick = () => { whyDlg.close(); switchTab('plus'); };
   async function copy(text) { try { await navigator.clipboard.writeText(text); toast('Copied'); } catch { prompt('Copy this link', text); } }
+
+  /** How long to stop a member posting: Telegram's short list, in the app's own dialog. */
+  function askRestrict(s, h) {
+    const d = el('dialog', 'fwd-dialog desk-dialog');
+    d.setAttribute('aria-label', 'Restrict');
+    d.append(el('h3', '', `Stop ${showHandle(h)} posting for…`), el('p', 'muted small', 'They stay in the group and can still read and react.'));
+    const labels = { 3600: '1 hour', 86400: '1 day', 604800: '1 week', forever: 'Until I lift it' };
+    const row = el('div', 'dialog-actions');
+    for (const secs of RESTRICT_CHOICES) row.append(btn('ghost', labels[secs], () => { d.close(); restrictMember(s, h, secs); }));
+    row.append(btn('ghost', 'Cancel', () => d.close()));
+    d.append(row);
+    d.addEventListener('close', () => d.remove());
+    document.body.append(d);
+    d.showModal();
+  }
+  async function restrictMember(s, h, seconds) {
+    try {
+      await request({ type: 'space_restrict', sid: s.id, handle: h, seconds });
+      toast(seconds ? 'Restricted.' : 'They can post again.');
+      openInfo();
+    } catch (e) { toast(e.message); }
+  }
 
   async function removeMember(s, h) {
     if (!confirm(`Remove ${showHandle(h)}? They won't be able to rejoin with a link.`)) return;
@@ -1079,6 +1134,15 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       case 'space_forum': {
         const s = spaces.find((x) => x.id === msg.sid);
         if (s) { s.forum = Boolean(msg.forum); if (s.id === openSid) openSpace(s.id); }
+        return true;
+      }
+      case 'space_members_post': case 'space_restricted': {
+        const s = spaces.find((x) => x.id === msg.sid);
+        if (s) {
+          if (msg.type === 'space_members_post') s.membersPost = Boolean(msg.membersPost);
+          else s.restrictedUntil = Number(msg.until) || 0;
+          if (s.id === openSid) renderHead();
+        }
         return true;
       }
       case 'space_pinned':

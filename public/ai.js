@@ -178,8 +178,14 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
   }
 
   // ---------- language detection ----------
+  // asked at most once a minute while it isn't ready: Chrome logs a warning on every unready ask,
+  // and detect() runs for every incoming message
+  let detectorAskedAt = -Infinity;
   async function detect(text) {
-    if (!detector && (await availability(g.LanguageDetector)) === 'available') detector = await g.LanguageDetector.create();
+    if (!detector && Date.now() - detectorAskedAt > 60_000) {
+      detectorAskedAt = Date.now();
+      if ((await availability(g.LanguageDetector)) === 'available') detector = await g.LanguageDetector.create();
+    }
     return detector ? detector.detect(text) : detectLanguage(text);
   }
 

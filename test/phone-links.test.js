@@ -125,3 +125,23 @@ test('relay: limits on codes, wrong guesses and lookups', async (t) => {
 test('handles typed with + resolve like @', () => {
   assert.equal(normalizeHandle('+ana'), '@ana.veil');
 });
+
+test('relay: changing number moves the link, keeps the account and the discoverable choice', async (t) => {
+  const { relay, verifier, port } = await relayWith(t);
+  const ana = await signIn(port, '@ana.veil');
+  const ben = await signIn(port, '@ben.veil');
+  t.after(() => { ana.ws.close(); ben.ws.close(); });
+  const OLD = '+15553330001', NEW = '+15553330002';
+
+  await ana.ask({ type: 'number_verify_start', number: OLD }, 'number_code_sent');
+  await ana.ask({ type: 'number_verify_check', code: verifier.peek(OLD) }, 'number_linked');
+  await ana.ask({ type: 'number_discoverable', on: true }, 'number_status');
+
+  await ana.ask({ type: 'number_verify_start', number: NEW }, 'number_code_sent');
+  const moved = await ana.ask({ type: 'number_verify_check', code: verifier.peek(NEW) }, 'number_linked');
+  assert.equal(moved.linked.discoverable, true, 'the opt-in carries over to the new number');
+  assert.equal(relay.store.numberLinkOf('@ana.veil').mac, numberMac(PEPPER, NEW), 'one link per account');
+
+  const r = await ben.ask({ type: 'number_lookup', numbers: [OLD, NEW] }, 'number_lookup');
+  assert.deepEqual(r.results, { [OLD]: null, [NEW]: '@ana.veil' }, 'the old number no longer finds ana');
+});

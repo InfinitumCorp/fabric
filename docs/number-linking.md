@@ -119,7 +119,8 @@ Today `phone_events` (calls, texts, voicemail metadata) sit in the relay store i
 - Opt-in "Find friends from my contacts" on Android: send numbers in batches under the same rate limits. Consider
   private set intersection (PSI) if the user base grows, so the relay learns nothing about non-matches.
 - Show "on FabriC++" badges in the dialer history.
-- Number change flow: move the link to a new number without losing chats (the account key doesn't change).
+- Number change flow: **built.** Verifying a new number moves the link (one link per account), keeps the account, its chats
+  and the discoverable choice; the old number stops resolving. Tested in `test/phone-links.test.js`.
 
 ## Order of work and size
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { enableHrvst } from "./hrvst.ts";
+import { enableHrvst, openEvent } from "./hrvst.ts";
 
 test("HRVST stays quiet without an https origin and on a defense build", async () => {
   let calls = 0;
@@ -33,6 +33,27 @@ test("a signed-in token posts consent and then an event", async () => {
       "https://hrvst.example/v1/usage/consents",
       "https://hrvst.example/v1/usage/events",
     ]);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});
+
+test("app.open carries the platform HRVST's catalog requires, and a random event id", async () => {
+  const bodies: any[] = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    bodies.push(JSON.parse(String(init.body)));
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    await enableHrvst("cid-token", { EXPO_PUBLIC_HRVST_URL: "https://hrvst.example" }, "ios");
+    const [event] = bodies[1].events;
+    assert.equal(event.name, "app.open");
+    assert.deepEqual(event.props, { platform: "ios", os: "ios" });
+    assert.match(event.eid, /^[A-Za-z0-9_-]{20}$/);
+    assert.notEqual(openEvent("android").eid, openEvent("android").eid);
+    assert.deepEqual(openEvent("android").props, { platform: "android", os: "android" });
+    assert.deepEqual(openEvent("windows").props, { platform: "web", os: "other" });
   } finally {
     globalThis.fetch = orig;
   }

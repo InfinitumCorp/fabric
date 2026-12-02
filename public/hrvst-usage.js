@@ -39,6 +39,45 @@
   const RETRY_MS = 30_000;
   const FLUSH_AT = 20;
 
+  /** 20 random characters for the server's duplicate check (not tied to the person or the device). */
+  function eventId() {
+    const c = typeof crypto !== "undefined" && crypto && typeof crypto.getRandomValues === "function" ? crypto : null;
+    const bytes = new Uint8Array(15);
+    if (c) c.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return Array.from(bytes, (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[b & 63]).join("").slice(0, 20);
+  }
+
+  /** FNV-1a 32-bit as 8 hex digits: errors are grouped by message without sending the message. */
+  function hash(text) {
+    let h = 0x811c9dc5;
+    const s = String(text || "");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, "0");
+  }
+
+  /**
+   * A route without ids, queries or fragments: `/Packets/pk_9f3a/decide?x=1` → `/packets/:id/decide`.
+   * A segment with a digit run, a long hex or uuid-like run, or a prefix_id shape becomes `:id`.
+   */
+  function cleanRoute(path) {
+    const p = String(path || "/").split(/[?#]/)[0].toLowerCase();
+    const parts = p.split("/").filter(Boolean).slice(0, 8).map((seg) => {
+      if (/\d{3,}/.test(seg) || /[0-9a-f]{8,}/.test(seg) || /^[a-z]{1,4}_[a-z0-9]{4,}$/.test(seg) || seg.length > 32) return ":id";
+      return seg.replace(/[^a-z0-9_.:-]/g, "") || ":id";
+    });
+    return `/${parts.join("/")}`.slice(0, 64);
+  }
+
+  /** The last path part of a script URL, without its query: where an error came from, not whose page. */
+  function sourceOf(url) {
+    const file = String(url || "").split(/[?#]/)[0].split("/").pop() || "";
+    return /^[A-Za-z0-9_.-]{1,40}$/.test(file) ? file : "inline";
+  }
+
   function init(options) {
     const app = String(options.app || "");
     const endpoint = String(options.endpoint || "").replace(/\/+$/, "");
@@ -46,6 +85,72 @@
     let queue = [];
     let timer = null;
     let ensuring = null;
+
+    // Events that could not be sent before the page or app closed (offline, server busy, a send still
+    // under way) wait in this device's storage and go out on the next launch. Each keeps its random event
+    // id, so one that did reach the server before closing is dropped there as a repeat. At most 100, none
+    // older than 7 days. They are saved with the signed-in person's Cumulus ID (options.owner) and sent
+    // only when that same person is signed in again, otherwise dropped; without options.owner nothing is
+    // kept on the device. Sign-out and clear() empty it. Missing or full storage means memory only.
+    const STORE_KEY = `hrvst-usage:q:${app}`;
+    const owner = typeof options.owner === "function" ? options.owner : null;
+    const storage = (() => {
+      try {
+        return !owner || options.storage === null ? null : options.storage || window.localStorage || null;
+      } catch {
+        return null;
+      }
+    })();
+    /** Batches being sent right now: saved with the queue until the server has them. */
+    const inflight = new Set();
+    /** What an earlier launch left: { owner, events }, merged once that owner is signed in. */
+    let restored = null;
+    function currentOwner() {
+      try {
+        const o = owner && owner();
+        return typeof o === "string" && o ? o : null;
+      } catch {
+        return null;
+      }
+    }
+    function persist() {
+      if (!storage) return;
+      try {
+        const events = [...inflight].flat().concat(queue);
+        const who = currentOwner() || (restored && restored.owner);
+        if (restored && restored.owner === who) events.unshift(...restored.events);
+        if (events.length && who) storage.setItem(STORE_KEY, JSON.stringify({ owner: who, events: events.slice(-100) }));
+        else storage.removeItem(STORE_KEY);
+      } catch {
+        // full or blocked: keep going from memory
+      }
+    }
+    (function restore() {
+      if (!storage) return;
+      try {
+        const saved = JSON.parse(storage.getItem(STORE_KEY) || "null");
+        const oldest = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        if (saved && typeof saved.owner === "string" && Array.isArray(saved.events)) {
+          const events = saved.events.filter((e) => e && typeof e === "object" && NAME.test(String(e.name)) && Date.parse(e.at) >= oldest).slice(-100);
+          if (events.length) restored = { owner: saved.owner, events };
+        }
+      } catch {
+        // a damaged entry is dropped
+      }
+      if (!restored) persist();
+    })();
+    /** Once someone is signed in: the earlier launch's events join the queue if they are that person's, else go. */
+    function adoptRestored() {
+      if (!restored) return;
+      const who = currentOwner();
+      if (!who) return;
+      if (who === restored.owner) {
+        queue = restored.events.concat(queue);
+        if (queue.length > 100) queue.splice(0, queue.length - 100);
+      }
+      restored = null;
+      persist();
+    }
 
     async function call(path, body, keepalive) {
       const t = token();
@@ -70,14 +175,25 @@
       clearTimeout(timer);
       timer = null;
       if (!token() || !queue.length) return;
+      adoptRestored();
+      if (!queue.length) return;
       const events = queue.splice(0, 100);
-      call("/events", { app, events }, keepalive).then(() => { sendFailedAt = 0; }, (error) => {
+      // Saved before sending: a page closed mid-send still has them on the next launch.
+      inflight.add(events);
+      persist();
+      call("/events", { app, events }, keepalive).then(() => {
+        inflight.delete(events);
+        sendFailedAt = 0;
+        persist();
+      }, (error) => {
+        inflight.delete(events);
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
         // goes back to the front and is tried again later, still at most 100 waiting.
-        if (error && (error.status === 400 || error.status === 413)) return;
+        if (error && (error.status === 400 || error.status === 413)) return persist();
         sendFailedAt = Date.now();
         queue.unshift(...events);
         if (queue.length > 100) queue.splice(100);
+        persist();
         if (!timer) timer = setTimeout(() => flush(false), RETRY_MS);
       });
     }
@@ -124,7 +240,8 @@
     function track(name, props) {
       if (!NAME.test(String(name))) return;
       const p = clean(props);
-      queue.push({ name: String(name), at: new Date().toISOString(), ...(p ? { props: p } : {}) });
+      // A random event id lets the server drop a batch sent twice (a retry after a lost reply).
+      queue.push({ name: String(name), at: new Date().toISOString(), eid: eventId(), ...(p ? { props: p } : {}) });
       if (queue.length > 100) queue.splice(0, queue.length - 100);
       if (!token()) return;
       enable().catch(() => {});
@@ -133,9 +250,12 @@
       else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
     }
 
-    window.addEventListener("pagehide", () => flush(true));
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); });
-    window.addEventListener("cumulus-id", () => { if (token()) enable().catch(() => {}); });
+    // Closing with nothing sendable (signed out, or a send already failing) still keeps what waits.
+    const away = () => (token() && queue.length ? flush(true) : persist());
+    window.addEventListener("pagehide", away);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") away(); });
+    // Signing out drops what waits, so nothing is sent later under the next person's sign-in.
+    window.addEventListener("cumulus-id", () => (token() ? enable().catch(() => {}) : clear()));
     if (token()) enable().catch(() => {});
 
     /**
@@ -144,11 +264,160 @@
      */
     function clear() {
       queue = [];
+      restored = null;
+      inflight.clear();
       clearTimeout(timer);
       timer = null;
+      if (storage) {
+        try {
+          storage.removeItem(STORE_KEY);
+        } catch {
+          // blocked storage: nothing was kept there
+        }
+      }
     }
 
-    return { track, enable, clear, isEnabled: () => !!token() };
+    // Typed helpers for the HRVST event catalog (GET /v1/usage/catalog). The server checks each one
+    // against its schema; a malformed one is dropped there with a reason, not stored.
+    const int = (n) => (Number.isFinite(Number(n)) ? Math.max(0, Math.round(Number(n))) : undefined);
+
+    /** A screen, tab or route was shown. Ids and queries are removed from the route first. */
+    function screen(route, from) {
+      track("screen.view", { route: cleanRoute(route), ...(from ? { from: cleanRoute(from) } : {}) });
+    }
+
+    /**
+     * A search was submitted (call it on submit, never per keystroke) with its result count. The query is
+     * trimmed and lower-cased here; the server drops it if anything personal is found in it.
+     */
+    function search(query, results, scope) {
+      const q = String(query || "").trim().toLowerCase();
+      track("search.submit", { results: int(results) ?? 0, query_len: Math.min(500, q.length), ...(q && q.length <= 80 ? { query: q } : {}), ...(scope ? { scope: String(scope) } : {}) });
+    }
+
+    function searchClick(position, scope) {
+      track("search.click", { position: int(position) ?? 0, ...(scope ? { scope: String(scope) } : {}) });
+    }
+
+    /** A named feature was used. */
+    function feature(name, first) {
+      track("feature.use", { feature: String(name), ...(typeof first === "boolean" ? { first } : {}) });
+    }
+
+    /** The person was shown a variant; later, the experiment's goal was reached. */
+    function exposure(experiment, variant) {
+      track("exp.exposure", { experiment: String(experiment), variant: String(variant) });
+    }
+    function convert(experiment, goal) {
+      track("exp.convert", { experiment: String(experiment), ...(goal ? { goal: String(goal) } : {}) });
+    }
+
+    /**
+     * Ask HRVST which variant of an experiment this person is in (stable per person; the server records
+     * the exposure). Resolves to the first variant (the control) when signed out or the server is away.
+     */
+    const assigned = {};
+    function assign(experiment, variants, weights) {
+      const key = `${experiment}|${(variants || []).join(",")}`;
+      if (!assigned[key]) {
+        const control = Array.isArray(variants) && variants.length ? String(variants[0]) : "control";
+        assigned[key] = (token() ? call("/assign", { app, experiment, variants, ...(weights ? { weights } : {}) }) : Promise.reject(new Error("not signed in")))
+          .then((r) => (r && typeof r.variant === "string" ? r.variant : control))
+          .catch(() => { delete assigned[key]; return control; });
+      }
+      return assigned[key];
+    }
+
+    /** An app error. Only a hash of the message is sent, never its text. */
+    let errorsSent = 0;
+    function error(kind, details) {
+      if (errorsSent >= 20) return; // a page in an error loop sends a few, not thousands
+      errorsSent++;
+      const d = details || {};
+      track("error.app", {
+        kind: String(kind || "error"),
+        ...(d.code ? { code: String(d.code).slice(0, 40) } : {}),
+        ...(d.message ? { msg_hash: hash(d.message) } : {}),
+        ...(d.source ? { source: sourceOf(d.source) } : {}),
+        ...(int(d.line) !== undefined && d.line ? { line: int(d.line) } : {}),
+        ...(d.route ? { route: cleanRoute(d.route) } : {}),
+        ...(typeof d.fatal === "boolean" ? { fatal: d.fatal } : {}),
+      });
+    }
+
+    const RATING = { lcp: [2500, 4000], fcp: [1800, 3000], cls: [0.1, 0.25], inp: [200, 500], ttfb: [800, 1800] };
+    /** A timing or vital in milliseconds (CLS is unitless). */
+    function timing(metric, value, route) {
+      const v = Number(value);
+      if (!Number.isFinite(v) || v < 0) return;
+      const r = RATING[metric];
+      track("perf.timing", {
+        metric: String(metric),
+        value: metric === "cls" ? Math.round(v * 1000) / 1000 : Math.round(v),
+        ...(route ? { route: cleanRoute(route) } : {}),
+        ...(r ? { rating: v <= r[0] ? "good" : v <= r[1] ? "needs-improvement" : "poor" } : {}),
+      });
+    }
+
+    /** Where the person came from: UTM tags on the landing URL and the referring host (another site only). */
+    function campaign(extra) {
+      const props = {};
+      try {
+        const params = new URLSearchParams(String(window.location && window.location.search || ""));
+        for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"]) {
+          const v = params.get(k);
+          if (v && /^[A-Za-z0-9 _.+-]{1,60}$/.test(v)) props[k] = v;
+        }
+        const ref = typeof document.referrer === "string" && document.referrer ? new URL(document.referrer).hostname : "";
+        if (ref && window.location && ref !== window.location.hostname) props.referrer_host = ref.toLowerCase();
+      } catch {
+        /* no location in this environment */
+      }
+      if (extra && typeof extra.install_source === "string") props.install_source = extra.install_source;
+      if (Object.keys(props).length) track("campaign.touch", { ...props, touch: "first" });
+    }
+
+    // Automatic capture: errors, unhandled rejections and web vitals. Never keystrokes, clipboard or form values.
+    const auto = options.auto === false ? {} : { errors: true, vitals: true, ...(options.auto || {}) };
+    const here = () => (window.location ? window.location.pathname : "/");
+    if (auto.errors) {
+      window.addEventListener("error", (e) => {
+        if (!e || (!e.message && !e.error)) return;
+        error("error", { message: e.message || String(e.error), source: e.filename, line: e.lineno, route: here() });
+      });
+      window.addEventListener("unhandledrejection", (e) => {
+        const reason = e && e.reason;
+        error("rejection", { message: reason && reason.message ? reason.message : String(reason), route: here() });
+      });
+    }
+    if (auto.vitals && typeof PerformanceObserver === "function") {
+      const seen = {};
+      const once = (metric, value) => { if (!seen[metric]) { seen[metric] = true; timing(metric, value, here()); } };
+      let lcp = 0;
+      let cls = 0;
+      let inp = 0;
+      const observe = (type, fn) => {
+        try {
+          new PerformanceObserver((list) => list.getEntries().forEach(fn)).observe({ type, buffered: true });
+        } catch {
+          /* this browser does not report that entry type */
+        }
+      };
+      observe("paint", (e) => { if (e.name === "first-contentful-paint") once("fcp", e.startTime); });
+      observe("largest-contentful-paint", (e) => { lcp = e.startTime; });
+      observe("layout-shift", (e) => { if (!e.hadRecentInput) cls += e.value; });
+      observe("event", (e) => { if (e.interactionId) inp = Math.max(inp, e.duration); });
+      observe("navigation", (e) => { once("ttfb", e.responseStart); if (e.loadEventEnd) once("load", e.loadEventEnd); });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "hidden") return;
+        if (lcp) once("lcp", lcp);
+        once("cls", cls);
+        if (inp) once("inp", inp);
+        flush(true);
+      });
+    }
+
+    return { track, enable, clear, isEnabled: () => !!token(), screen, search, searchClick, feature, exposure, convert, assign, error, timing, campaign };
   }
 
   window.HRVSTUsage = { init };

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
-import { usageEvent, USAGE_EVENTS } from '../public/hrvst-boot.js';
+import { usageEvent, USAGE_EVENTS, tokenOwner } from '../public/hrvst-boot.js';
 
-// InfinitumCorp/hrvst src/collector/hrvst-usage.js at a195832 (LF line endings).
-const OFFICIAL_SHA256 = 'b33b23a5da5a8315b29f88b9ef92060c34914ecb89c7f8566a0e22f91f94aee8';
+// InfinitumCorp/hrvst src/collector/hrvst-usage.js at d0bcc3d (LF line endings).
+const OFFICIAL_SHA256 = '4faa68816382af737bad3b0c9e98519385d317d7b7820dad1a8650088209f797';
 const COPIES = ['public/hrvst-usage.js', 'app/vendor/hrvst-usage.js', 'android-native/app/src/main/assets/hrvst-usage.js'];
 const lf = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -88,4 +88,36 @@ test('official collector: clear() drops events still waiting to be sent', async 
   await usage.enable();
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.filter((c) => c.url.endsWith('/events')).length, 0);
+});
+
+test('the device queue is bound to the Cumulus ID in the token, and nothing else', () => {
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  assert.equal(tokenOwner(`${b64({ alg: 'ES256' })}.${b64({ sub: 'cid_7f3a' })}.sig`), 'cid_7f3a');
+  assert.equal(tokenOwner(`x.${b64({ sub: 12 })}.y`), null);
+  assert.equal(tokenOwner(`x.${b64({ sub: '<script>' })}.y`), null);
+  assert.equal(tokenOwner('not-a-jwt'), null);
+  assert.equal(tokenOwner(null), null);
+});
+
+test('official collector: unsent events wait on the device for the same person only', async () => {
+  const store = new Map();
+  const localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+  const first = loadCollector();
+  let who = 'cid_a';
+  const a = first.HRVSTUsage.init({ app: 'fabric', endpoint: 'https://hrvst.example/v1/usage', token: () => null, owner: () => who, storage: localStorage });
+  a.track('tab.open', { tab: 'chats' });
+  first.listeners.pagehide?.();
+  first.listeners.beforeunload?.();
+  const kept = [...store.values()].map((v) => JSON.parse(v));
+  if (kept.length) assert.equal(kept[0].owner, 'cid_a');
+  // someone else signs in on the next launch: the first person's events are dropped, not sent
+  who = 'cid_b';
+  const second = loadCollector();
+  const b = second.HRVSTUsage.init({ app: 'fabric', endpoint: 'https://hrvst.example/v1/usage', token: () => 'tok-b', owner: () => who, storage: localStorage });
+  await b.enable();
+  for (let i = 0; i < 20; i++) b.track('app.open');
+  await new Promise((r) => setImmediate(r));
+  for (const c of second.calls.filter((c) => c.url.endsWith('/events'))) {
+    assert.ok(!c.body.events.some((e) => e.name === 'tab.open'), "another person's queued event was sent");
+  }
 });

@@ -73,3 +73,9 @@ jobs:
           name: fabric-androidTest-debug
           path: android-native/app/build/outputs/apk/androidTest/debug/*.apk
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fabric-shell-debug
+          path: android/shell/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

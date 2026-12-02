@@ -6,8 +6,9 @@ imports between the packages to those same paths.
 
 ## @noble/post-quantum 0.7.1, @noble/hashes 2.4.0, @noble/curves 2.4.0
 
-ML-KEM-768 (FIPS 203) for post-quantum session setup (`shared/pq.js`), and the SHA-3 and helper
-code it depends on. https://github.com/paulmillr/noble-post-quantum. License: MIT. None of the three
+ML-KEM-768 (FIPS 203) for post-quantum session setup (`shared/pq.js`), the RFC 9497 OPRF over
+ristretto255 for private number lookup (`shared/numberlookup.js`), and the hash and helper
+code they depend on. https://github.com/paulmillr/noble-post-quantum. License: MIT. None of the three
 packages ships a NOTICE file.
 
 - @noble/post-quantum: Copyright (c) 2024 Paul Miller (https://paulmillr.com)

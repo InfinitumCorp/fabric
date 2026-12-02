@@ -13,8 +13,12 @@
 //   FABRIC_PAYMENTS                 off (default) | test | stub. 'live' is refused on purpose.
 //   FABRIC_PLUS_CHECKOUT_URL        Stripe test-mode Payment Link (https://buy.stripe.com/test_…)
 //   FABRIC_STRIPE_WEBHOOK_SECRET    whsec_… of the test-mode webhook endpoint
+//   FABRIC_BURNER_CHECKOUT_LINKS    JSON {"1:month": "https://buy.stripe.com/test_…", "5:year": …}: one
+//                                   test-mode Payment Link per burner bundle. The same webhook grants
+//                                   the bundle (and extends it on each paid invoice of a subscription).
 
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { BUNDLES } from '../shared/burner.js';
 import { isValidHandle } from '../shared/crypto.js';
 import { TIERS, tierOf } from '../shared/tiers.js';
 
@@ -23,13 +27,30 @@ const CHECKOUT_TTL = DAY;
 const STRIPE_TOLERANCE_S = 300;
 const TEST_CHECKOUT_RE = /^https:\/\/(buy\.stripe\.com\/test_[A-Za-z0-9]+|checkout\.stripe\.com\/c\/pay\/cs_test_[A-Za-z0-9_#%-]+)$/;
 
+export const BUNDLE_KEY_RE = /^([0-9]+):(month|year)$/;
+
+/** FABRIC_BURNER_CHECKOUT_LINKS: {"size:period": test-mode link}. Anything else is dropped. */
+export function bundleLinksFromEnv(raw, log = console.log) {
+  if (!raw) return {};
+  let obj;
+  try { obj = JSON.parse(raw); } catch { log('[plus] FABRIC_BURNER_CHECKOUT_LINKS ignored: not JSON'); return {}; }
+  const out = {};
+  for (const [k, v] of Object.entries(obj && typeof obj === 'object' ? obj : {})) {
+    const m = BUNDLE_KEY_RE.exec(k);
+    if (!m || !BUNDLES.includes(Number(m[1]))) { log(`[plus] burner checkout link "${k}" ignored: keys are size:period with size ${BUNDLES.join(', ')}`); continue; }
+    if (!TEST_CHECKOUT_RE.test(String(v))) { log(`[plus] burner checkout link "${k}" ignored: only Stripe test-mode links are accepted`); continue; }
+    out[k] = String(v);
+  }
+  return out;
+}
+
 export function paymentsFromEnv(env = process.env, log = console.log) {
   const mode = String(env.FABRIC_PAYMENTS || 'off').toLowerCase();
   if (mode === 'live') {
     log('[plus] FABRIC_PAYMENTS=live is not supported: payments stay off until live mode is built and reviewed');
-    return { mode: 'off', checkoutUrl: null, webhookSecret: null };
+    return { mode: 'off', checkoutUrl: null, webhookSecret: null, bundleLinks: {} };
   }
-  if (!['off', 'test', 'stub'].includes(mode)) return { mode: 'off', checkoutUrl: null, webhookSecret: null };
+  if (!['off', 'test', 'stub'].includes(mode)) return { mode: 'off', checkoutUrl: null, webhookSecret: null, bundleLinks: {} };
   const url = String(env.FABRIC_PLUS_CHECKOUT_URL || '');
   if (mode === 'test' && url && !TEST_CHECKOUT_RE.test(url)) log('[plus] FABRIC_PLUS_CHECKOUT_URL ignored: only Stripe test-mode links (buy.stripe.com/test_…) are accepted');
   const secret = String(env.FABRIC_STRIPE_WEBHOOK_SECRET || '');
@@ -37,6 +58,7 @@ export function paymentsFromEnv(env = process.env, log = console.log) {
     mode,
     checkoutUrl: mode === 'test' && TEST_CHECKOUT_RE.test(url) ? url : null,
     webhookSecret: mode === 'test' && /^whsec_[A-Za-z0-9]+$/.test(secret) ? secret : null,
+    bundleLinks: mode === 'test' ? bundleLinksFromEnv(env.FABRIC_BURNER_CHECKOUT_LINKS, log) : {},
   };
 }
 
@@ -50,7 +72,12 @@ export function verifyStripeSignature(header, body, secret, now = Date.now()) {
   return sigs.some((s) => s.length === want.length && createHmac('sha256', 'cmp').update(s).digest('hex') === createHmac('sha256', 'cmp').update(want).digest('hex'));
 }
 
-export function createPlus({ store, payments = { mode: 'off' }, log = console.log, now = () => Date.now(), onChange = () => {} }) {
+/**
+ * @param {object} o
+ * @param {(b: {handle: string, size: number, period: string, id: string, expiresAt: number}) => void} [o.onBundle]
+ *   records a paid burner bundle (the phone service's grant); without it bundle checkout is off
+ */
+export function createPlus({ store, payments = { mode: 'off' }, log = console.log, now = () => Date.now(), onChange = () => {}, onBundle = null }) {
   const db = store.db;
   db.exec(`
 CREATE TABLE IF NOT EXISTS plus_subs (handle TEXT PRIMARY KEY, tier TEXT NOT NULL, source TEXT NOT NULL, ref TEXT, sub_id TEXT,
@@ -58,7 +85,15 @@ CREATE TABLE IF NOT EXISTS plus_subs (handle TEXT PRIMARY KEY, tier TEXT NOT NUL
 CREATE INDEX IF NOT EXISTS plus_subs_sub ON plus_subs (sub_id);
 CREATE TABLE IF NOT EXISTS plus_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bundle_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, bundle_id TEXT NOT NULL);
 `);
+  const bundleLinks = payments.bundleLinks || {};
+  /** Which bundles can be bought here, as "size:period" keys. */
+  const bundleOffers = () => (onBundle && payments.mode === 'test' && payments.webhookSecret ? Object.keys(bundleLinks) : []);
+  const periodMs = (period) => (period === 'year' ? 366 : 31) * DAY;
+  /** A bundle id the store accepts, the same for every renewal of one purchase. */
+  const bundleId = (stripeId) => 'st_' + createHash('sha256').update(String(stripeId)).digest('base64url').slice(0, 22);
   const row = (h) => db.prepare('SELECT * FROM plus_subs WHERE handle = ?').get(String(h));
 
   /** The plan in force for `handle` right now, with its limits. */
@@ -103,6 +138,29 @@ CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL
     return { url: u.toString(), testMode: true };
   }
 
+  /** A link to pay for a burner bundle on Stripe (test mode), with an opaque reference. */
+  function bundleCheckoutFor(handle, size, period) {
+    const key = `${size}:${period}`;
+    if (!bundleOffers().includes(key)) return null;
+    db.prepare('DELETE FROM bundle_checkouts WHERE created_at < ?').run(now() - CHECKOUT_TTL);
+    const ref = randomBytes(16).toString('base64url');
+    db.prepare('INSERT INTO bundle_checkouts (ref, handle, size, period, created_at) VALUES (?, ?, ?, ?, ?)').run(ref, handle, size, period, now());
+    const u = new URL(bundleLinks[key]);
+    u.searchParams.set('client_reference_id', ref);
+    return { url: u.toString(), testMode: true, size, period };
+  }
+
+  function bundlePaid({ handle, size, period, stripeId, subId, until }) {
+    if (!onBundle) { log(`[plus] a burner bundle was paid for ${handle} but burner numbers are off; grant it by hand`); return false; }
+    const id = bundleId(subId || stripeId);
+    onBundle({ handle, size, period, id, expiresAt: until });
+    if (subId) {
+      db.prepare('INSERT INTO bundle_subs (sub_id, handle, size, period, bundle_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (sub_id) DO NOTHING').run(subId, handle, size, period, id);
+    }
+    log(`[plus] burner bundle ${size}/${period} for ${handle} until ${new Date(until).toISOString()}`);
+    return true;
+  }
+
   /** Stripe webhook (test mode). Returns [status, body]. */
   function stripeWebhook(rawBody, signature) {
     if (payments.mode !== 'test' || !payments.webhookSecret) return [404, { error: 'payments are not in test mode' }];
@@ -114,16 +172,29 @@ CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL
     db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
     const o = ev.data?.object || {};
     if (ev.type === 'checkout.session.completed') {
-      const c = typeof o.client_reference_id === 'string' && db.prepare('SELECT handle FROM plus_checkouts WHERE ref = ?').get(o.client_reference_id);
+      const ref = typeof o.client_reference_id === 'string' ? o.client_reference_id : null;
+      const b = ref && db.prepare('SELECT handle, size, period FROM bundle_checkouts WHERE ref = ?').get(ref);
+      if (b) {
+        db.prepare('DELETE FROM bundle_checkouts WHERE ref = ?').run(ref);
+        const ok = bundlePaid({ handle: b.handle, size: b.size, period: b.period, stripeId: String(o.id || ref), subId: typeof o.subscription === 'string' ? o.subscription : null, until: now() + periodMs(b.period) });
+        return [200, ok ? { bundle: true } : { ignored: 'burner numbers are off' }];
+      }
+      const c = ref && db.prepare('SELECT handle FROM plus_checkouts WHERE ref = ?').get(ref);
       if (!c) return [200, { ignored: 'unknown reference' }];
       db.prepare('DELETE FROM plus_checkouts WHERE ref = ?').run(o.client_reference_id);
       grant(c.handle, 'plus', now() + 31 * DAY, { source: 'stripe-test', ref: String(o.id || '').slice(0, 80), subId: typeof o.subscription === 'string' ? o.subscription : null });
       return [200, { granted: true }];
     }
     if (ev.type === 'invoice.paid' && typeof o.subscription === 'string') {
+      const end = Number(o.lines?.data?.[0]?.period?.end) * 1000;
+      const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(o.subscription);
+      if (bs) {
+        const until = Number.isFinite(end) && end > now() ? end + DAY : now() + periodMs(bs.period);
+        bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: o.subscription, until });
+        return [200, { renewed: 'bundle' }];
+      }
       const r = db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(o.subscription);
       if (!r) return [200, { ignored: 'unknown subscription' }];
-      const end = Number(o.lines?.data?.[0]?.period?.end) * 1000;
       grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: o.subscription });
       return [200, { renewed: true }];
     }
@@ -150,7 +221,7 @@ CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL
   }
 
   return {
-    entitlements, grant, status, checkoutFor, stripeWebhook, stubActivate, setBadge, badges,
+    entitlements, grant, status, checkoutFor, bundleCheckoutFor, bundleOffers, stripeWebhook, stubActivate, setBadge, badges,
     list: (limit = 200) => db.prepare('SELECT handle, tier, source, started_at AS startedAt, expires_at AS expiresAt FROM plus_subs ORDER BY started_at DESC LIMIT ?').all(limit),
     revoke: (handle) => { db.prepare('DELETE FROM plus_subs WHERE handle = ?').run(String(handle)); onChange(handle); },
   };

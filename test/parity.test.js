@@ -69,3 +69,24 @@ test('link previews refuse private addresses and non-https', async () => {
   });
   assert.deepEqual(card, { title: 'Hello', description: 'World', site: 'example.com' });
 });
+
+test('link previews connect to the address that was checked, never to a second DNS answer', async () => {
+  // a rebinding DNS server: public for the check, loopback for anything after it
+  let lookups = 0;
+  const lookupImpl = async () => (++lookups === 1 ? [{ address: '93.184.216.34' }] : [{ address: '127.0.0.1' }]);
+  const seen = [];
+  const card = await fetchPreview('https://rebind.example/x', {
+    lookupImpl,
+    fetchImpl: async (url, opts) => { seen.push({ url: String(url), address: opts.address }); return { ok: true, status: 200, text: async () => '<title>Fine</title>' }; },
+  });
+  assert.equal(card.title, 'Fine');
+  assert.equal(lookups, 1, 'the name is resolved once');
+  assert.deepEqual(seen, [{ url: 'https://rebind.example/x', address: '93.184.216.34' }], 'and the fetch is told which address to use');
+});
+
+test('link previews: addresses that reach the relay itself or private networks over IPv6', () => {
+  for (const ip of ['::', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '64:ff9b::a00:1', '64:ff9b::7f00:1', 'fe80::1', 'fd00::1', 'ff02::1', '::127.0.0.1']) {
+    assert.equal(isPublicAddress(ip), false, ip);
+  }
+  for (const ip of ['2606:4700:4700::1111', '64:ff9b::808:808', '::ffff:8.8.8.8']) assert.equal(isPublicAddress(ip), true, ip);
+});

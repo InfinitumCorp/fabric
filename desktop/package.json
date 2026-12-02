@@ -23,7 +23,14 @@
   },
   "build": {
     "appId": "com.infinitum.fabric",
-    "protocols": [{ "name": "FabriC++ bot link", "schemes": ["fabric"] }],
+    "protocols": [
+      {
+        "name": "FabriC++ bot link",
+        "schemes": [
+          "fabric"
+        ]
+      }
+    ],
     "productName": "FabriC++",
     "copyright": "© The Infinitum Corporation",
     "directories": {
@@ -37,6 +44,14 @@
       "assets/**"
     ],
     "icon": "assets/icon.png",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "resetAdHocDarwinSignature": true
+    },
     "win": {
       "target": [
         {
@@ -52,7 +67,7 @@
           ]
         }
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.ico"
     },
     "nsis": {
       "oneClick": false,

@@ -4,6 +4,7 @@
 import { reconcile, lineFor } from '../shared/burner.js';
 import { newBurnCode, burnCodeHash, signBurnCode } from '../shared/burn-code.js';
 import { mountDialpad } from './dialpad.js';
+import { privateLookup } from '../shared/numberlookup.js';
 
 const $ = (id) => document.getElementById(id);
 const E164 = /^\+[1-9]\d{6,14}$/;
@@ -260,7 +261,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   function noteFabric(list) {
     const numbers = [...new Set(list.map((e) => e.peer).filter((p) => p && p !== 'unknown' && E164.test(p)))].slice(0, 50);
     if (!numbers.length) return;
-    request({ type: 'number_lookup', numbers }).then((r) => {
+    privateLookup(request, numbers).then((r) => {
       let changed = false;
       for (const e of list) {
         const h = r.results?.[e.peer];

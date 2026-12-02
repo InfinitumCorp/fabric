@@ -1,9 +1,16 @@
 // Fetches the title and description of one https page for a link card.
-// The address is resolved first and private, loopback and link-local answers are refused,
-// including after a redirect. Nothing but the title, description and hostname is kept.
+// The name is resolved once and private, loopback and link-local answers are refused; the page is
+// then fetched from that same address (the name only goes into TLS and the Host header), so a DNS
+// server can't answer "public" for the check and "loopback" for the connection. Redirects are not
+// followed, and at most 64 KB of the page is read. Nothing but the title, description and hostname
+// is kept.
 
+import http from 'node:http';
+import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+
+const MAX_BODY = 65536;
 
 const TITLE = /<title[^>]*>([^<]{1,200})<\/title>/i;
 const META = /<meta[^>]+(?:name|property)=["'](?:og:title|og:description|description)["'][^>]+content=["']([^"']{1,400})["'][^>]*>/gi;
@@ -24,13 +31,40 @@ function ipv4Private(ip) {
   return false;
 }
 
+/** An IPv6 address as eight 16-bit groups (with a trailing dotted IPv4 part folded in). */
+function groups6(ip) {
+  let s = ip.toLowerCase().replace(/%.*$/, '');
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (v4) {
+    const p = v4[1].split('.').map(Number);
+    s = s.slice(0, -v4[1].length) + `${((p[0] << 8) | p[1]).toString(16)}:${((p[2] << 8) | p[3]).toString(16)}`;
+  }
+  const [head, tail] = s.split('::');
+  const a = head ? head.split(':') : [];
+  const b = tail !== undefined && tail ? tail.split(':') : [];
+  const mid = tail !== undefined ? Array(8 - a.length - b.length).fill('0') : [];
+  return [...a, ...mid, ...b].map((x) => parseInt(x, 16));
+}
+const v4of = (g, i) => `${g[i] >> 8}.${g[i] & 255}.${g[i + 1] >> 8}.${g[i + 1] & 255}`;
+
 export function isPublicAddress(ip) {
   const v = isIP(ip);
   if (v === 4) return !ipv4Private(ip);
   if (v !== 6) return false;
-  const s = ip.toLowerCase();
-  if (s === '::1' || s.startsWith('fc') || s.startsWith('fd') || s.startsWith('fe80')) return false;
-  if (s.startsWith('::ffff:')) return isPublicAddress(s.slice(7));
+  const g = groups6(ip);
+  if (g.length !== 8 || g.some((x) => !Number.isInteger(x) || x < 0 || x > 0xffff)) return false;
+  const zeros = (n) => g.slice(0, n).every((x) => x === 0);
+  if (zeros(5) && g[5] === 0xffff) return isPublicAddress(v4of(g, 6)); // IPv4-mapped
+  if (zeros(6)) return false;                                         // ::, ::1, IPv4-compatible
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return isPublicAddress(v4of(g, 6)); // NAT64
+  if (g[0] === 0x64 && g[1] === 0xff9b) return false;                 // local-use NAT64
+  if (g[0] === 0x2002) return isPublicAddress(v4of(g, 1));            // 6to4
+  if (g[0] === 0x2001 && g[1] === 0) return false;                    // Teredo
+  if (g[0] === 0x2001 && g[1] === 0xdb8) return false;                // documentation
+  if (g[0] === 0x100 && zeros(4)) return false;                       // discard
+  if ((g[0] & 0xfe00) === 0xfc00) return false;                       // unique local
+  if ((g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xffc0) === 0xfec0) return false; // link-local, site-local
+  if ((g[0] & 0xff00) === 0xff00) return false;                       // multicast
   return true;
 }
 
@@ -61,21 +95,58 @@ function textOf(html) {
 }
 
 /**
- * @param {string} raw
- * @param {{ lookupImpl?: Function, fetchImpl?: Function, now?: number }} [opts]
+ * One request to one address, already checked: the hostname goes only into TLS (SNI and the
+ * certificate check) and the Host header, so nothing is resolved again. Answers like fetch
+ * ({ status, ok, text() }), with at most 64 KB of body. Plain http only when `allowHttp` (local
+ * development webhooks).
  */
-export async function fetchPreview(raw, { lookupImpl = lookup, fetchImpl = globalThis.fetch } = {}) {
+export function pinnedRequest(url, { address, method = 'GET', headers = {}, body = null, signal, allowHttp = false } = {}) {
+  const family = isIP(address);
+  if (!family) return Promise.reject(new Error('no address'));
+  const secure = url.protocol === 'https:';
+  if (!secure && !(allowHttp && url.protocol === 'http:')) return Promise.reject(new Error('https only'));
+  return new Promise((resolve, reject) => {
+    const req = (secure ? https : http).request(url, {
+      method, headers, signal,
+      ...(secure && !isIP(url.hostname) ? { servername: url.hostname } : {}),
+      lookup: (_host, opts, cb) => (opts?.all ? cb(null, [{ address, family }]) : cb(null, address, family)),
+    }, (res) => {
+      const chunks = [];
+      let n = 0;
+      const done = () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text: async () => Buffer.concat(chunks).subarray(0, MAX_BODY).toString('utf8') });
+      res.on('data', (c) => { if (n >= MAX_BODY) return; chunks.push(c); n += c.length; if (n >= MAX_BODY) res.destroy(); });
+      res.on('end', done);
+      res.on('close', done);
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body ?? undefined);
+  });
+}
+
+/** pinnedRequest for a GET over https. */
+export const pinnedGet = (url, opts = {}) => pinnedRequest(url, { ...opts, method: 'GET', allowHttp: false });
+
+/**
+ * @param {string} raw
+ * @param {{ lookupImpl?: Function, fetchImpl?: Function }} [opts] fetchImpl(url, { address, headers, signal })
+ *   must connect to `address` (pinnedGet does).
+ */
+export async function fetchPreview(raw, { lookupImpl = lookup, fetchImpl = pinnedGet } = {}) {
   let url;
   try { url = new URL(String(raw)); } catch { throw Object.assign(new Error('That link is not a web address.'), { status: 400 }); }
   if (url.protocol !== 'https:' || url.username || url.password) throw Object.assign(new Error('Link previews are https only.'), { status: 400 });
   if (!hostAllowed(url.hostname)) throw Object.assign(new Error('That address is not previewed.'), { status: 400 });
   const ip = await resolvePublic(url.hostname, lookupImpl).catch(() => null);
   if (!ip) throw Object.assign(new Error('That address is not previewed.'), { status: 400 });
-  const res = await fetchImpl(url, { redirect: 'manual', headers: { accept: 'text/html' }, signal: AbortSignal.timeout(4000) });
+  let res;
+  try {
+    res = await fetchImpl(url, { address: ip, redirect: 'manual', headers: { accept: 'text/html', 'user-agent': 'FabriC++ link preview' }, signal: AbortSignal.timeout(4000) });
+  } catch { throw Object.assign(new Error('That page did not answer.'), { status: 502 }); }
   if (res.status >= 300 && res.status < 400) throw Object.assign(new Error('Redirects are not previewed.'), { status: 400 });
   if (!res.ok) throw Object.assign(new Error('That page did not answer.'), { status: 502 });
-  const html = await res.text();
-  const { title, description } = textOf(html.slice(0, 65536));
+  const html = String(await res.text()).slice(0, MAX_BODY);
+  const { title, description } = textOf(html);
   if (!title) throw Object.assign(new Error('That page has no title.'), { status: 422 });
   return { title, ...(description ? { description } : {}), site: url.hostname };
 }

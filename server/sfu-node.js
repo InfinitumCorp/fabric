@@ -3,6 +3,7 @@
 //
 //   /ctl    the relay's control connection (token: HMAC of "ctl" with the shared secret)
 //   /link   another node joining its part of a room to ours (token: HMAC of "link|<room>")
+//   /probe  an empty 204 that devices time to find their nearest region (FABRIC_SFU_PROBE=1)
 //
 //   FABRIC_SFU_NODE_SECRET=<shared with the relay> SFU_NODE_PORT=8800 npm run sfu-node
 //   FABRIC_SFU_PUBLIC_IP, FABRIC_SFU_PORTS   as for the relay's own SFU (public address, UDP range)
@@ -32,6 +33,11 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
 
   const server = tls ? https.createServer(tls) : http.createServer();
   server.on('request', (req, res) => {
+    if (req.url === '/probe' && (req.method === 'GET' || req.method === 'HEAD')) {
+      // nothing in it, nothing kept: only how long the round trip takes matters
+      res.writeHead(204, { 'access-control-allow-origin': '*', 'timing-allow-origin': '*', 'cache-control': 'no-store' });
+      return res.end();
+    }
     if (req.url === '/health') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ ok: true, ...sfu.stats() })); }
     res.writeHead(404); res.end();
   });
@@ -102,10 +108,22 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (ip.length) pcConfig.iceAdditionalHostAddresses = ip;
   const range = /^(\d+)-(\d+)$/.exec(process.env.FABRIC_SFU_PORTS || '');
   if (range) pcConfig.icePortRange = [Number(range[1]), Number(range[2])];
-  await createSfuNode({
+  const node = await createSfuNode({
     port: Number(process.env.SFU_NODE_PORT || 8800),
     secret: process.env.FABRIC_SFU_NODE_SECRET,
     tls: cert && key ? { cert: fs.readFileSync(cert), key: fs.readFileSync(key) } : null,
     pcConfig,
   });
+  // systemd and container stops send SIGTERM: close the peer connections and sockets, so members'
+  // devices see the node go at once and rejoin through the relay, instead of waiting on a timeout
+  let stopping = false;
+  const finish = (sig) => {
+    if (stopping) process.exit(1); // a second signal: don't wait
+    stopping = true;
+    console.log(`[sfu-node] ${sig}: shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    node.close().then(() => process.exit(0), () => process.exit(1));
+  };
+  process.on('SIGINT', () => finish('SIGINT'));
+  process.on('SIGTERM', () => finish('SIGTERM'));
 }

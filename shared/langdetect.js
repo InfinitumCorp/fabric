@@ -1,6 +1,6 @@
 // A small language detector for browsers without one built in (Chrome has LanguageDetector).
 // It only needs to tell apart the languages the translation models cover: the script first
-// (Han, kana, Hangul, Cyrillic, Arabic, Devanagari), then common words for Latin-script text.
+// (Han, kana, Hangul, Cyrillic, Arabic, Devanagari, Hebrew, Thai), then common words for Latin-script text.
 // It answers in the LanguageDetector shape: [{ detectedLanguage, confidence }], best first.
 
 const WORDS = {
@@ -16,10 +16,14 @@ const WORDS = {
   tr: 've bir bu da de ne ben sen biz değil için nasılsın merhaba teşekkürler yarın görüşürüz evet hayır ama çok iyi',
   id: 'dan yang di ke dari ini itu tidak saya kamu kita apa kabar halo terima kasih besok sampai jumpa ya sangat baik',
   vi: 'và là của có không tôi bạn chúng ta này đó xin chào cảm ơn ngày mai hẹn gặp lại rất tốt',
+  ro: 'și este sunt nu eu tu noi ce cum ești bună salut mulțumesc mâine ne vedem da dar foarte bine la revedere pe în cu pentru',
+  ca: 'el els les és amb què com estàs hola bon dia gràcies demà ens veiem però molt bé jo adéu fins aviat aquesta nit',
 };
 const LISTS = Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, new Set(v.split(' '))]));
 // letters that settle it among Latin-script languages
 const MARKS = [
+  [/[șțşţ]/i, 'ro'],
+  [/l·l|ï/i, 'ca'],
   [/[ơưăđ]|[ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i, 'vi'],
   [/[łśźżąęń]/i, 'pl'],
   [/[ığş]/i, 'tr'],
@@ -43,6 +47,8 @@ export function detectLanguage(text) {
   if (share(/\p{Script=Han}/gu) > 0.3) return sure('zh', 0.9);
   if (share(/\p{Script=Arabic}/gu) > 0.3) return sure('ar', 0.9);
   if (share(/\p{Script=Devanagari}/gu) > 0.3) return sure('hi', 0.9);
+  if (share(/\p{Script=Hebrew}/gu) > 0.3) return sure('he', 0.9);
+  if (share(/\p{Script=Thai}/gu) > 0.3) return sure('th', 0.9);
   if (share(/\p{Script=Cyrillic}/gu) > 0.3) return /[іїєґІЇЄҐ]/u.test(s) ? sure('uk', 0.9) : sure('ru', 0.85);
   if (share(/\p{Script=Latin}/gu) < 0.5) return [{ detectedLanguage: 'und', confidence: 0 }];
 

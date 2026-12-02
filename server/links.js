@@ -15,6 +15,7 @@
 
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { Buckets } from './limits.js';
+import { oprfKey, evaluate, entryFor, PREFIX_RE } from '../shared/numberlookup.js';
 
 export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const LINK_TTL_MS = 365 * 86_400_000;      // re-verify yearly: carriers recycle numbers
@@ -93,11 +94,15 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
   const pepper = cfg.pepper || store.secret('number-pepper'); // dev only: a pepper kept beside the data
   verifier ??= cfg.mode === 'dev' ? devVerifier(log) : twilioVerifier({ ...cfg, fetchImpl });
   const mac = (number) => numberMac(pepper, number);
+  // private lookup (shared/numberlookup.js): the OPRF key comes from the pepper, so like the pepper
+  // it stays out of the database, and a leaked database can't be used to compute tags
+  const oprfSk = oprfKey(createHmac('sha256', pepper).update('fabric-number-oprf').digest());
   const limits = {
     codeHour: new Buckets(3, 3 / 3600, { now }),       // code requests per account: 3 an hour
     codeDay: new Buckets(10, 10 / 86400, { now }),     // and 10 a day
     perNumber: new Buckets(1, 1 / 120, { now }),       // per number: one text, then 2 minutes' rest
     lookups: new Buckets(200, 200 / 86400, { now }),   // numbers looked up per account per day
+    buckets: new Buckets(400, 400 / 86400, { now }),   // private-lookup buckets fetched per account per day
   };
   const pending = new Map(); // handle -> { mac, number, wrong, expires }
 
@@ -146,7 +151,7 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         }
         pending.delete(me.handle);
         const before = store.numberLinkOf(me.handle);
-        const prev = store.linkNumber(p.mac, me.handle, now(), before?.discoverable ?? false);
+        const prev = store.linkNumber(p.mac, me.handle, now(), before?.discoverable ?? false, await entryFor(oprfSk, p.number, me.handle));
         // a recycled number: whoever had it before loses the link, and is told
         if (prev && prev !== me.handle) notify(prev, { ...status(prev), reason: 'claimed' });
         notify(me.handle, status(me.handle)); // the account's other devices
@@ -179,6 +184,27 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
           results[n] = live(row) && row.discoverable ? row.handle : null;
         }
         return reply({ type: 'number_lookup', results });
+      }
+
+      // private lookup, step 1: evaluate blinded numbers (counted like plain lookups: this is the
+      // step that could be used to walk the number space)
+      case 'number_oprf': {
+        const list = Array.isArray(msg.blinded) ? msg.blinded : [];
+        if (!list.length || list.length > MAX_LOOKUP) return fail(`look up 1 to ${MAX_LOOKUP} numbers at a time`);
+        if (limits.lookups.take(me.handle, list.length)) return fail('too many lookups today; try again later');
+        const evaluated = list.map((b) => (typeof b === 'string' && b.length <= 64 ? evaluate(oprfSk, b) : null));
+        if (evaluated.includes(null)) return fail('malformed lookup');
+        return reply({ type: 'number_oprf', evaluated });
+      }
+
+      // step 2: the buckets those numbers fall in; entries are tags and sealed handles only
+      case 'number_bucket': {
+        const prefixes = Array.isArray(msg.prefixes) ? [...new Set(msg.prefixes.map(String))] : [];
+        if (!prefixes.length || prefixes.length > MAX_LOOKUP || !prefixes.every((x) => PREFIX_RE.test(x))) return fail(`ask for 1 to ${MAX_LOOKUP} buckets`);
+        if (limits.buckets.take(me.handle, prefixes.length)) return fail('too many lookups today; try again later');
+        const since = now() - LINK_TTL_MS;
+        const buckets = Object.fromEntries(prefixes.map((x) => [x, store.numberBucket(x, since)]));
+        return reply({ type: 'number_bucket', buckets, legacy: store.numberLegacyLinks(since) });
       }
 
       default:

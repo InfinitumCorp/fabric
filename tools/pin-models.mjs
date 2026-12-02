@@ -2,7 +2,8 @@
 // pass through. LFS files use the SHA-256 Hugging Face publishes (X-Linked-ETag); the first of
 // those is downloaded and checked. Small files are downloaded and hashed here.
 //
-//   node tools/pin-models.mjs
+//   node tools/pin-models.mjs                  every model (re-pins at the source's current commit)
+//   node tools/pin-models.mjs <id> [<id>…]     only these, merged into the existing pins
 //
 // A file the source does not have is left out. The relay then answers 404 for it and does not
 // ask the source again.
@@ -40,9 +41,11 @@ async function sha256Of(url) {
   return { sha256: h.digest('hex'), size: n };
 }
 
-const models = {};
+const only = process.argv.slice(2);
+for (const id of only) if (!MODEL_IDS.includes(id)) throw new Error(`${id} is not in shared/models.js`);
+const models = only.length ? JSON.parse(fs.readFileSync(out, 'utf8')).models : {};
 let checkedLfs = false;
-for (const id of MODEL_IDS) {
+for (const id of only.length ? only : MODEL_IDS) {
   const files = {};
   let revision = null;
   for (const file of modelFiles(id)) {

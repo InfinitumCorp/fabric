@@ -344,14 +344,42 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
 
   const deviceTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } };
 
+  // FABRIC_SFU_PROBE=1: time two fetches to each region's probe (the first also sets up TLS) and
+  // keep the faster. Sent with sfu_join only; nothing here is stored. At most 1.5 s in total.
+  async function probeRegions(probes) {
+    if (!Array.isArray(probes) || !probes.length) return null;
+    const one = async (url) => {
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), 1500);
+      try {
+        let best = Infinity;
+        for (let i = 0; i < 2; i++) {
+          const t0 = performance.now();
+          const r = await fetch(url, { cache: 'no-store', mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal });
+          if (!r.ok) return null;
+          best = Math.min(best, performance.now() - t0);
+        }
+        return Math.round(best);
+      } catch { return null; } finally { clearTimeout(t); }
+    };
+    const ok = probes.filter((p) => p && /^[a-z0-9-]{1,16}$/.test(p.region) && /^https?:\/\/[^\s/]+\/probe$/.test(p.url)).slice(0, 16);
+    const ms = await Promise.all(ok.map((p) => one(p.url)));
+    const rtt = {};
+    ok.forEach((p, i) => { if (ms[i] != null) rtt[p.region] = ms[i]; });
+    return Object.keys(rtt).length ? rtt : null;
+  }
+
   async function joinSfu(c, room) {
     if (c.sfu?.room === room || call !== c) return;
     if (c.sfu) leaveSfu(c, false);
     const S = c.sfu = { room, pc: null, up: null, streams: {}, peers: new Map(), inRoom: new Set(), goneTimers: new Map(), levels: new Map(), view: '' };
     try {
-      // with nodes in several regions, the time zone picks a node near this device (not stored)
-      const tz = (await relayInfo(c)).sfuRegions ? deviceTimeZone() : null;
-      await relay.request({ type: 'sfu_join', room, ...(tz ? { tz } : {}) });
+      // with nodes in several regions, measured timings (else the time zone) pick a node near this device (not stored)
+      const info = await relayInfo(c);
+      const tz = info.sfuRegions ? deviceTimeZone() : null;
+      const rtt = info.sfuRegions ? await probeRegions(info.sfuProbes) : null;
+      if (c.sfu !== S) return;
+      await relay.request({ type: 'sfu_join', room, ...(tz ? { tz } : {}), ...(rtt ? { rtt } : {}) });
       if (c.sfu !== S) return;
       await publishSfu(c, S);
     } catch (e) {

@@ -6,7 +6,8 @@ import path from 'node:path';
 import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
 import { runTask, calc, parseDuration, fmtDuration, MAX_REMINDERS } from '../server/scalvs-tasks.js';
-import { createAi } from '../server/scalvs-ai.js';
+import Anthropic from '@anthropic-ai/sdk';
+import { createAi, aiFromEnv, DEFAULT_MODEL } from '../server/scalvs-ai.js';
 import { SCALVS_HANDLE } from '../server/scalvs.js';
 import { generateUserIdentity, generateSigningKey, ownershipProof } from '../shared/crypto.js';
 import { SessionManager, emptyStore } from '../shared/session.js';
@@ -102,6 +103,45 @@ test('AI tasks: one Claude call each, chat history resent unchanged, daily cap, 
   answer = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'New day.' }] };
   assert.equal(await ai.ask('@amy.veil', 'again'), 'New day.');
   assert.equal(calls.at(-1).messages.length, 1, 'an idle chat starts over');
+});
+
+test('AI tasks: settings from the environment, API errors, empty replies, a long chat starting over', async () => {
+  assert.equal(aiFromEnv({}), null, 'off without a key');
+  assert.equal(aiFromEnv({ ANTHROPIC_API_KEY: 'k', FABRIC_SCALVS_AI: '0' }), null, 'turned off');
+  assert.deepEqual(aiFromEnv({ ANTHROPIC_API_KEY: 'k' }), { apiKey: 'k', model: DEFAULT_MODEL, dailyPerUser: 50 });
+  assert.deepEqual(aiFromEnv({ ANTHROPIC_API_KEY: 'a', FABRIC_SCALVS_AI_KEY: 'b', FABRIC_SCALVS_MODEL: 'claude-sonnet-5-5', FABRIC_SCALVS_AI_DAILY: '0' }),
+    { apiKey: 'b', model: 'claude-sonnet-5-5', dailyPerUser: 50 }, 'own key first; a zero cap falls back to the default');
+  assert.equal(aiFromEnv({ ANTHROPIC_API_KEY: 'k', FABRIC_SCALVS_AI_DAILY: '7' }).dailyPerUser, 7);
+
+  const logs = [];
+  let fail = null;
+  let answer = { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }] };
+  const calls = [];
+  const client = { beta: { messages: { create: async (req) => { calls.push(req); if (fail) throw fail; return answer; } } } };
+  const ai = createAi({ client, dailyPerUser: 100, log: (m) => logs.push(m) });
+  assert.match(await ai.ask('@amy.veil', 'hm'), /nothing useful/, 'no text in the reply');
+
+  fail = new Anthropic.RateLimitError(429, { type: 'error', error: { type: 'rate_limit_error', message: 'slow down' } }, 'slow down', new Headers());
+  await assert.rejects(ai.ask('@amy.veil', 'x'), (e) => /busy/.test(e.userMessage));
+  fail = new Anthropic.AuthenticationError(401, { type: 'error', error: { type: 'authentication_error', message: 'bad key' } }, 'bad key', new Headers());
+  await assert.rejects(ai.ask('@amy.veil', 'x'), (e) => e === fail && !e.userMessage);
+  fail = new Anthropic.InternalServerError(500, { type: 'error', error: { type: 'api_error', message: 'oops' } }, 'oops', new Headers());
+  await assert.rejects(ai.ask('@amy.veil', 'x'));
+  fail = new Error('ECONNRESET');
+  await assert.rejects(ai.ask('@amy.veil', 'x'));
+  assert.deepEqual(logs, ['[scalvs] AI key rejected; check FABRIC_SCALVS_AI_KEY', '[scalvs] AI error 500', '[scalvs] AI unreachable: ECONNRESET']);
+  assert.ok(!logs.some((l) => l.includes('slow down') || l.includes('x')), 'no message text in the log');
+
+  // eight turns are kept; the request after them starts a fresh chat
+  fail = null;
+  answer = { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] };
+  ai.forget('@amy.veil');
+  for (let i = 0; i < 8; i++) await ai.ask('@amy.veil', `turn ${i}`);
+  assert.equal(calls.at(-1).messages.length, 15, 'seven earlier turns resent');
+  await ai.ask('@amy.veil', 'turn 8');
+  assert.equal(calls.at(-1).messages.length, 17, 'all eight kept turns resent');
+  await ai.ask('@amy.veil', 'turn 9');
+  assert.equal(calls.at(-1).messages.length, 1, 'then it starts over');
 });
 
 // ---------- end to end over a relay ----------
@@ -309,4 +349,61 @@ test('open-model files: missing ones are fetched, a cut-off download resumes wit
   assert.deepEqual(fs.readFileSync(path.join(dir, 'org/m/onnx/model_uint8.onnx')), body);
   assert.deepEqual(ranges, [null, 'bytes=4000-']);
   assert.equal(await ensureModelFiles({ dir, source, model: 'org/m' }), 0, 'nothing fetched twice');
+});
+
+test('open-model files are pinned: the pinned commit, and nothing kept or loaded that does not match', async (t) => {
+  const { localPins, LOCAL_FILES } = await import('../server/scalvs-local.js');
+  const { createHash } = await import('node:crypto');
+  const REV = 'a'.repeat(40);
+  const content = Object.fromEntries(LOCAL_FILES.map((f) => [f, Buffer.from(`contents of ${f}`)]));
+  const urls = [];
+  let evil = false;
+  const server = http.createServer((req, res) => {
+    urls.push(req.url);
+    const file = req.url.split(`/resolve/${REV}/`)[1];
+    const body = file && content[file] ? (evil ? Buffer.from('tampered!') : content[file]) : null;
+    if (!body) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-length': body.length });
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-pins-'));
+  t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const source = `http://127.0.0.1:${server.address().port}`;
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  const pins = new Map(LOCAL_FILES.map((f) => [f, { sha256: sha(content[f]), size: content[f].length, revision: REV }]));
+  const model = 'org/m';
+  const dest = (f) => path.join(dir, model, f);
+
+  // the source serves something else: refused, nothing kept
+  evil = true;
+  await assert.rejects(ensureModelFiles({ dir, source, model, pins, tries: 1 }), /does not match its pinned SHA-256/);
+  assert.equal(fs.existsSync(dest('config.json')), false);
+  assert.equal(fs.existsSync(`${dest('config.json')}.part`), false);
+
+  evil = false;
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), LOCAL_FILES.length);
+  assert.ok(urls.every((u) => u.includes(`/resolve/${REV}/`)), 'always the pinned commit');
+  urls.length = 0;
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), 0, 'matching files are not fetched again');
+  assert.deepEqual(urls, []);
+
+  // a file changed on disk is fetched again before the model is loaded
+  fs.writeFileSync(dest('tokenizer.json'), 'changed');
+  assert.equal(await ensureModelFiles({ dir, source, model, pins }), 1);
+  assert.deepEqual(fs.readFileSync(dest('tokenizer.json')), content['tokenizer.json']);
+
+  // a file pins don't cover is refused rather than fetched unchecked
+  await assert.rejects(ensureModelFiles({ dir, source, model, pins, files: ['other.json'] }), /no pin/);
+
+  // the real pins: every file at one commit, the shared ones the same as the browser's
+  const real = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8'));
+  const lp = localPins(real);
+  const qwen = real.models['onnx-community/Qwen2.5-0.5B-Instruct'];
+  assert.deepEqual([...lp.keys()], LOCAL_FILES);
+  for (const [f, p] of lp) {
+    assert.equal(p.revision, qwen.revision, f);
+    if (qwen.files[f]) assert.equal(p.sha256, qwen.files[f].sha256, f);
+  }
+  assert.throws(() => localPins({ models: {} }), /no commit/);
 });

@@ -1,8 +1,9 @@
-# Auto deploy to Cloudflare, every 30 minutes.
+# Auto deploy to Cloudflare when CI finishes on main (no schedule: nothing runs while nothing changes).
 #
-# Each run deploys only when main's latest commit is not deployed yet AND every other check on that
-# commit finished green. Deploys are recorded as GitHub "production" deployments, so the next run
-# knows what is live. Run it by hand from the Actions tab ("Run workflow"); tick "force" to redeploy.
+# Every CI workflow that completes on main starts the gate below; it deploys only when that commit is
+# not deployed yet AND every other check on it finished green, so the last workflow to finish deploys.
+# Deploys are recorded as GitHub "production" deployments, so the next run knows what is live.
+# Run it by hand from the Actions tab ("Run workflow"); tick "force" to redeploy.
 #
 # Needs two secrets, added by a person (repository or organization level):
 #   CLOUDFLARE_API_TOKEN   (Workers Scripts: Edit, Pages: Edit, Account: Read)
@@ -10,8 +11,10 @@
 # Without them every run is a no-op that says so, instead of failing.
 name: Auto deploy
 on:
-  schedule:
-    - cron: "7,37 * * * *"
+  workflow_run:
+    workflows: ["Relay and web client", "Android", "App core", "core", "Desktop"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:
@@ -28,18 +31,21 @@ permissions:
 jobs:
   gate:
     name: auto-deploy gate
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       go: ${{ steps.gate.outputs.go }}
+      sha: ${{ steps.gate.outputs.sha }}
     steps:
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
           FORCE: ${{ inputs.force || false }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
-          sha="$GITHUB_SHA"
+          sha="$SHA"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           say() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
           if [ "$HAS_TOKEN" != "true" ]; then say "CLOUDFLARE_API_TOKEN is not set for this repository; nothing deployed."; echo go=false >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$FORCE" = "true" ]; then say "Forced deploy of $sha."; echo go=true >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -58,13 +64,15 @@ jobs:
     name: auto-deploy
     needs: gate
     if: needs.gate.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

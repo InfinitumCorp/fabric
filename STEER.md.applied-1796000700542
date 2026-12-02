@@ -1,0 +1,3 @@
+﻿STOP re-reading core/src/bridge.ts. You already wrote and re-read it. Move on.
+
+Next tool must be write_file of the next increment in a DIFFERENT official source file under core/src, app/, server/, or shared/. Emit complete JSON. Do not git push, merge, or deploy.

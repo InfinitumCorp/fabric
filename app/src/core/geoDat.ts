@@ -283,7 +283,7 @@ function parseGeoSite(buf: Uint8Array, start: number, end: number): GeoSiteEntry
 }
 
 function parseDomain(buf: Uint8Array, start: number, end: number): DomainRule {
-  let type = DomainKind.Plain;
+  let type: number = DomainKind.Plain;
   let value = "";
   let i = start;
   while (i < end) {
@@ -352,15 +352,13 @@ export function loadGeoLists(geoip: Uint8Array, geosite: Uint8Array): GeoLists {
     countryOf(ip: string): string | null {
       const bytes = parseIp(ip);
       if (!bytes) return null;
-      let best: { code: string; prefix: number; index: number } | null = null;
-      ipEntries.forEach((entry, index) => {
-        if (entry.reverseMatch || !/^[A-Za-z]{2}$/.test(entry.code)) return;
+      // the longest prefix wins; on a tie, the entry listed first
+      let best: { code: string; prefix: number } | null = null;
+      for (const entry of ipEntries) {
+        if (entry.reverseMatch || !/^[A-Za-z]{2}$/.test(entry.code)) continue;
         const hit = entryHit(entry, bytes);
-        if (!hit) return;
-        if (!best || hit.prefix > best.prefix || (hit.prefix === best.prefix && index < best.index)) {
-          best = { code: entry.code.toUpperCase(), prefix: hit.prefix, index };
-        }
-      });
+        if (hit && (!best || hit.prefix > best.prefix)) best = { code: entry.code.toUpperCase(), prefix: hit.prefix };
+      }
       return best ? best.code : null;
     },
     matches(ip: string): string[] {

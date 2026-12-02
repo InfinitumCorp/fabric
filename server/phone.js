@@ -22,6 +22,7 @@
 //   FABRIC_BURNER_POOL            comma-separated numbers bought for lending out as burners
 //   FABRIC_BURNER_COOLDOWN_DAYS   how long a burned number rests before anyone else gets it (default 90)
 //   FABRIC_BURNER_CHECKOUT_URL    https page where people buy bundles (shown in the app)
+//   FABRIC_BURNER_CHECKOUT_LINKS  Stripe test-mode links per bundle (server/plus.js): `burner_checkout`
 // Each purchased number's Voice URL is {FABRIC_PUBLIC_URL}/api/phone/incoming and its Messaging
 // URL is {FABRIC_PUBLIC_URL}/api/phone/sms (both HTTP POST).
 
@@ -127,8 +128,9 @@ export function dialable(number, countries) {
  * @param {object} o.store     relay store
  * @param {(handle: string, msg: object) => void} o.notify  push to every online device of an account
  * @param {typeof fetch} [o.fetchImpl]
+ * @param {{bundleCheckoutFor: Function, bundleOffers: Function}} [o.bundleCheckout]  Stripe links (server/plus.js)
  */
-export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch }) {
+export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, bundleCheckout = null }) {
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
@@ -177,6 +179,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         burners: {
           lines: store.burnerLines(handle), slots: store.burnerSlots(handle), bundles: store.burnerBundles(handle), burnCode: Boolean(store.burnCode(handle)?.hash),
           available: store.poolHasFree(), availableCodes: store.poolCodes(), checkoutUrl: burnerCfg.checkoutUrl, bundleSizes: BUNDLES,
+          checkoutBundles: bundleCheckout ? bundleCheckout.bundleOffers() : [],
         },
       } : {}),
     };
@@ -416,6 +419,15 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         return reply({ type: 'phone_voicemail', seq, box });
       }
       // ----- burner numbers -----
+      case 'burner_checkout': {
+        // a Stripe (test mode) link for one bundle; the webhook adds the bundle once it is paid
+        if (!burnerCfg.enabled) return fail('burner numbers are not available');
+        const size = Number(msg.size); const period = String(msg.period || '');
+        if (!BUNDLES.includes(size) || !['month', 'year'].includes(period)) return fail('bundles are 1, 2 or 5 numbers, per month or year');
+        const c = bundleCheckout?.bundleCheckoutFor(me.handle, size, period);
+        if (!c) return fail('this bundle cannot be bought in the app yet');
+        return reply({ type: 'burner_checkout', ...c });
+      }
       case 'burner_create': {
         if (!burnerCfg.enabled) return fail('burner numbers are not available');
         if (store.burnerLines(me.handle).length >= store.burnerSlots(me.handle)) return fail('no free burner slots: add a bundle first');

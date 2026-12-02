@@ -16,6 +16,7 @@
 // runs; new addresses ending in "bot" are reserved for them.
 
 import http from 'node:http';
+import { isIP } from 'node:net';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -163,6 +164,9 @@ export async function createRelay({
   tls = tlsFromEnv(),
   origins = listEnv(process.env.FABRIC_ORIGINS),
   trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
+  // FABRIC_HOST=127.0.0.1 behind a proxy on the same machine: nobody reaches the relay around it
+  // (so a forged X-Forwarded-For can't be sent straight to the port). Default: every interface.
+  host = process.env.FABRIC_HOST || undefined,
   limits = defaultLimits(),
   queueBytes = queueBytesFromEnv(),
   accountQueueBytes = accountQueueBytesFromEnv(),
@@ -187,13 +191,18 @@ export async function createRelay({
   payments = paymentsFromEnv(process.env, log), // FabriC++ Plus checkout: off, test (Stripe test mode) or stub
   clock = () => Date.now(), // tests: plans, spaces and ads read the time from here
 } = {}) {
+  if (host !== undefined && !(isIP(host) === 4 || host === '::')) throw new Error('FABRIC_HOST must be an IPv4 address (127.0.0.1 behind a local proxy) or ::');
   const store = openStore(dataFile, { importJson: dataFile ? legacyJson : null });
   // other processes on the same database: wake the one holding a device's socket (server/peers.js)
   const peerSvc = peers ? createPeers({ ...peers, log }) : null;
   // phone rows written before sealing are ciphertext from here on, or gone if they can't be sealed
   await migratePlainPhone(store);
   // plans, large groups and channels, sponsored posts (server/plus.js, spaces.js, ads.js)
-  const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)) });
+  const plus = createPlus({
+    store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)),
+    // a paid burner bundle (Stripe test mode) is granted like an operator grant
+    onBundle: phone?.burner?.enabled ? (b) => phoneSvc.grant(b) : null,
+  });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
@@ -249,7 +258,7 @@ export async function createRelay({
   };
 
   const phoneSvc = phone
-    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount })
+    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount, bundleCheckout: plus })
     : null;
   // linked phone numbers: dev mode (codes in the log) only when every allowed origin is local
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
@@ -386,8 +395,10 @@ export async function createRelay({
     const twilio = phoneSvc ? ' https://*.twilio.com wss://*.twilio.com' : '';
     const hrvst = hrvstPublicConfig();
     const hrvstConnect = hrvst.enabled ? ` ${hrvst.origin}` : '';
+    // FABRIC_SFU_PROBE=1: devices time a fetch to one of the operator's own SFU nodes per region
+    const sfuProbe = sfuSvc?.probes?.length ? ' ' + [...new Set(sfuSvc.probes.map((p) => new URL(p.url).origin))].join(' ') : '';
     res.setHeader('content-security-policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}; img-src 'self' data:; ` +
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}${sfuProbe}; img-src 'self' data:; ` +
       `media-src 'self' blob:${phoneSvc ? ' https://sdk.twilio.com' : ''}; ` +
       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('x-content-type-options', 'nosniff');
@@ -463,7 +474,7 @@ export async function createRelay({
       if (url.pathname === '/api/purposes') return json(200, PURPOSES);
       // TURN logins are only handed out over a signed-in socket ('ice'), never here
       if (url.pathname === '/api/models') return json(200, { available: Boolean(modelProxy) });
-      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), turn: Boolean(turn) });
+      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}), turn: Boolean(turn) });
       if (url.pathname === '/api/bots/info') {
         const h = normalizeHandle(url.searchParams.get('handle') || '');
         if (!isValidHandle(h)) return json(400, { error: 'bad handle' });
@@ -1021,7 +1032,7 @@ export async function createRelay({
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;
           const servers = turn ? [...iceServers, turnCredentials(turn)] : iceServers;
-          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}) });
+          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}) });
         }
         case 'cid_status':
           if (limited(limits.misc, me.addr)) return;
@@ -1175,7 +1186,7 @@ export async function createRelay({
     });
   });
 
-  await new Promise((r) => server.listen(port, r));
+  await new Promise((r) => server.listen(port, host, r));
   const actualPort = server.address().port;
   if (cid) {
     const base = (cid.publicUrl || `${tls ? 'https' : 'http'}://localhost:${actualPort}`).replace(/\/$/, '');
@@ -1187,6 +1198,7 @@ export async function createRelay({
   const botsReady = botHub ? botHub.start(`${tls ? 'https' : 'http'}://127.0.0.1:${actualPort}`, tls ? { rejectUnauthorized: false } : {}) : null;
   return {
     port: actualPort,
+    address: server.address().address,
     url: `${tls ? 'https' : 'http'}://localhost:${actualPort}`,
     store,
     limits,
@@ -1231,9 +1243,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (backup) {
     await backup.start(relay.store);
     console.log(`[backup] snapshots to Supabase every ${backupCfg.intervalMs / 60_000} min when data changes`);
-    const finish = async () => { backup.stop(); await backup.push(relay.store); await relay.close(); process.exit(0); };
-    process.once('SIGINT', finish);
-    process.once('SIGTERM', finish);
   }
+  // systemd stops the relay with SIGTERM: close sockets and the database cleanly (a last backup
+  // first, when configured). A second signal, or 10 seconds without finishing, exits at once.
+  let stopping = false;
+  const finish = async (sig) => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.log(`[relay] ${sig}: shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    try {
+      if (backup) { backup.stop(); await backup.push(relay.store); }
+    } catch (e) { console.error('[backup] last push failed:', e.message); }
+    await relay.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', finish);
+  process.on('SIGTERM', finish);
   if (!process.env.FABRIC_OPERATOR_TOKEN) console.log('[relay] no FABRIC_OPERATOR_TOKEN: settlement and ledger entries are limited to direct local requests');
 }

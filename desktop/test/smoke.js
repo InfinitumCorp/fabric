@@ -1,6 +1,6 @@
 // End-to-end check of the desktop shell against a local relay (dev build, http://localhost:8795/):
 // the app launches, shows the relay's page in the "FabriC++™" window, creates an identity, sends a
-// message to a second account (in Microsoft Edge, standing in for another device), places a voice
+// message to a second account (in Edge or Chrome, standing in for another device), places a voice
 // call that the other side answers, refuses to navigate to another origin, and saves a screenshot.
 //
 //   npm run smoke            (relay must be running on :8795; uses fake camera/microphone)
@@ -54,7 +54,12 @@ async function openChat(page, handle) {
     if (title !== 'FabriC++™') throw new Error(`window title is "${title}"`);
     step(`window title "${title}"`);
 
-    const edge = await chromium.launch({ channel: 'msedge', headless: true, args: fake });
+    // the other device: Edge, else Chrome (some machines keep Edge uninstalled), else FABRIC_PEER_CHANNEL
+    let edge;
+    for (const channel of process.env.FABRIC_PEER_CHANNEL ? [process.env.FABRIC_PEER_CHANNEL] : ['msedge', 'chrome']) {
+      try { edge = await chromium.launch({ channel, headless: true, args: fake }); step(`peer browser: ${channel}`); break; } catch (e) { if (!/not found|install/i.test(String(e.message))) throw e; }
+    }
+    if (!edge) throw new Error('no peer browser: install Edge or Chrome, or set FABRIC_PEER_CHANNEL');
     peer = await edge.newContext({ permissions: ['camera', 'microphone', 'notifications'] }).then((c) => c.newPage());
     await peer.goto(RELAY);
 

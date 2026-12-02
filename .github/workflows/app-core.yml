@@ -12,6 +12,8 @@ concurrency:
 
 jobs:
   test:
+    # same-repo branches are covered by the push run (its checks show on the PR); forks run here
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +24,11 @@ jobs:
       - name: Core unit tests
         working-directory: app
         run: npm run test:core
+      - name: Typecheck the app
+        working-directory: app
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
       - name: Landing scripts parse
         run: for f in landing/public/*.js landing/public/*/*.js; do node --check "$f"; done
       - name: No Stripe keys in clients

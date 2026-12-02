@@ -228,10 +228,20 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (!isValidHandle(handle)) throw err('bad handle');
       const row = q('SELECT 1 FROM space_requests WHERE sid = ? AND handle = ?').get(s.id, handle);
       if (!row) throw err('no such request', 404);
+      if (accept === true && q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, handle)) {
+        q('DELETE FROM space_requests WHERE sid = ? AND handle = ?').run(s.id, handle);
+        throw err('they were removed from this space; unban them first', 403);
+      }
+      if (accept === true && !roleOf(s.id, handle)) {
+        // the same cap as joining; the request stays until there is room
+        const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;
+        if (count(s.id) >= cap) throw err(`this group is full (${cap.toLocaleString('en-US')} members on its owner's plan)`, 409);
+      }
       q('DELETE FROM space_requests WHERE sid = ? AND handle = ?').run(s.id, handle);
-      if (accept === true) {
-        if (!roleOf(s.id, handle)) q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, handle, now());
-        push(membersOf(s.id), { type: 'space_member', sid: s.id, handle, op: 'join' });
+      if (accept === true && !roleOf(s.id, handle)) {
+        q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, handle, now());
+        // group members see each other; channel subscribers don't, so only the new one is told
+        push(s.kind === 'group' ? membersOf(s.id) : [handle], { type: 'space_member', sid: s.id, handle, op: 'join' });
       }
       return { handle, accepted: accept === true };
     },
@@ -276,7 +286,14 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const { s } = need(sid, me, 'delete_space');
       const members = membersOf(s.id);
       store.tx(() => {
-        for (const t of ['space_members', 'space_bans', 'space_invites']) q(`DELETE FROM ${t} WHERE sid = ?`).run(s.id);
+        for (const t of ['space_members', 'space_bans', 'space_invites', 'space_requests', 'community_groups']) q(`DELETE FROM ${t} WHERE sid = ?`).run(s.id);
+        q('UPDATE spaces SET discussion = NULL WHERE discussion = ?').run(s.id);
+        // a community is announced by its channel; without the channel there is no community
+        for (const { id } of q('SELECT id FROM communities WHERE announce = ?').all(s.id)) {
+          q('DELETE FROM community_groups WHERE community = ?').run(id);
+          q('UPDATE spaces SET community = NULL WHERE community = ?').run(id);
+          q('DELETE FROM communities WHERE id = ?').run(id);
+        }
         q('DELETE FROM space_reactions WHERE seq IN (SELECT seq FROM space_posts WHERE sid = ?)').run(s.id);
         q('DELETE FROM space_views WHERE seq IN (SELECT seq FROM space_posts WHERE sid = ?)').run(s.id);
         q('DELETE FROM space_posts WHERE sid = ?').run(s.id);

@@ -329,3 +329,78 @@ test('oversized messages: only space posts may exceed the envelope size', async 
   a.send({ type: 'lookup', handle: '@x.veil', pad: 'x'.repeat(600 * 1024) });
   assert.equal(await closed, 1009);
 });
+
+test('join requests: the plan cap holds, channel subscribers stay private, bans stick', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const people = {};
+  for (const h of ['@ownr.veil', '@sub1.veil', '@sub2.veil', '@late.veil']) {
+    const A = await account(h);
+    people[h] = await signIn(relay.port, A);
+    t.after(() => people[h].close());
+  }
+  const [o, s1, s2, late] = Object.values(people);
+  const db = relay.store.db;
+
+  // a public channel that asks to join: accepting someone tells the subscribers nothing
+  const { space: ch } = await o.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'Asked', handle: '+askedchan' });
+  await o.ask({ type: 'space_edit', sid: ch.id, requests: true });
+  db.prepare('UPDATE spaces SET requests = 0 WHERE id = ?').run(ch.id);
+  await s1.ask({ type: 'space_join', handle: '+askedchan' });
+  db.prepare('UPDATE spaces SET requests = 1 WHERE id = ?').run(ch.id);
+  assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
+  await o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil');
+  const r = await o.ask({ type: 'space_request_decide', sid: ch.id, handle: '@sub2.veil', accept: true });
+  assert.equal(r.accepted, true);
+  await new Promise((res) => setTimeout(res, 150));
+  await assert.rejects(s1.next((m) => m.type === 'space_member' && m.handle === '@sub2.veil'), /timeout/, 'a subscriber learned who else subscribed');
+
+  // a full group: accepting a request does not go past the owner's plan
+  const { space: g } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Full' });
+  await o.ask({ type: 'space_edit', sid: g.id, requests: true });
+  const { invite } = await o.ask({ type: 'space_invite_create', sid: g.id });
+  assert.equal((await late.ask({ type: 'space_join', invite: invite.code })).requested, true);
+  for (let i = 0; i < TIERS.free.groupMembers - 1; i++) db.prepare("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', 0)").run(g.id, `@m${i}.veil`);
+  await assert.rejects(o.ask({ type: 'space_request_decide', sid: g.id, handle: '@late.veil', accept: true }), /full/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(g.id).n, TIERS.free.groupMembers);
+  assert.equal((await o.ask({ type: 'space_requests', sid: g.id })).requests.length, 1, 'the request waits for room');
+
+  // someone banned after asking can't be let in by accepting the old request
+  db.prepare('DELETE FROM space_members WHERE sid = ? AND handle LIKE ?').run(g.id, '@m%');
+  db.prepare('INSERT INTO space_bans (sid, handle) VALUES (?, ?)').run(g.id, '@late.veil');
+  await assert.rejects(o.ask({ type: 'space_request_decide', sid: g.id, handle: '@late.veil', accept: true }), /removed/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM space_members WHERE sid = ? AND handle = ?').get(g.id, '@late.veil').n, 0);
+});
+
+test('deleting a space leaves nothing pointing at it', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const O = await account('@ownr.veil');
+  const o = await signIn(relay.port, O);
+  const W = await account('@want.veil');
+  const w = await signIn(relay.port, W);
+  t.after(() => { o.close(); w.close(); });
+  const db = relay.store.db;
+  const n = (sql, ...a) => db.prepare(sql).get(...a).n;
+
+  const { space: ch } = await o.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'News', handle: '+newsdel' });
+  const { space: g } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Talk' });
+  await o.ask({ type: 'space_edit', sid: ch.id, discussion: g.id });
+  const { community } = await o.ask({ type: 'space_community_create', name: 'Club', announce: ch.id });
+  await o.ask({ type: 'space_community_link', id: community.id, sid: g.id });
+  await o.ask({ type: 'space_edit', sid: g.id, requests: true });
+  const { invite } = await o.ask({ type: 'space_invite_create', sid: g.id });
+  await w.ask({ type: 'space_join', invite: invite.code });
+
+  // the discussion group goes: the channel no longer names it, the community no longer lists it
+  await o.ask({ type: 'space_remove_space', sid: g.id });
+  assert.equal(n('SELECT COUNT(*) AS n FROM space_requests WHERE sid = ?', g.id), 0, 'pending requests');
+  assert.equal(n('SELECT COUNT(*) AS n FROM community_groups WHERE sid = ?', g.id), 0, 'community link');
+  assert.equal(n('SELECT COUNT(*) AS n FROM spaces WHERE discussion = ?', g.id), 0, 'discussion link');
+  assert.deepEqual((await o.ask({ type: 'space_community_get', id: community.id })).community.groups, []);
+
+  // the announcement channel goes: its community goes with it
+  await o.ask({ type: 'space_remove_space', sid: ch.id });
+  assert.equal(n('SELECT COUNT(*) AS n FROM communities WHERE id = ?', community.id), 0, 'community');
+  await assert.rejects(o.ask({ type: 'space_community_get', id: community.id }), /unknown community/);
+});

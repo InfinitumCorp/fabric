@@ -4,6 +4,9 @@ on:
     paths: ["core/**", ".github/workflows/core.yml"]
   pull_request:
     paths: ["core/**", ".github/workflows/core.yml"]
+concurrency:
+  group: core-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   test:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

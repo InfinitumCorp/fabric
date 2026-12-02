@@ -1326,5 +1326,16 @@
   "primary device": "основний пристрій",
   "linked device": "пов’язаний пристрій",
   "typing…": "друкує…",
-  "Edit post": "Змінити допис"
+  "Edit post": "Змінити допис",
+  "General": "Загальне",
+  "Topics": "Теми",
+  "New topic": "Нова тема",
+  "Start a topic": "Почати тему",
+  "Reopen": "Відкрити знову",
+  "Rename": "Перейменувати",
+  "Rename topic": "Перейменувати тему",
+  "Topic name": "Назва теми",
+  "Delete this topic and everything posted in it?": "Видалити цю тему й усе, що в ній опубліковано?",
+  "That topic was deleted": "Цю тему видалено",
+  "No key for this group on this device yet.": "На цьому пристрої ще немає ключа цієї групи."
 }

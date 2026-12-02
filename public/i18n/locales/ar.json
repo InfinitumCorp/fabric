@@ -1326,5 +1326,16 @@
   "primary device": "الجهاز الرئيسي",
   "linked device": "جهاز مرتبط",
   "typing…": "يكتب…",
-  "Edit post": "تعديل المنشور"
+  "Edit post": "تعديل المنشور",
+  "General": "عام",
+  "Topics": "المواضيع",
+  "New topic": "موضوع جديد",
+  "Start a topic": "ابدأ موضوعًا",
+  "Reopen": "إعادة الفتح",
+  "Rename": "إعادة التسمية",
+  "Rename topic": "إعادة تسمية الموضوع",
+  "Topic name": "اسم الموضوع",
+  "Delete this topic and everything posted in it?": "هل تريد حذف هذا الموضوع وكل ما نُشر فيه؟",
+  "That topic was deleted": "تم حذف هذا الموضوع",
+  "No key for this group on this device yet.": "لا يوجد مفتاح لهذه المجموعة على هذا الجهاز بعد."
 }

@@ -57,6 +57,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   let editing = null;       // my post being edited in the composer
   let pins = [];            // pinned posts of the open space, newest pin first
   let pinIdx = 0;
+  let topics = [];          // topics of the open large group (when it has topics on)
+  let topicNow = null;      // null: every post; 0: the general thread; else a topic id
   let older = { busy: false, done: false }; // paging back through the open space
   const EDIT_WINDOW_MS = 2 * 86_400_000; // the relay refuses edits after this
   let plan = null;          // plus_status from the relay
@@ -90,6 +92,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         <div class="sp-privacy" id="sp-privacy"></div>
         <div class="ai-needs sp-tr-needs hidden" id="sp-tr-needs"></div>
         <button type="button" class="pin-bar hidden" id="sp-pin-bar"></button>
+        <nav class="folders hidden" id="sp-topics" aria-label="Topics"></nav>
         <ol class="sp-posts" id="sp-posts"></ol>
         <form class="composer sp-composer" id="sp-composer">
           <textarea id="sp-text" rows="1" maxlength="4096" placeholder="Post" aria-label="Post"></textarea>
@@ -212,7 +215,9 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     $('sp-posts').replaceChildren(el('li', 'muted small sp-loading', 'Loading…'));
     stopEditing();
     older = { busy: false, done: false };
-    try { posts = (await request({ type: 'space_posts', sid })).posts; } catch (e) { toast(e.message); return; }
+    topics = []; topicNow = opened?.forum && opened.kind === 'group' ? 0 : null; renderTopics();
+    if (topicNow !== null) loadTopics(sid);
+    try { posts = (await request({ type: 'space_posts', sid, ...topicArg() })).posts; } catch (e) { toast(e.message); return; }
     if (openSid !== sid) return;
     older.done = posts.length < 50;
     await decryptAll(posts);
@@ -222,7 +227,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     loadChannelAd();
   }
   function closeSpace() {
-    openSid = null; posts = []; channelAd = null; stopEditing(); pins = []; renderPinBar();
+    openSid = null; posts = []; channelAd = null; stopEditing(); pins = []; renderPinBar(); topics = []; topicNow = null; renderTopics();
     setFabricAdPlace('');
     $('sp-feed').classList.add('hidden');
     $('sp-empty').classList.remove('hidden');
@@ -237,6 +242,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const slow = el('input', 'text-input'); slow.type = 'number'; slow.min = '0'; slow.max = '3600'; slow.value = String(s.slow || 0);
     const locked = el('input'); locked.type = 'checkbox'; locked.checked = Boolean(s.protected);
     const ask = el('input'); ask.type = 'checkbox'; ask.checked = Boolean(s.requests);
+    const forum = el('input'); forum.type = 'checkbox'; forum.checked = Boolean(s.forum);
     const discussion = el('input', 'text-input'); discussion.placeholder = 'Large group id for comments'; discussion.value = s.discussion || '';
     const cname = el('input', 'text-input'); cname.placeholder = 'Community name';
     const groupId = el('input', 'text-input'); groupId.placeholder = 'Large group id to link';
@@ -248,12 +254,13 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     );
     d.querySelector('label').append(locked, el('span', '', 'Don’t allow forwarding'));
     const askLabel = el('label', 'pref'); askLabel.append(ask, el('span', '', 'Join requests'));
+    if (s.kind === 'group') { const fl = el('label', 'pref'); fl.append(forum, el('span', '', 'Topics')); d.append(fl); }
     d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), cname, groupId,
       row(
         b('Cancel', 'ghost', () => d.close()),
         b('Save', 'primary', async () => {
           try {
-            await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null });
+            await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null, ...(s.kind === 'group' ? { forum: forum.checked } : {}) });
             if (cname.value.trim()) {
               const made = await request({ type: 'space_community_create', name: cname.value.trim(), announce: s.id });
               if (groupId.value.trim() && made.community?.id) await request({ type: 'space_community_link', id: made.community.id, sid: groupId.value.trim() });
@@ -310,6 +317,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       tools.classList.toggle('hidden', !can(s.role, 'edit', s.kind));
       tools.onclick = () => spaceTools(s);
     }
+    if (topicNow !== null) renderTopics();
   }
 
   async function decryptAll(list) {
@@ -529,6 +537,108 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     try { await request({ type: 'space_delete_post', sid: p.sid, seq: p.seq }); } catch (e) { toast(e.message); }
   }
 
+  // ---------- topics (large groups with topics on) ----------
+  const topicArg = () => (topicNow === null ? {} : { topic: topicNow });
+  async function loadTopics(sid) {
+    let list;
+    try { list = (await request({ type: 'space_topics', sid })).topics; } catch { return; }
+    await openTitles(sid, list);
+    if (openSid !== sid) return;
+    topics = list;
+    if (topicNow && !topics.some((t) => t.id === topicNow)) switchTopic(0);
+    renderTopics();
+  }
+  async function openTitles(sid, list) {
+    for (const t of list) {
+      const k = keyFor(sid, t.title?.e);
+      try { t.name = k ? String((await openPost(k, sid, t.title)).n || '').slice(0, 64) : ''; } catch { t.name = ''; }
+    }
+  }
+  function renderTopics() {
+    const nav = $('sp-topics');
+    nav.classList.toggle('hidden', topicNow === null);
+    nav.replaceChildren();
+    if (topicNow === null) return;
+    const s = cur();
+    const tab = (label, id) => {
+      const b = btn('folder' + (id === topicNow ? ' active' : ''), label, () => switchTopic(id));
+      b.dataset.topic = String(id);
+      if (id) userText(b);
+      return b;
+    };
+    nav.append(tab('General', 0));
+    for (const t of topics) nav.append(tab(`${t.name || '🔒'}${t.closed ? ' · closed' : ''}`, t.id));
+    if (s && can(s.role, 'post', s.kind)) nav.append(btn('folder folder-edit', 'New topic', newTopic, 'Start a topic'));
+    const t = topics.find((x) => x.id === topicNow);
+    if (t && s && (t.by === me() || s.role !== 'member')) {
+      nav.append(btn('folder folder-edit', t.closed ? 'Reopen' : 'Close', () => topicEdit(t, { closed: !t.closed })));
+      nav.append(btn('folder folder-edit', 'Rename', async () => { const n = await askTopicName('Rename topic', t.name); const title = n && await sealTitle(n); if (title) topicEdit(t, { title }); }));
+      if (s.role !== 'member') nav.append(btn('folder folder-edit', 'Delete', () => { if (confirm('Delete this topic and everything posted in it?')) request({ type: 'space_topic_delete', sid: s.id, id: t.id }).catch((e) => toast(e.message)); }));
+    }
+    // the composer follows whether this topic is open to me
+    const mayPost = s && can(s.role, 'post', s.kind) && !(t?.closed && s.role === 'member');
+    if (s) { $('sp-composer').classList.toggle('hidden', !mayPost); $('sp-readonly').classList.toggle('hidden', mayPost); }
+  }
+  // window.prompt is missing in Electron and plain in WebViews, so ask in the app's own dialog
+  function askTopicName(heading, value) {
+    return new Promise((resolve) => {
+      const d = el('dialog', 'fwd-dialog desk-dialog');
+      d.setAttribute('aria-label', heading);
+      const input = el('input', 'text-input'); input.maxLength = 64; input.value = value || ''; input.placeholder = 'Topic name';
+      const form = el('form'); form.method = 'dialog';
+      const actions = el('div', 'dialog-actions');
+      const ok = el('button', 'primary', 'Save'); ok.type = 'submit';
+      actions.append(btn('ghost', 'Cancel', () => d.close()), ok);
+      form.append(input, actions);
+      d.append(el('h3', '', heading), form);
+      let out = null;
+      form.addEventListener('submit', (e) => { e.preventDefault(); out = input.value.trim() || null; d.close(); });
+      d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+      d.addEventListener('close', () => { d.remove(); resolve(out); });
+      document.body.append(d);
+      d.showModal();
+      input.focus();
+    });
+  }
+  async function sealTitle(n) {
+    const s = cur(); const k = s && keyFor(s.id, s.epoch);
+    if (!k) { toast('No key for this group on this device yet.'); return null; }
+    return sealPost(k, s.id, s.epoch, { n: n.slice(0, 64) });
+  }
+  async function newTopic() {
+    const s = cur(); if (!s) return;
+    const n = await askTopicName('New topic', ''); if (!n) return;
+    const title = await sealTitle(n); if (!title) return;
+    try {
+      const { topic } = await request({ type: 'space_topic_create', sid: s.id, title });
+      await onTopic({ sid: s.id, topic });
+      switchTopic(topic.id);
+    } catch (e) { toast(e.message); }
+  }
+  async function topicEdit(t, change) {
+    try { await request({ type: 'space_topic_edit', sid: t.sid, id: t.id, ...change }); } catch (e) { toast(e.message); }
+  }
+  async function switchTopic(id) {
+    const s = cur(); if (!s || topicNow === id) return;
+    topicNow = id; stopEditing(); renderTopics();
+    older = { busy: false, done: false };
+    let page;
+    try { page = (await request({ type: 'space_posts', sid: s.id, ...topicArg() })).posts; } catch (e) { toast(e.message); return; }
+    if (openSid !== s.id || topicNow !== id) return;
+    older.done = page.length < 50;
+    await decryptAll(page);
+    posts = page; renderPosts(); markViewed();
+  }
+  async function onTopic(msg) {
+    if (msg.sid !== openSid || !msg.topic || !Number.isInteger(msg.topic.id) || topicNow === null) return;
+    const [t] = [msg.topic];
+    await openTitles(msg.sid, [t]);
+    if (msg.sid !== openSid) return;
+    const i = topics.findIndex((x) => x.id === t.id);
+    if (i < 0) topics.unshift(t); else topics[i] = t;
+    renderTopics();
+  }
+
   // ---------- pinned posts ----------
   async function loadPins(sid) {
     let list;
@@ -600,7 +710,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     older.busy = true;
     const sid = s.id;
     try {
-      const page = (await request({ type: 'space_posts', sid, before: posts[0].seq })).posts;
+      const page = (await request({ type: 'space_posts', sid, before: posts[0].seq, ...topicArg() })).posts;
       if (openSid !== sid) return;
       if (page.length < 50) older.done = true;
       const fresh = page.filter((p) => !posts.some((x) => x.seq === p.seq));
@@ -638,7 +748,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         return;
       }
       $('sp-text').value = '';
-      await request({ type: 'space_post', sid: s.id, id: newId(), body });
+      await request({ type: 'space_post', sid: s.id, id: newId(), body, ...(topicNow ? { topic: topicNow } : {}) });
     } catch (err) {
       toast(/stale key epoch/.test(err.message) ? 'The key just changed. Wait for it, then send again.' : err.message);
     }
@@ -926,6 +1036,13 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
           s.lastAt = msg.post.at; s.lastSeq = msg.post.seq;
           if (msg.post.sid !== openSid && msg.post.author !== me()) s.unread = Math.min(999, (s.unread || 0) + 1);
         }
+        // with topics on, a post shows only in its own topic (0 is the general thread)
+        const here = topicNow === null || (msg.post.topic || 0) === topicNow;
+        if (msg.post.sid === openSid && topicNow !== null && msg.post.topic) {
+          const t = topics.find((x) => x.id === msg.post.topic);
+          if (t) { t.count += 1; t.lastSeq = msg.post.seq; t.lastAt = msg.post.at; }
+        }
+        if (msg.post.sid === openSid && !here) { renderList(); return true; }
         if (msg.post.sid === openSid && !posts.some((p) => p.seq === msg.post.seq)) {
           posts.push(msg.post);
           decryptAll([msg.post]).then(() => { renderPosts(); markViewed(); });
@@ -947,6 +1064,21 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       case 'space_muted': {
         const s = spaces.find((x) => x.id === msg.sid);
         if (s) { s.muted = Boolean(msg.muted); renderList(); }
+        return true;
+      }
+      case 'space_topic':
+        onTopic(msg);
+        return true;
+      case 'space_topic_gone':
+        if (msg.sid === openSid && topicNow !== null) {
+          topics = topics.filter((t) => t.id !== msg.id);
+          if (topicNow === msg.id) { switchTopic(0); toast('That topic was deleted'); } else renderTopics();
+          loadPins(msg.sid);
+        }
+        return true;
+      case 'space_forum': {
+        const s = spaces.find((x) => x.id === msg.sid);
+        if (s) { s.forum = Boolean(msg.forum); if (s.id === openSid) openSpace(s.id); }
         return true;
       }
       case 'space_pinned':

@@ -1326,5 +1326,16 @@
   "primary device": "primary device",
   "linked device": "linked device",
   "typing…": "typing…",
-  "Edit post": "Edit post"
+  "Edit post": "Edit post",
+  "General": "General",
+  "Topics": "Topics",
+  "New topic": "New topic",
+  "Start a topic": "Start a topic",
+  "Reopen": "Reopen",
+  "Rename": "Rename",
+  "Rename topic": "Rename topic",
+  "Topic name": "Topic name",
+  "Delete this topic and everything posted in it?": "Delete this topic and everything posted in it?",
+  "That topic was deleted": "That topic was deleted",
+  "No key for this group on this device yet.": "No key for this group on this device yet."
 }

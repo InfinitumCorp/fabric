@@ -1329,7 +1329,18 @@ export default {
   "primary device": "primary device",
   "linked device": "linked device",
   "typing…": "typing…",
-  "Edit post": "Edit post"
+  "Edit post": "Edit post",
+  "General": "General",
+  "Topics": "Topics",
+  "New topic": "New topic",
+  "Start a topic": "Start a topic",
+  "Reopen": "Reopen",
+  "Rename": "Rename",
+  "Rename topic": "Rename topic",
+  "Topic name": "Topic name",
+  "Delete this topic and everything posted in it?": "Delete this topic and everything posted in it?",
+  "That topic was deleted": "That topic was deleted",
+  "No key for this group on this device yet.": "No key for this group on this device yet."
  },
  "ar": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". يعمل على هذا الجهاز؛ لا تُرسَل المنشورات إلى أي مكان لترجمتها.",
@@ -2659,7 +2670,18 @@ export default {
   "primary device": "الجهاز الرئيسي",
   "linked device": "جهاز مرتبط",
   "typing…": "يكتب…",
-  "Edit post": "تعديل المنشور"
+  "Edit post": "تعديل المنشور",
+  "General": "عام",
+  "Topics": "المواضيع",
+  "New topic": "موضوع جديد",
+  "Start a topic": "ابدأ موضوعًا",
+  "Reopen": "إعادة الفتح",
+  "Rename": "إعادة التسمية",
+  "Rename topic": "إعادة تسمية الموضوع",
+  "Topic name": "اسم الموضوع",
+  "Delete this topic and everything posted in it?": "هل تريد حذف هذا الموضوع وكل ما نُشر فيه؟",
+  "That topic was deleted": "تم حذف هذا الموضوع",
+  "No key for this group on this device yet.": "لا يوجد مفتاح لهذه المجموعة على هذا الجهاز بعد."
  },
  "de": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Das läuft auf diesem Gerät; Beiträge werden zum Übersetzen nirgendwohin gesendet.",
@@ -3989,7 +4011,18 @@ export default {
   "primary device": "Hauptgerät",
   "linked device": "verknüpftes Gerät",
   "typing…": "schreibt…",
-  "Edit post": "Beitrag bearbeiten"
+  "Edit post": "Beitrag bearbeiten",
+  "General": "Allgemein",
+  "Topics": "Themen",
+  "New topic": "Neues Thema",
+  "Start a topic": "Thema beginnen",
+  "Reopen": "Wieder öffnen",
+  "Rename": "Umbenennen",
+  "Rename topic": "Thema umbenennen",
+  "Topic name": "Name des Themas",
+  "Delete this topic and everything posted in it?": "Dieses Thema und alles darin Gepostete löschen?",
+  "That topic was deleted": "Dieses Thema wurde gelöscht",
+  "No key for this group on this device yet.": "Dieses Gerät hat noch keinen Schlüssel für diese Gruppe."
  },
  "es": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Se ejecuta en este dispositivo; las publicaciones nunca se envían a ningún lugar para traducirse.",
@@ -5319,7 +5352,18 @@ export default {
   "primary device": "dispositivo principal",
   "linked device": "dispositivo vinculado",
   "typing…": "escribiendo…",
-  "Edit post": "Editar publicación"
+  "Edit post": "Editar publicación",
+  "General": "General",
+  "Topics": "Temas",
+  "New topic": "Nuevo tema",
+  "Start a topic": "Iniciar un tema",
+  "Reopen": "Reabrir",
+  "Rename": "Renombrar",
+  "Rename topic": "Renombrar tema",
+  "Topic name": "Nombre del tema",
+  "Delete this topic and everything posted in it?": "¿Eliminar este tema y todo lo publicado en él?",
+  "That topic was deleted": "Ese tema se eliminó",
+  "No key for this group on this device yet.": "Este dispositivo aún no tiene la clave de este grupo."
  },
  "fr": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Elle s’exécute sur cet appareil ; les publications ne sont jamais envoyées ailleurs pour être traduites.",
@@ -6649,7 +6693,18 @@ export default {
   "primary device": "appareil principal",
   "linked device": "appareil associé",
   "typing…": "écrit…",
-  "Edit post": "Modifier la publication"
+  "Edit post": "Modifier la publication",
+  "General": "Général",
+  "Topics": "Sujets",
+  "New topic": "Nouveau sujet",
+  "Start a topic": "Lancer un sujet",
+  "Reopen": "Rouvrir",
+  "Rename": "Renommer",
+  "Rename topic": "Renommer le sujet",
+  "Topic name": "Nom du sujet",
+  "Delete this topic and everything posted in it?": "Supprimer ce sujet et tout ce qui y a été publié ?",
+  "That topic was deleted": "Ce sujet a été supprimé",
+  "No key for this group on this device yet.": "Cet appareil n’a pas encore la clé de ce groupe."
  },
  "pt": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Ele roda neste dispositivo; as postagens nunca são enviadas a lugar nenhum para serem traduzidas.",
@@ -7979,7 +8034,18 @@ export default {
   "primary device": "dispositivo principal",
   "linked device": "dispositivo vinculado",
   "typing…": "digitando…",
-  "Edit post": "Editar publicação"
+  "Edit post": "Editar publicação",
+  "General": "Geral",
+  "Topics": "Tópicos",
+  "New topic": "Novo tópico",
+  "Start a topic": "Iniciar um tópico",
+  "Reopen": "Reabrir",
+  "Rename": "Renomear",
+  "Rename topic": "Renomear tópico",
+  "Topic name": "Nome do tópico",
+  "Delete this topic and everything posted in it?": "Apagar este tópico e tudo o que foi publicado nele?",
+  "That topic was deleted": "Esse tópico foi apagado",
+  "No key for this group on this device yet.": "Este dispositivo ainda não tem a chave deste grupo."
  },
  "ru": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Он работает на этом устройстве; публикации никуда не отправляются для перевода.",
@@ -9309,7 +9375,18 @@ export default {
   "primary device": "основное устройство",
   "linked device": "связанное устройство",
   "typing…": "печатает…",
-  "Edit post": "Изменить публикацию"
+  "Edit post": "Изменить публикацию",
+  "General": "Общее",
+  "Topics": "Темы",
+  "New topic": "Новая тема",
+  "Start a topic": "Начать тему",
+  "Reopen": "Открыть снова",
+  "Rename": "Переименовать",
+  "Rename topic": "Переименовать тему",
+  "Topic name": "Название темы",
+  "Delete this topic and everything posted in it?": "Удалить эту тему и всё, что в ней опубликовано?",
+  "That topic was deleted": "Эта тема удалена",
+  "No key for this group on this device yet.": "На этом устройстве ещё нет ключа этой группы."
  },
  "uk": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Працює на цьому пристрої; дописи нікуди не надсилаються для перекладу.",
@@ -10639,7 +10716,18 @@ export default {
   "primary device": "основний пристрій",
   "linked device": "пов’язаний пристрій",
   "typing…": "друкує…",
-  "Edit post": "Змінити допис"
+  "Edit post": "Змінити допис",
+  "General": "Загальне",
+  "Topics": "Теми",
+  "New topic": "Нова тема",
+  "Start a topic": "Почати тему",
+  "Reopen": "Відкрити знову",
+  "Rename": "Перейменувати",
+  "Rename topic": "Перейменувати тему",
+  "Topic name": "Назва теми",
+  "Delete this topic and everything posted in it?": "Видалити цю тему й усе, що в ній опубліковано?",
+  "That topic was deleted": "Цю тему видалено",
+  "No key for this group on this device yet.": "На цьому пристрої ще немає ключа цієї групи."
  },
  "zh": {
   ". It runs on this device; posts are never sent anywhere to be translated.": "。它在本设备上运行；帖子绝不会被发送到任何地方进行翻译。",
@@ -11969,6 +12057,17 @@ export default {
   "primary device": "主设备",
   "linked device": "已关联设备",
   "typing…": "正在输入…",
-  "Edit post": "编辑帖子"
+  "Edit post": "编辑帖子",
+  "General": "综合",
+  "Topics": "话题",
+  "New topic": "新话题",
+  "Start a topic": "发起话题",
+  "Reopen": "重新开启",
+  "Rename": "重命名",
+  "Rename topic": "重命名话题",
+  "Topic name": "话题名称",
+  "Delete this topic and everything posted in it?": "删除此话题及其中发布的所有内容？",
+  "That topic was deleted": "该话题已被删除",
+  "No key for this group on this device yet.": "此设备上还没有该群组的密钥。"
  }
 };

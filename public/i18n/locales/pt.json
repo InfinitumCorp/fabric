@@ -1326,5 +1326,16 @@
   "primary device": "dispositivo principal",
   "linked device": "dispositivo vinculado",
   "typing…": "digitando…",
-  "Edit post": "Editar publicação"
+  "Edit post": "Editar publicação",
+  "General": "Geral",
+  "Topics": "Tópicos",
+  "New topic": "Novo tópico",
+  "Start a topic": "Iniciar um tópico",
+  "Reopen": "Reabrir",
+  "Rename": "Renomear",
+  "Rename topic": "Renomear tópico",
+  "Topic name": "Nome do tópico",
+  "Delete this topic and everything posted in it?": "Apagar este tópico e tudo o que foi publicado nele?",
+  "That topic was deleted": "Esse tópico foi apagado",
+  "No key for this group on this device yet.": "Este dispositivo ainda não tem a chave deste grupo."
 }

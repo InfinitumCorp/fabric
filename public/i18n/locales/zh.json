@@ -1326,5 +1326,16 @@
   "primary device": "主设备",
   "linked device": "已关联设备",
   "typing…": "正在输入…",
-  "Edit post": "编辑帖子"
+  "Edit post": "编辑帖子",
+  "General": "综合",
+  "Topics": "话题",
+  "New topic": "新话题",
+  "Start a topic": "发起话题",
+  "Reopen": "重新开启",
+  "Rename": "重命名",
+  "Rename topic": "重命名话题",
+  "Topic name": "话题名称",
+  "Delete this topic and everything posted in it?": "删除此话题及其中发布的所有内容？",
+  "That topic was deleted": "该话题已被删除",
+  "No key for this group on this device yet.": "此设备上还没有该群组的密钥。"
 }

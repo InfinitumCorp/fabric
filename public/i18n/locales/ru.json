@@ -1326,5 +1326,16 @@
   "primary device": "основное устройство",
   "linked device": "связанное устройство",
   "typing…": "печатает…",
-  "Edit post": "Изменить публикацию"
+  "Edit post": "Изменить публикацию",
+  "General": "Общее",
+  "Topics": "Темы",
+  "New topic": "Новая тема",
+  "Start a topic": "Начать тему",
+  "Reopen": "Открыть снова",
+  "Rename": "Переименовать",
+  "Rename topic": "Переименовать тему",
+  "Topic name": "Название темы",
+  "Delete this topic and everything posted in it?": "Удалить эту тему и всё, что в ней опубликовано?",
+  "That topic was deleted": "Эта тема удалена",
+  "No key for this group on this device yet.": "На этом устройстве ещё нет ключа этой группы."
 }

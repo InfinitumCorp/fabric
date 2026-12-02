@@ -15,6 +15,11 @@ import { MODEL_IDS, modelFiles } from '../shared/models.js';
 import { createRelay } from '../server/relay.js';
 
 const top = (t) => detectLanguage(t)[0];
+/** The cache is written after the response ends; under load that can take a moment. */
+async function appears(file, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (fs.existsSync(file)) return true;
+  return fs.existsSync(file);
+}
 
 test('language detection without a built-in detector', () => {
   const cases = {
@@ -115,8 +120,7 @@ test('relay: model files passed through and cached, only listed ones; WebAssembl
   assert.equal(first.status, 200);
   assert.equal(Buffer.from(await first.arrayBuffer()).length, body.length);
   assert.deepEqual(fetched[0], ['https://models.example.test/Xenova/opus-mt-es-en/resolve/main/onnx/encoder_model_quantized.onnx', 'GET']);
-  await new Promise((r) => setTimeout(r, 50));
-  assert.ok(fs.existsSync(path.join(dir, 'Xenova/opus-mt-es-en/onnx/encoder_model_quantized.onnx')), 'cached on disk');
+  assert.ok(await appears(path.join(dir, 'Xenova/opus-mt-es-en/onnx/encoder_model_quantized.onnx')), 'cached on disk');
   const again = await fetch(onnx);
   assert.equal(Buffer.from(await again.arrayBuffer()).length, body.length);
   assert.equal(fetched.length, 1, 'second device served from the cache');
@@ -185,8 +189,7 @@ test('relay: model files pinned by SHA-256; anything else is cut off and never c
   // the pinned bytes: served, cached, then served from the cache
   const enc = 'onnx/encoder_model_quantized.onnx';
   assert.deepEqual(Buffer.from(await (await fetch(url(enc))).arrayBuffer()), good);
-  await settle();
-  assert.ok(fs.existsSync(cached(enc)));
+  assert.ok(await appears(cached(enc)), 'cached');
   assert.equal(Buffer.from(await (await fetch(url(enc))).arrayBuffer()).length, good.length);
   assert.equal(fetched.length, 1);
   assert.equal(fetched[0], `https://models.example.test/${id}/resolve/${rev}/${enc}`, 'from the pinned commit');

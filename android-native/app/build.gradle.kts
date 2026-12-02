@@ -82,6 +82,9 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
+            // Installs next to the release app (app.infinitumfabric.client) even when it was signed with another key.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
             // Google's TEST units only: never real impressions from debug builds.
             buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobTestBannerId\"")
             buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobTestInterstitialId\"")

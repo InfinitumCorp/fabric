@@ -69,6 +69,9 @@ android {
     buildTypes {
         debug {
             isDebuggable = true
+            // Installs next to the release app (com.infinitum.fabric) even when it was signed with another key.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
         }
         release {
             isMinifyEnabled = true

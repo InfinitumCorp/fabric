@@ -77,6 +77,13 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Tests (`HrvstUsageTest`): owner hash never contains the ID and matches the web client's values; unsent events survive a restart for the same person only; another person's and over-age events are dropped; `clear()` empties the store; no-`sub` token keeps nothing.
 - Still off until the relay's `FABRIC_HRVST_URL` names the HRVST server; no host is invented. Checked: android-native lint, unit tests, debug build.
 
+## Verification round (feat/fabric-android-8h-claude-build, 2026-12-02, late)
+
+- Official HRVST collector (InfinitumCorp/hrvst `src/collector/hrvst-usage.js`, latest commit d0bcc3d) re-compared: the three vendored copies are byte-identical. No new gaps in the collector wiring.
+- Re-run green: android-native lint, unit tests, debug build; shell lint, unit tests, debug build; `test/hrvst-boot.test.js` and `test/android-shell.test.js` (16 pass).
+- Release APK `android/out/fabric-release.apk` (existing release key, `FABRIC_ALLOW_TEST_ADS=1`) reinstalled over the previous build on the TECNO KM4 and launched; no crash in the crash buffer.
+- GitHub was unreachable from this PC this round (DNS: could not resolve github.com), so `git fetch`/`push` failed and open `feat/*` branches could not be re-reviewed. The network was not changed. Commits stay local until the next round can push.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectLanguage } from '../shared/langdetect.js';
-import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken } from '../shared/models.js';
+import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken, routeTokens } from '../shared/models.js';
 import { translateFrom } from '../shared/ai.js';
 import { createHash } from 'node:crypto';
 import { modelsFromEnv, pinMap } from '../server/models.js';
@@ -223,12 +223,19 @@ test('Portuguese both ways through the Romance models, with the target token onl
   assert.deepEqual(translationRoute('en', 'pt'), ['Xenova/opus-mt-en-ROMANCE']);
   assert.deepEqual(translationRoute('ru', 'pt'), ['Xenova/opus-mt-ru-en', 'Xenova/opus-mt-en-ROMANCE']);
   assert.ok(TRANSLATION_LANGS.includes('pt'));
-  assert.equal(targetToken('Xenova/opus-mt-en-ROMANCE'), '>>pt<<');
-  assert.equal(targetToken('Xenova/opus-mt-ROMANCE-en'), null);
-  assert.equal(targetToken('Xenova/opus-mt-en-de'), null);
+  assert.equal(targetToken('Xenova/opus-mt-en-ROMANCE', 'pt'), '>>pt<<');
+  assert.equal(targetToken('Xenova/opus-mt-ROMANCE-en', 'en'), null);
+  assert.equal(targetToken('Xenova/opus-mt-en-de', 'de'), null);
+  assert.deepEqual(routeTokens('ru', 'pt'), [null, '>>pt<<']);
+  assert.deepEqual(routeTokens('pt', 'de'), [null, null]);
   // pinned like every other model, and only the files a translation needs
   const pins = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8')).models;
-  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE']) {
+  // English into Turkish and Polish through the English-to-many model, which needs a token each
+  assert.deepEqual(translationRoute('en', 'tr'), ['Xenova/opus-mt-en-mul']);
+  assert.deepEqual(routeTokens('en', 'tr'), ['>>tur<<']);
+  assert.deepEqual(routeTokens('de', 'pl'), [null, '>>pol<<']);
+  assert.deepEqual(translationRoute('tr', 'en'), ['Xenova/opus-mt-tr-en'], 'the other way keeps its own model');
+  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE', 'Xenova/opus-mt-en-mul']) {
     assert.match(pins[id].revision, /^[0-9a-f]{40}$/);
     assert.ok(pins[id].files['onnx/encoder_model_quantized.onnx'] && pins[id].files['onnx/decoder_model_merged_quantized.onnx'], id);
     assert.equal(modelKind(id), 'translation');

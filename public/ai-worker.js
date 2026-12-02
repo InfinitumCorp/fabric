@@ -2,13 +2,13 @@
 // Code and model files come from this relay (/vendor, /models); the browser keeps the models in
 // its cache after the first download. Text in, text out: nothing here talks to anyone else.
 //
-//   { id, op: 'translate', models: [id…], text }      → { id, text }
+//   { id, op: 'translate', models: [id…], tokens: [token|null…], text } → { id, text }
 //   { id, op: 'generate', messages, maxTokens }       → { id, text }
 //   { id, op: 'load', what: 'assistant' | [id…] }     → { id, ok }
 //   progress while downloading                        → { id, progress: 0..1 }
 
 import { pipeline, env, Tensor } from '/vendor/transformers.js';
-import { ASSISTANT_MODEL, ASSISTANT_DTYPE, targetToken } from '/shared/models.js';
+import { ASSISTANT_MODEL, ASSISTANT_DTYPE } from '/shared/models.js';
 
 env.allowLocalModels = false;
 env.remoteHost = `${self.location.origin}/models/`;
@@ -88,9 +88,9 @@ self.onmessage = async ({ data: m }) => {
     if (m.op === 'translate') {
       // Opus-MT tends to drop everything after the first sentence, so each sentence goes on its own
       let parts = sentences(String(m.text).slice(0, 4000));
-      for (const model of m.models) { // through English when there's no direct model
+      for (const [i, model] of m.models.entries()) { // through English when there's no direct model
         const t = await load(model, id);
-        const token = targetToken(model);
+        const token = m.tokens?.[i] || null; // shared/models.js routeTokens
         // one at a time: batched (padded) input makes the decoder repeat itself
         const next = [];
         for (const s of parts) {

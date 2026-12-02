@@ -16,7 +16,7 @@ import {
   SMART_REPLY_SCHEMA, SMART_REPLY_SYSTEM,
 } from '/shared/ai.js';
 import { detectLanguage } from '/shared/langdetect.js';
-import { translationRoute, ASSISTANT_MODEL, ASSISTANT_SIZE_MB, TRANSLATION_SIZE_MB, assistantFits } from '/shared/models.js';
+import { translationRoute, routeTokens, ASSISTANT_MODEL, ASSISTANT_SIZE_MB, TRANSLATION_SIZE_MB, assistantFits } from '/shared/models.js';
 
 const g = globalThis;
 const SUMMARY_SYSTEM = 'You summarize a private chat for the reader. "You" is the reader and "Them" is the other person. '
@@ -89,7 +89,7 @@ function createOpenModels() {
     available,
     state,
     load: (what, onProgress) => call({ op: 'load', what }, onProgress),
-    translate: async (models, text, onProgress) => (await call({ op: 'translate', models, text }, onProgress)).text,
+    translate: async (models, tokens, text, onProgress) => (await call({ op: 'translate', models, tokens, text }, onProgress)).text,
     generate: async (messages, maxTokens) => (await call({ op: 'generate', messages, maxTokens })).text,
   };
 }
@@ -201,7 +201,7 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
     const state = await open.state(route);
     if (state === 'unavailable') return null;
     if (state === 'downloadable' && !allowDownload) return { from, to, needsDownload: true };
-    return { from, to, text: await open.translate(route, text, onProgress) };
+    return { from, to, text: await open.translate(route, routeTokens(from, to), text, onProgress) };
   }
 
   /** What a translation from→to would need: 'available' | 'downloadable' | 'unavailable'. */

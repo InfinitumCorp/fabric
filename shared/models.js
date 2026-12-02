@@ -16,14 +16,27 @@ const PAIRS = new Map(OPUS_PAIRS.map((p) => { const [a, b] = p.split('-'); retur
 // Portuguese has no single-pair ONNX model; the multilingual Romance ones cover it (same size).
 PAIRS.set('pt>en', 'Xenova/opus-mt-ROMANCE-en');
 PAIRS.set('en>pt', 'Xenova/opus-mt-en-ROMANCE');
+// English into Turkish and Polish: no single-pair ONNX model, so the English-to-many one (same size)
+PAIRS.set('en>tr', 'Xenova/opus-mt-en-mul');
+PAIRS.set('en>pl', 'Xenova/opus-mt-en-mul');
 
 /**
  * Models with several target languages need the target as a token at the start of the input. The
  * worker puts the token's id in front itself: Transformers.js would otherwise split ">>pt<<" into
  * ordinary pieces, and the model would answer in whichever Romance language it liked.
  */
-const TARGET_TOKEN = { 'Xenova/opus-mt-en-ROMANCE': '>>pt<<' };
-export const targetToken = (model) => TARGET_TOKEN[model] || null;
+const TARGET_TOKEN = {
+  'Xenova/opus-mt-en-ROMANCE': { pt: '>>pt<<' },
+  'Xenova/opus-mt-en-mul': { tr: '>>tur<<', pl: '>>pol<<' },
+};
+/** The token a model needs to translate into `to`, or null when it has one target only. */
+export const targetToken = (model, to) => TARGET_TOKEN[model]?.[to] || null;
+
+/** The target token of each step of translationRoute(from, to): steps before the last go into English. */
+export function routeTokens(from, to) {
+  const route = translationRoute(from, to) || [];
+  return route.map((model, i) => targetToken(model, i === route.length - 1 ? to : 'en'));
+}
 
 /** The small instruct model for summaries and suggested replies (multilingual, ~0.5 GB). */
 export const ASSISTANT_MODEL = 'onnx-community/Qwen2.5-0.5B-Instruct';

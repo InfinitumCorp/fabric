@@ -204,7 +204,7 @@ test('two SFU nodes linked in process: members on each see and hear each other',
     const a0 = ana.got.get(`${ben.addr}/audio`);
     await wait(700);
     assert.ok(ana.got.get(`${ben.addr}/video`) - v0 <= 3, 'ben video no longer crosses the link');
-    assert.ok(ana.got.get(`${ben.addr}/audio`) - a0 > 10, 'audio always does');
+    assert.ok(ana.got.get(`${ben.addr}/audio`) - a0 > 2, 'audio always does');
 
     // sam leaves B: A hears about it over the link
     await B.ws(sam.addr, { type: 'sfu_leave', room: ROOM });

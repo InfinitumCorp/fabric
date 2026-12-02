@@ -14,6 +14,7 @@ const MAX_CHANNEL_SUBSCRIBERS = 5_000_000;
 const PAGE = 50;
 const EDIT_WINDOW_MS = 2 * 86_400_000;
 const MAX_PINS = 50;
+const UNREAD_CAP = 999;
 const rid = (n = 16) => randomBytes(n).toString('base64url');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -44,6 +45,10 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
   const postCols = new Set(db.prepare('PRAGMA table_info(space_posts)').all().map((c) => c.name));
   if (!postCols.has('edited')) db.exec('ALTER TABLE space_posts ADD COLUMN edited INTEGER');
   if (!postCols.has('pinned')) db.exec('ALTER TABLE space_posts ADD COLUMN pinned INTEGER; CREATE INDEX IF NOT EXISTS space_posts_pinned ON space_posts (sid, pinned) WHERE pinned IS NOT NULL;');
+  // where each member has read up to (posts after it, by others, are unread)
+  if (!db.prepare('PRAGMA table_info(space_members)').all().some((c) => c.name === 'read_seq')) {
+    db.exec('ALTER TABLE space_members ADD COLUMN read_seq INTEGER NOT NULL DEFAULT 0; UPDATE space_members SET read_seq = COALESCE((SELECT MAX(seq) FROM space_posts p WHERE p.sid = space_members.sid), 0);');
+  }
   const spaceCols = new Set(db.prepare('PRAGMA table_info(spaces)').all().map((c) => c.name));
   for (const [name, ddl] of [
     ['slow_seconds', 'slow_seconds INTEGER NOT NULL DEFAULT 0'],
@@ -75,6 +80,15 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     return { s, role };
   }
 
+  const topSeq = (sid) => q('SELECT MAX(seq) AS n FROM space_posts WHERE sid = ?').get(sid).n || 0;
+
+  // capped, so a busy channel costs one bounded index walk
+  function unreadOf(sid, me) {
+    const m = q('SELECT read_seq FROM space_members WHERE sid = ? AND handle = ?').get(sid, me);
+    if (!m) return 0;
+    return q(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM space_posts WHERE sid = ? AND seq > ? AND deleted = 0 AND author != ? LIMIT ${UNREAD_CAP})`).get(sid, m.read_seq, me).n;
+  }
+
   function summary(s, me) {
     const last = q('SELECT seq, at FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 1').get(s.id);
     return {
@@ -82,6 +96,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       owner: s.kind === 'group' || roleOf(s.id, me) !== 'member' ? s.owner : undefined,
       epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
+      ...(me && roleOf(s.id, me) ? { unread: unreadOf(s.id, me) } : {}),
       e2ee: s.visibility === 'private',
       slow: Number(s.slow_seconds) || 0,
       protected: Boolean(s.protected),
@@ -184,7 +199,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;
         if (count(s.id) >= cap) throw err(`this group is full (${cap.toLocaleString('en-US')} members on its owner's plan)`, 409);
         store.tx(() => {
-          q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, me, now());
+          q("INSERT INTO space_members (sid, handle, role, joined_at, read_seq) VALUES (?, ?, 'member', ?, ?)").run(s.id, me, now(), topSeq(s.id));
           if (inv) q('UPDATE space_invites SET uses = uses + 1 WHERE code = ?').run(inv.code);
         });
         if (s.kind === 'group') push(membersOf(s.id), { type: 'space_member', sid: s.id, handle: me, op: 'join' });
@@ -244,7 +259,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       }
       q('DELETE FROM space_requests WHERE sid = ? AND handle = ?').run(s.id, handle);
       if (accept === true && !roleOf(s.id, handle)) {
-        q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, handle, now());
+        q("INSERT INTO space_members (sid, handle, role, joined_at, read_seq) VALUES (?, ?, 'member', ?, ?)").run(s.id, handle, now(), topSeq(s.id));
         // group members see each other; channel subscribers don't, so only the new one is told
         push(s.kind === 'group' ? membersOf(s.id) : [handle], { type: 'space_member', sid: s.id, handle, op: 'join' });
       }
@@ -433,6 +448,16 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       q('UPDATE space_posts SET pinned = ? WHERE seq = ?').run(on ? now() : null, p.seq);
       push(membersOf(s.id), { type: 'space_pinned', sid: s.id, seq: p.seq, pinned: Boolean(on) });
       return { seq: p.seq, pinned: Boolean(on) };
+    },
+
+    // Read up to a post; never moves back. The member's other devices clear their badge too.
+    read(me, { sid, seq }) {
+      const { s } = need(sid, me, 'read');
+      const to = Math.min(topSeq(s.id), Math.max(0, Number(seq) || 0));
+      q('UPDATE space_members SET read_seq = ? WHERE sid = ? AND handle = ? AND read_seq < ?').run(to, s.id, me, to);
+      const unread = unreadOf(s.id, me);
+      push([me], { type: 'space_read', sid: s.id, unread });
+      return { sid: s.id, unread };
     },
 
     pins(me, { sid }) {

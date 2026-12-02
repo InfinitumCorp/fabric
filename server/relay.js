@@ -1156,7 +1156,7 @@ export async function createRelay({
         }
         default:
           if (/^space_/.test(String(msg.type))) {
-            if (limited(msg.type === 'space_view' ? limits.misc : limits.spaces, me.addr)) return;
+            if (limited(msg.type === 'space_view' || msg.type === 'space_read' ? limits.misc : limits.spaces, me.addr)) return;
             try { return send(ws, { ...spaces.ws(me.handle, msg), ref: msg.ref }); } catch (e) {
               if (!e.status) throw e;
               return fail(e.message, { status: e.status });

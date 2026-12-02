@@ -180,7 +180,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       const top = el('div', 'contact-top');
       top.append(el('span', 'contact-name', s.name), el('span', 'contact-time muted small', fmtTime(s.lastAt)));
       const kind = s.kind === 'group' ? 'Large group' : s.visibility === 'public' ? `Public channel · ${showHandle(s.handle)}` : 'Private channel';
-      m.append(top, el('div', 'contact-sub muted small', `${kind} · ${fmtCount(s.members)} ${s.kind === 'channel' ? 'subscribers' : 'members'}${s.e2ee ? ' · 🔒' : ''}`));
+      const sub = el('div', 'contact-sub muted small', `${kind} · ${fmtCount(s.members)} ${s.kind === 'channel' ? 'subscribers' : 'members'}${s.e2ee ? ' · 🔒' : ''}`);
+      const bottom = el('div', 'contact-bottom');
+      bottom.append(sub);
+      if (s.unread > 0 && s.id !== openSid) bottom.append(el('span', 'badge', s.unread >= 999 ? '999+' : String(s.unread)));
+      m.append(top, bottom);
       li.append(m);
       li.onclick = () => openSpace(s.id);
       ul.append(li);
@@ -197,7 +201,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
 
   // ---------- one space ----------
   async function openSpace(sid) {
-    openSid = sid;
+    openSid = sid; readSent = 0;
     const opened = cur();
     setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' && opened.ads !== false ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
@@ -488,7 +492,18 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     if (channelAd && cur()?.id === s.id) renderPosts();
   }
 
+  // the newest post on screen is read; the relay keeps the position for my other devices
+  let readSent = 0;
+  function markRead() {
+    const s = cur(); if (!s || !posts.length) return;
+    const top = posts.reduce((m, p) => Math.max(m, p.seq), 0);
+    s.unread = 0;
+    if (top <= readSent && readSent) return;
+    readSent = top;
+    request({ type: 'space_read', sid: s.id, seq: top }).catch(() => {});
+  }
   async function markViewed() {
+    markRead();
     const s = cur(); if (!s || !posts.length) return;
     try {
       const r = await request({ type: 'space_view', sid: s.id, seqs: posts.map((p) => p.seq).slice(-100) });
@@ -897,7 +912,10 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         return true;
       case 'space_post': {
         const s = spaces.find((x) => x.id === msg.post.sid);
-        if (s) { s.lastAt = msg.post.at; s.lastSeq = msg.post.seq; }
+        if (s) {
+          s.lastAt = msg.post.at; s.lastSeq = msg.post.seq;
+          if (msg.post.sid !== openSid && msg.post.author !== me()) s.unread = Math.min(999, (s.unread || 0) + 1);
+        }
         if (msg.post.sid === openSid && !posts.some((p) => p.seq === msg.post.seq)) {
           posts.push(msg.post);
           decryptAll([msg.post]).then(() => { renderPosts(); markViewed(); });
@@ -911,6 +929,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
           if (pins.some((x) => x.seq === msg.seq)) { pins = pins.filter((x) => x.seq !== msg.seq); renderPinBar(); }
         }
         return true;
+      case 'space_read': {
+        const s = spaces.find((x) => x.id === msg.sid);
+        if (s && Number.isInteger(msg.unread)) { s.unread = msg.sid === openSid ? 0 : msg.unread; renderList(); }
+        return true;
+      }
       case 'space_pinned':
         onPinned(msg);
         return true;

@@ -55,7 +55,11 @@ fun FabricAdBanner() {
             },
         )
         if (consent.canRequestAds()) startSdk()
-        onDispose { }
+        // leaving Status or Channels: the banner stops refreshing and releases its WebView
+        onDispose {
+            for (i in 0 until holder.childCount) (holder.getChildAt(i) as? AdView)?.destroy()
+            holder.removeAllViews()
+        }
     }
     AndroidView(factory = { holder })
 }

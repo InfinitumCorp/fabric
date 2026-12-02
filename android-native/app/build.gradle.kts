@@ -24,8 +24,7 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
-        // Ads stay off until ADS_ENABLED is flipped to true.
-        buildConfigField("boolean", "ADS_ENABLED", "false")
+        // AdMob banner on Status and Channels (ui/FabricAds.kt). Debug: Google's TEST banner unit.
         buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         // Cumulus ID. Override with -PcidIssuer=https://<mirror> for a Russia-reachable issuer.
         val cidIssuer = (project.findProperty("cidIssuer") as String?) ?: "https://id.cumuluscloud.app"
@@ -62,7 +61,6 @@ android {
         debug {
             isMinifyEnabled = false
             isDebuggable = true
-            buildConfigField("boolean", "ADS_ENABLED", "false")
             buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
         }
         release {
@@ -73,8 +71,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Flip ADS_ENABLED to true to serve the real banner in release. Off until then.
-            buildConfigField("boolean", "ADS_ENABLED", "false")
+            // FabriC++ production banner unit (app ID in AndroidManifest.xml).
             buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-7308175971826620/9581724893\"")
         }
     }

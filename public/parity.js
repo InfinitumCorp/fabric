@@ -2,6 +2,7 @@
 // Dialogs use the same house-style controls as the rest of the page.
 import { LIVE_MS, numberList, mayRevealPresence, privacyOf, PRIVACY } from '/shared/parity.js';
 import { locFallback } from '/shared/wa.js';
+import { privateLookup } from '/shared/numberlookup.js';
 
 export function installParity(api) {
   const { $, el, toast } = api;
@@ -142,7 +143,7 @@ export function installParity(api) {
         if (!numbers.length) { toast('Type phone numbers, with the country code.'); return; }
         out.replaceChildren();
         try {
-          const r = await api.request({ type: 'number_lookup', numbers });
+          const r = await privateLookup(api.request, numbers);
           for (const n of numbers) {
             const h = r.results?.[n];
             const li = el('li');

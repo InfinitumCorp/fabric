@@ -8,7 +8,8 @@ Status (2026-11-09):
 - **Phase 2 built**: `shared/sealbox.js` seals each phone event and voicemail audio to the account's
   devices. The relay stores the box. A startup migration seals or deletes older plaintext rows.
 - **Phase 3, badges**: the phone list looks up numbers already in that history and marks a discoverable
-  FabriC++ account on the existing row. Contact-book upload and private set intersection are not built.
+  FabriC++ account on the existing row. Contact-book upload is not built.
+- **Phase 3, private lookup (built)**: lookups no longer send numbers to the relay. See "Private lookup" below.
 - Decisions taken: discoverable is **off** by default with a prompt after verifying; any number that can receive
   the code; `+1` at launch (`FABRIC_LINK_COUNTRIES`).
 - See [strategy.md](strategy.md) for how this fits with the Matrix track on `main`.
@@ -66,6 +67,26 @@ phone_links(
 
 ### 3. Discovery: "is this number on FabriC++?"
 
+**Private lookup (built, `shared/numberlookup.js`).** The apps no longer send numbers. RFC 9497 OPRF over
+ristretto255-SHA512:
+
+1. `number_oprf { blinded: [...] }` → `{ evaluated: [...] }`: the device blinds each number; the relay
+   applies its OPRF key (derived from `FABRIC_NUMBER_PEPPER`, so not in the database) without seeing the
+   number. Counted against the same 200 lookups a day: this is the step that could walk the number space.
+2. `number_bucket { prefixes: [...] }` → `{ buckets: { "ab12": [[tag, sealed], ...] }, legacy }`: the
+   16-bit buckets the outputs fall in. Each entry is a 16-byte tag and the handle sealed with AES-GCM under a
+   key only the OPRF output gives. The device matches tags and opens its own matches. 400 buckets a day.
+
+The relay computes a number's tag and sealed handle once, when its owner verifies it. It learns from a
+lookup how many numbers and a 16-bit prefix of each tag; not the numbers, not which entries matched.
+Fetching every bucket gives tags and ciphertexts only. Links verified before this existed have no tag
+until their owner verifies again (yearly at the latest); while any discoverable one remains, the relay
+says `legacy: true` and the device asks only the numbers it didn't find with the plain lookup below.
+Tests: `test/number-private-lookup.test.js`.
+
+The plain lookup, kept for older apps:
+
+
 - New request `number_lookup { numbers: [...] }` → `{ results: { "+15551234567": "@ana.veil" | null } }`.
 - Only numbers whose owner turned on **"Let people find me by my number"** answer. **Off by default** (open
   question below).
@@ -117,7 +138,7 @@ Today `phone_events` (calls, texts, voicemail metadata) sit in the relay store i
 ## Phase 3 (later): contact matching and polish
 
 - Opt-in "Find friends from my contacts" on Android: send numbers in batches under the same rate limits. Consider
-  private set intersection (PSI) if the user base grows, so the relay learns nothing about non-matches.
+  The private lookup above already keeps the numbers from the relay; uploading a contact book would use it.
 - Show "on FabriC++" badges in the dialer history.
 - Number change flow: **built.** Verifying a new number moves the link (one link per account), keeps the account, its chats
   and the discoverable choice; the old number stops resolving. Tested in `test/phone-links.test.js`.

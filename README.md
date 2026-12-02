@@ -684,7 +684,7 @@ Current status and the open question about this branch versus the Matrix build o
 [docs/strategy.md](docs/strategy.md). Linking real phone numbers is in [docs/number-linking.md](docs/number-linking.md)
 (Phase 1 built, Phase 2 in progress).
 
-0. **Number linking, Phase 3 remainder**: opt-in contact-book matching (private set intersection if the user base grows). Phase 2 (sealed history and voicemail) is built. History rows already mark a discoverable FabriC++ number.
+0. **Number linking, Phase 3 remainder**: opt-in contact-book matching. Private lookup is built: devices find opted-in numbers through an OPRF without sending the numbers to the relay (`shared/numberlookup.js`). Phase 2 (sealed history and voicemail) is built. History rows already mark a discoverable FabriC++ number.
 
 1. **Cumulus://ID beyond sign-in**: connect the real CID service (client registration, passkey sign-in on its side), send Earn payouts to the CID's FIRM Wallet, and store backups in FIRM Vault.
 2. **Calls at scale, further**: node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast. Regions by time zone and by measured latency (`FABRIC_SFU_PROBE=1`) are built.

@@ -30,6 +30,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Number change (Phase 3): verifying a new number moves the link and keeps the account and the discoverable choice; tested.
 - On-device AI: the open assistant (~0.5 GB) is not offered on phones reporting under 4 GB of memory, so it can't crash the page; summaries fall back to the extractive one there. Tested (`assistantFits`).
 - Relay: clean shutdown on SIGTERM/SIGINT even without backups (tested on Linux CI); `FABRIC_HOST=127.0.0.1` binds to loopback behind nginx; hardened reference unit `deploy/fabric-relay.service`. **To do on fabric-russia once SSH works:** compare the live unit with it and set `FABRIC_HOST=127.0.0.1`.
+- **Private number lookup** (Phase 3): the web client (dialer history badges, search by number, "Find by number") no longer sends phone numbers to the relay. RFC 9497 OPRF over ristretto255: the relay evaluates blinded numbers and serves 16-bit buckets of tags and AES-GCM-sealed handles; it learns only a 16-bit prefix per lookup. Older untagged links are still found the old way until re-verified. Tests: `test/number-private-lookup.test.js`; checked in Chrome.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

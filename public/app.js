@@ -44,6 +44,7 @@ import { installWa } from '/wa.js';
 import { installStatus } from '/status.js';
 import { installExtras } from '/extras.js';
 import { i18n } from './i18n/start.js'; // interface language: build-time catalogs, no runtime calls
+import { privateLookup } from '/shared/numberlookup.js';
 
 // ---------- local vault (keys + history stay on this device, encrypted) ----------
 // ?profile=name lets several devices/accounts run side by side in one browser for testing.
@@ -2508,7 +2509,7 @@ function startNew(kind) {
 let numberStatus = null;
 async function lookupNumber(n) {
   try {
-    const r = await request({ type: 'number_lookup', numbers: [n] });
+    const r = await privateLookup(request, [n]);
     return r.results?.[n] || null;
   } catch (e) {
     if (/not available/.test(e.message)) return null;

@@ -16,10 +16,14 @@ const WORDS = {
   tr: 've bir bu da de ne ben sen biz değil için nasılsın merhaba teşekkürler yarın görüşürüz evet hayır ama çok iyi',
   id: 'dan yang di ke dari ini itu tidak saya kamu kita apa kabar halo terima kasih besok sampai jumpa ya sangat baik',
   vi: 'và là của có không tôi bạn chúng ta này đó xin chào cảm ơn ngày mai hẹn gặp lại rất tốt',
+  ro: 'și este sunt nu eu tu noi ce cum ești bună salut mulțumesc mâine ne vedem da dar foarte bine la revedere pe în cu pentru',
+  ca: 'el els les és amb què com estàs hola bon dia gràcies demà ens veiem però molt bé jo adéu fins aviat aquesta nit',
 };
 const LISTS = Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, new Set(v.split(' '))]));
 // letters that settle it among Latin-script languages
 const MARKS = [
+  [/[șțşţ]/i, 'ro'],
+  [/l·l|ï/i, 'ca'],
   [/[ơưăđ]|[ạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i, 'vi'],
   [/[łśźżąęń]/i, 'pl'],
   [/[ığş]/i, 'tr'],

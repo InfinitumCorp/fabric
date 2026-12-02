@@ -27,6 +27,10 @@ test('language detection without a built-in detector', () => {
     'Merhaba, nasılsın? Yarın görüşürüz': 'tr',
     'Cześć, jak się masz? Do zobaczenia jutro': 'pl',
     'Xin chào, bạn có khỏe không? Hẹn gặp lại ngày mai': 'vi',
+    'Bună, ce mai faci? Ne vedem mâine': 'ro',
+    'Mulțumesc pentru ajutor, pe mâine': 'ro',
+    'Hola, com estàs? Ens veiem demà': 'ca',
+    'Bon dia, gràcies per tot. Fins aviat': 'ca',
     'Привет, как дела? Увидимся завтра': 'ru',
     'Привіт, як справи? Побачимося завтра, їжак': 'uk',
     '你好，我们明天见': 'zh',
@@ -228,6 +232,10 @@ test('Portuguese both ways through the Romance models, with the target token onl
   assert.equal(targetToken('Xenova/opus-mt-en-de', 'de'), null);
   assert.deepEqual(routeTokens('ru', 'pt'), [null, '>>pt<<']);
   assert.deepEqual(routeTokens('pt', 'de'), [null, null]);
+  assert.deepEqual(routeTokens('en', 'ro'), ['>>ro<<']);
+  assert.deepEqual(routeTokens('ca', 'de'), [null, null]);
+  assert.deepEqual(translationRoute('ro', 'en'), ['Xenova/opus-mt-ROMANCE-en']);
+  assert.ok(TRANSLATION_LANGS.includes('ro') && TRANSLATION_LANGS.includes('ca') && !TRANSLATION_LANGS.includes('gl'));
   // pinned like every other model, and only the files a translation needs
   const pins = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8')).models;
   // English into Turkish and Polish through the English-to-many model, which needs a token each

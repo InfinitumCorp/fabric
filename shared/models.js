@@ -13,9 +13,12 @@ const OPUS_PAIRS = [
 ];
 const code = (c) => (c === 'jap' ? 'ja' : c);
 const PAIRS = new Map(OPUS_PAIRS.map((p) => { const [a, b] = p.split('-'); return [`${code(a)}>${code(b)}`, `Xenova/opus-mt-${p}`]; }));
-// Portuguese has no single-pair ONNX model; the multilingual Romance ones cover it (same size).
-PAIRS.set('pt>en', 'Xenova/opus-mt-ROMANCE-en');
-PAIRS.set('en>pt', 'Xenova/opus-mt-en-ROMANCE');
+// Portuguese, Romanian and Catalan have no single-pair ONNX model; the multilingual Romance ones
+// cover them (same size). Galician is left out: into it, the model mixes in Portuguese and Spanish.
+for (const l of ['pt', 'ro', 'ca']) {
+  PAIRS.set(`${l}>en`, 'Xenova/opus-mt-ROMANCE-en');
+  PAIRS.set(`en>${l}`, 'Xenova/opus-mt-en-ROMANCE');
+}
 // English into Turkish and Polish: no single-pair ONNX model, so the English-to-many one (same size)
 PAIRS.set('en>tr', 'Xenova/opus-mt-en-mul');
 PAIRS.set('en>pl', 'Xenova/opus-mt-en-mul');
@@ -26,7 +29,7 @@ PAIRS.set('en>pl', 'Xenova/opus-mt-en-mul');
  * ordinary pieces, and the model would answer in whichever Romance language it liked.
  */
 const TARGET_TOKEN = {
-  'Xenova/opus-mt-en-ROMANCE': { pt: '>>pt<<' },
+  'Xenova/opus-mt-en-ROMANCE': { pt: '>>pt<<', ro: '>>ro<<', ca: '>>ca<<' },
   'Xenova/opus-mt-en-mul': { tr: '>>tur<<', pl: '>>pol<<' },
 };
 /** The token a model needs to translate into `to`, or null when it has one target only. */

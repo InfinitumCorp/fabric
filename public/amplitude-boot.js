@@ -16,8 +16,11 @@
     for (var k = keys.next(); !k.done; k = keys.next()) if (!HARMLESS[k.value]) return false;
     return true;
   }
+  // a page served from this machine (development, the CI smoke tests) is not someone using the product
+  var h = location.hostname;
+  var local = h === "localhost" || /\.localhost$/.test(h) || /^127\./.test(h) || h === "[::1]" || h === "::1";
   function start() {
-    if (typeof initInfinitumAmplitude !== "function") return;
+    if (local || typeof initInfinitumAmplitude !== "function") return;
     if (clean()) initInfinitumAmplitude(KEY);
     else if (++tries < 60) setTimeout(start, 1000);
   }

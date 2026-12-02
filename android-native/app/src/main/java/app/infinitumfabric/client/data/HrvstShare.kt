@@ -113,8 +113,29 @@ class HrvstUsage(
          * `app.open` as HRVST's event catalog (src/harvest-catalog.ts) wants it: `platform` is
          * required there, or the server drops the event. Platform, OS family and app version only.
          */
-        fun appOpen(version: String): Map<String, Any> =
-            mapOf("platform" to "android", "os" to "android", "app_version" to version)
+        fun appOpen(version: String, build: String? = null, installSource: String? = null): Map<String, Any> =
+            buildMap {
+                put("platform", "android")
+                put("os", "android")
+                put("app_version", version)
+                build?.let { put("build", it) }
+                installSource?.let { put("install_source", it) }
+            }
+
+        private val BUILD = Regex("^[A-Za-z0-9._-]{1,24}$")
+        private val INSTALL = setOf("store", "sideload", "unknown")
+
+        /**
+         * The installing package as the catalog's `install_source`: a known app store, a sideload
+         * (package installer or adb), or unknown. Same list as HRVST's own Android app.
+         */
+        fun installSourceOf(installer: String?): String = when (installer) {
+            null, "" -> "sideload"
+            "com.android.vending", "ru.vk.store", "com.huawei.appmarket", "com.sec.android.app.samsungapps",
+            "com.xiaomi.mipicks", "com.amazon.venezia" -> "store"
+            "com.android.packageinstaller", "com.google.android.packageinstaller", "com.android.shell" -> "sideload"
+            else -> "unknown"
+        }
 
         /** Properties an event must carry, or it is not sent. */
         private val REQUIRED: Map<String, List<String>> = mapOf("app.open" to listOf("platform"), "error.app" to listOf("kind"))
@@ -137,6 +158,8 @@ class HrvstUsage(
                 "platform" to { v: Any -> v == "android" },
                 "os" to { v: Any -> v == "android" },
                 "app_version" to { v: Any -> v is String && VERSION.matches(v) },
+                "build" to { v: Any -> v is String && BUILD.matches(v) },
+                "install_source" to { v: Any -> v in INSTALL },
             ),
             "tab.open" to mapOf("tab" to { v: Any -> v is String && TAB.matches(v) }),
             "message.send" to mapOf("kind" to { v: Any -> v is String && KIND.matches(v) }),

@@ -49,4 +49,19 @@ class HrvstExitsTest {
         assertTrue(Regex("^[A-Za-z0-9_-]{8,40}$").matches(a))
         assertTrue(a != b)
     }
+
+    @Test
+    fun appOpenCarriesBuildAndInstallSourceOnly() {
+        assertEquals("store", HrvstUsage.installSourceOf("com.android.vending"))
+        assertEquals("store", HrvstUsage.installSourceOf("ru.vk.store"))
+        assertEquals("sideload", HrvstUsage.installSourceOf(null))
+        assertEquals("sideload", HrvstUsage.installSourceOf("com.android.shell"))
+        assertEquals("unknown", HrvstUsage.installSourceOf("org.example.market"))
+        val props = HrvstUsage.event("app.open", HrvstUsage.appOpen("0.1.0", "7", "store"))!!.getJSONObject("props")
+        assertEquals("7", props.getString("build"))
+        assertEquals("store", props.getString("install_source"))
+        val bad = HrvstUsage.event("app.open", HrvstUsage.appOpen("0.1.0", "7 beta/x", "org.example.market"))!!.getJSONObject("props")
+        assertFalse(bad.has("build"))
+        assertFalse("only the catalog's values", bad.has("install_source"))
+    }
 }

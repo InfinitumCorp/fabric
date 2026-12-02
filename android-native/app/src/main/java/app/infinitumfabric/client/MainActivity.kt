@@ -3,6 +3,7 @@ package app.infinitumfabric.client
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.telephony.TelephonyManager
 import android.view.WindowManager
@@ -13,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import app.infinitumfabric.client.data.HrvstExits
+import app.infinitumfabric.client.data.HrvstUsage
 import app.infinitumfabric.client.data.PrefsSessionStore
 import app.infinitumfabric.client.domain.GeoLists
 import app.infinitumfabric.client.domain.GeoRoutingSettings
@@ -29,6 +31,7 @@ class MainActivity : ComponentActivity() {
             geoSettings = GeoRoutingSettings(SharedPrefsStore(getSharedPreferences("fabric_settings", MODE_PRIVATE))),
             geoLoader = { GeoLists.loadDirectory(geoDir) },
             pastExits = { HrvstExits.pending(applicationContext, BuildConfig.VERSION_NAME) },
+            installSource = { HrvstUsage.installSourceOf(installer()) },
         )
     }
 
@@ -89,6 +92,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /** True when the mobile network or the SIM is Russian or Belarusian (Cloudflare is throttled there). */
+    /** The package that installed this app, or null (a sideload, or unknown). */
+    private fun installer(): String? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            packageManager.getInstallSourceInfo(packageName).installingPackageName
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getInstallerPackageName(packageName)
+        }
+    }.getOrNull()
+
     private fun throttledCountry(): Boolean = try {
         val tm = getSystemService(TELEPHONY_SERVICE) as? TelephonyManager
         listOfNotNull(tm?.networkCountryIso, tm?.simCountryIso).any { it.equals("ru", true) || it.equals("by", true) }

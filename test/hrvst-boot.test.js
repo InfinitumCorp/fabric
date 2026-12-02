@@ -27,7 +27,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 // The official collector, exactly as shipped in public/.
 vm.runInThisContext(readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8'));
-const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform, shellExits } = await import('../public/hrvst-boot.js');
+const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform, shellExits, shellInstall } = await import('../public/hrvst-boot.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -98,4 +98,11 @@ test('crashes and ANRs the Android shell kept go out by kind only', () => {
   assert.deepEqual(hrvstEvent('error.app', { kind: 'crash', fatal: true, app_version: '0.21.0', message: 'boom' }),
     { name: 'error.app', props: { kind: 'crash', fatal: true, app_version: '0.21.0' } });
   assert.equal(hrvstEvent('error.app', { fatal: true }), null, 'kind is required');
+});
+
+test('the Android shell adds its build and install source to app.open', () => {
+  assert.deepEqual(shellInstall(undefined), {});
+  assert.deepEqual(shellInstall({ installInfo: () => '25,store' }), { build: '25', install_source: 'store' });
+  assert.deepEqual(hrvstEvent('app.open', { platform: 'android', ...shellInstall({ installInfo: () => '25 x,org.example.market' }) }),
+    { name: 'app.open', props: { platform: 'android' } }, 'only catalog values pass');
 });

@@ -29,4 +29,13 @@ public class ExitsTest {
         assertEquals(1_300, p.last);
         assertTrue(Exits.pick(exits, p.last, 6_000).kinds.isEmpty());
     }
+
+    @Test
+    public void installSourceIsStoreSideloadOrUnknown() {
+        assertEquals("store", Exits.installSourceOf("com.android.vending"));
+        assertEquals("store", Exits.installSourceOf("ru.vk.store"));
+        assertEquals("sideload", Exits.installSourceOf(null));
+        assertEquals("sideload", Exits.installSourceOf("com.google.android.packageinstaller"));
+        assertEquals("unknown", Exits.installSourceOf("org.example.market"));
+    }
 }

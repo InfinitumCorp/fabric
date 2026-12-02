@@ -17,6 +17,8 @@ export const HRVST_EVENTS = Object.freeze({
     platform: /^(web|android|ios|desktop)$/,
     os: /^(windows|macos|linux|android|ios|chromeos|other)$/,
     app_version: /^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$/,
+    build: /^[A-Za-z0-9._-]{1,24}$/,
+    install_source: /^(store|sideload|unknown)$/,
   },
   'tab.open': { tab: /^[a-z][a-z0-9_-]{0,23}$/ },
   'message.send': { kind: /^(text|photo|video|file|voice|sticker)$/ },
@@ -84,11 +86,20 @@ export function shellExits(shell = globalThis.FabricShell) {
   return raw.split(',').filter((k) => k === 'crash' || k === 'anr').slice(0, 10);
 }
 
+/** The Android shell's build number and install source (store, sideload, unknown); {} anywhere else. */
+export function shellInstall(shell = globalThis.FabricShell) {
+  if (!shell || typeof shell.installInfo !== 'function') return {};
+  let raw = '';
+  try { raw = String(shell.installInfo() || ''); } catch { return {}; }
+  const [build, source] = raw.split(',');
+  return { ...(build ? { build } : {}), ...(source ? { install_source: source } : {}) };
+}
+
 function openOnce() {
   if (opened || !usage || !readToken()) return;
   opened = true;
   const where = hrvstPlatform();
-  hrvstTrack('app.open', where);
+  hrvstTrack('app.open', { ...where, ...(where.platform === 'android' ? shellInstall() : {}) });
   for (const kind of shellExits()) {
     hrvstTrack('error.app', { kind, fatal: true, ...(where.app_version ? { app_version: where.app_version } : {}) });
   }

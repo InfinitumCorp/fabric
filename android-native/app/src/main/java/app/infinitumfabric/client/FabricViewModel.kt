@@ -76,6 +76,8 @@ class FabricViewModel(
     private val geoEnv: () -> String? = { System.getenv("INFINITUM_GEO_ENABLED") },
     /** `error.app` props for crashes and ANRs of earlier runs not yet reported (HrvstExits). */
     private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
+    /** How this app was installed, as HRVST's `install_source` (store, sideload, unknown). */
+    private val installSource: () -> String? = { null },
 ) : ViewModel() {
     private val geoHook = GeoHook(geoSettings, geoEnv, geoLoader)
     var screen by mutableStateOf<Screen>(Screen.SignIn)
@@ -370,7 +372,11 @@ class FabricViewModel(
     private fun reportHrvst(token: String) {
         val usage = hrvstFor(baseUrl)
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching { usage.track(token, "app.open", HrvstUsage.appOpen(BuildConfig.VERSION_NAME)) }
+            runCatching { usage.track(
+                token,
+                "app.open",
+                HrvstUsage.appOpen(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toString(), runCatching { installSource() }.getOrNull()),
+            ) }
             val exits = runCatching { pastExits() }.getOrDefault(emptyList())
             exits.forEach { runCatching { usage.track(token, "error.app", it) } }
         }
@@ -483,8 +489,9 @@ class FabricViewModelFactory(
     private val geoSettings: GeoRoutingSettings = GeoRoutingSettings(MemoryKeyValue()),
     private val geoLoader: () -> GeoLists? = { null },
     private val pastExits: () -> List<Map<String, Any>> = { emptyList() },
+    private val installSource: () -> String? = { null },
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader, pastExits = pastExits) as T
+        FabricViewModel(store = store, geoSettings = geoSettings, geoLoader = geoLoader, pastExits = pastExits, installSource = installSource) as T
 }

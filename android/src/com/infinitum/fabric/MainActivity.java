@@ -327,6 +327,12 @@ public class MainActivity extends Activity {
             return Exits.pending(MainActivity.this, prefs);
         }
 
+        /** This build's number and how the app was installed, as "build,install_source" ("25,store"). */
+        @JavascriptInterface
+        public String installInfo() {
+            return BuildConfig.VERSION_CODE + "," + Exits.installSource(MainActivity.this);
+        }
+
         /** Status or a public channel may show an ad. Chats, private groups and calls pass "". */
         @JavascriptInterface
         public void setAdPlace(String place) {

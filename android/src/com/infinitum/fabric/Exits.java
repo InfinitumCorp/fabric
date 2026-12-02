@@ -70,4 +70,38 @@ final class Exits {
         prefs.edit().putLong(LAST, p.last).apply();
         return String.join(",", p.kinds);
     }
+
+    /** The installing package as HRVST's install_source; the same list as HRVST's own Android app. */
+    static String installSourceOf(String installer) {
+        if (installer == null || installer.isEmpty()) return "sideload";
+        switch (installer) {
+            case "com.android.vending": // Google Play
+            case "ru.vk.store": // RuStore
+            case "com.huawei.appmarket": // AppGallery
+            case "com.sec.android.app.samsungapps": // Galaxy Store
+            case "com.xiaomi.mipicks": // GetApps
+            case "com.amazon.venezia": // Amazon Appstore
+                return "store";
+            case "com.android.packageinstaller":
+            case "com.google.android.packageinstaller":
+            case "com.android.shell": // adb install
+                return "sideload";
+            default:
+                return "unknown";
+        }
+    }
+
+    /** How this app was installed (store, sideload, unknown). Nothing about the person or the phone. */
+    @SuppressWarnings("deprecation")
+    static String installSource(Context ctx) {
+        String installer = null;
+        try {
+            installer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                ? ctx.getPackageManager().getInstallSourceInfo(ctx.getPackageName()).getInstallingPackageName()
+                : ctx.getPackageManager().getInstallerPackageName(ctx.getPackageName());
+        } catch (Exception ignored) {
+            return "unknown";
+        }
+        return installSourceOf(installer);
+    }
 }

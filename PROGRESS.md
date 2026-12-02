@@ -35,6 +35,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Tests for `server/social.js` (`test/social.test.js`): reports keep only a category and a clipped note; last seen is stored only for "everyone" and deleted when the choice narrows.
 - CI runs less: Android only when `android/` or `android-native/` change; the unsigned macOS/iOS builds use a push path filter (a pull-request filter is checked against the whole PR, so it re-ran on every commit).
 - Bot Forge fix: while it waits for a command list or a description, slash lines are data. Before, the `/empty` its own prompt offers answered "I don't know /empty", and a list starting `/start - …` showed the help text instead of saving. New end-to-end test drives every menu button (commands, description, privacy, new token, delete) and checks that someone else's presses change nothing.
+- Spaces fixes, each with a test that failed first: accepting a join request into a **channel** told every subscriber who joined (subscriber lists are private; now only the new subscriber is told); accepting a request ignored the group's plan cap and an existing ban; deleting a space left its pending requests, its community links, other channels' discussion link, and (for an announcement channel) the whole community behind.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

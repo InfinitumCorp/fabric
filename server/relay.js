@@ -16,6 +16,7 @@
 // runs; new addresses ending in "bot" are reserved for them.
 
 import http from 'node:http';
+import { isIP } from 'node:net';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -163,6 +164,9 @@ export async function createRelay({
   tls = tlsFromEnv(),
   origins = listEnv(process.env.FABRIC_ORIGINS),
   trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
+  // FABRIC_HOST=127.0.0.1 behind a proxy on the same machine: nobody reaches the relay around it
+  // (so a forged X-Forwarded-For can't be sent straight to the port). Default: every interface.
+  host = process.env.FABRIC_HOST || undefined,
   limits = defaultLimits(),
   queueBytes = queueBytesFromEnv(),
   accountQueueBytes = accountQueueBytesFromEnv(),
@@ -187,6 +191,7 @@ export async function createRelay({
   payments = paymentsFromEnv(process.env, log), // FabriC++ Plus checkout: off, test (Stripe test mode) or stub
   clock = () => Date.now(), // tests: plans, spaces and ads read the time from here
 } = {}) {
+  if (host !== undefined && !(isIP(host) === 4 || host === '::')) throw new Error('FABRIC_HOST must be an IPv4 address (127.0.0.1 behind a local proxy) or ::');
   const store = openStore(dataFile, { importJson: dataFile ? legacyJson : null });
   // other processes on the same database: wake the one holding a device's socket (server/peers.js)
   const peerSvc = peers ? createPeers({ ...peers, log }) : null;
@@ -1181,7 +1186,7 @@ export async function createRelay({
     });
   });
 
-  await new Promise((r) => server.listen(port, r));
+  await new Promise((r) => server.listen(port, host, r));
   const actualPort = server.address().port;
   if (cid) {
     const base = (cid.publicUrl || `${tls ? 'https' : 'http'}://localhost:${actualPort}`).replace(/\/$/, '');
@@ -1193,6 +1198,7 @@ export async function createRelay({
   const botsReady = botHub ? botHub.start(`${tls ? 'https' : 'http'}://127.0.0.1:${actualPort}`, tls ? { rejectUnauthorized: false } : {}) : null;
   return {
     port: actualPort,
+    address: server.address().address,
     url: `${tls ? 'https' : 'http'}://localhost:${actualPort}`,
     store,
     limits,

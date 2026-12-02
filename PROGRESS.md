@@ -29,6 +29,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Android WebView shell: `dataExtractionRules` keep the WebView's keys out of Android 12+ device-to-device transfer (`allowBackup=false` alone does not); the shell is now linted and built in the Android CI job.
 - Number change (Phase 3): verifying a new number moves the link and keeps the account and the discoverable choice; tested.
 - On-device AI: the open assistant (~0.5 GB) is not offered on phones reporting under 4 GB of memory, so it can't crash the page; summaries fall back to the extractive one there. Tested (`assistantFits`).
+- Relay: clean shutdown on SIGTERM/SIGINT even without backups (tested on Linux CI); `FABRIC_HOST=127.0.0.1` binds to loopback behind nginx; hardened reference unit `deploy/fabric-relay.service`. **To do on fabric-russia once SSH works:** compare the live unit with it and set `FABRIC_HOST=127.0.0.1`.
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

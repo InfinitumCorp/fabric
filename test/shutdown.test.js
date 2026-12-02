@@ -29,3 +29,15 @@ test('SIGTERM shuts the relay down cleanly', { skip: process.platform === 'win32
   assert.match(out, /SIGTERM: shutting down/);
   assert.ok(fs.existsSync(path.join(dir, 'fabric.db')));
 });
+
+test('FABRIC_HOST: bind to one address, or refuse a name', async (t) => {
+  const { createRelay } = await import('../server/relay.js');
+  const local = await createRelay({ port: 0, dataFile: null, log: () => {}, host: '127.0.0.1' });
+  t.after(() => local.close());
+  assert.equal(local.address, '127.0.0.1');
+  assert.equal((await fetch(`http://127.0.0.1:${local.port}/`)).status, 200);
+  await assert.rejects(createRelay({ port: 0, dataFile: null, log: () => {}, host: 'localhost' }), /FABRIC_HOST/);
+  const all = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => all.close());
+  assert.notEqual(all.address, '127.0.0.1', 'default: every interface');
+});

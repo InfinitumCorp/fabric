@@ -16,7 +16,7 @@ import {
   SMART_REPLY_SCHEMA, SMART_REPLY_SYSTEM,
 } from '/shared/ai.js';
 import { detectLanguage } from '/shared/langdetect.js';
-import { translationRoute, ASSISTANT_MODEL, ASSISTANT_SIZE_MB, TRANSLATION_SIZE_MB } from '/shared/models.js';
+import { translationRoute, ASSISTANT_MODEL, ASSISTANT_SIZE_MB, TRANSLATION_SIZE_MB, assistantFits } from '/shared/models.js';
 
 const g = globalThis;
 const SUMMARY_SYSTEM = 'You summarize a private chat for the reader. "You" is the reader and "Them" is the other person. '
@@ -101,7 +101,9 @@ export function createAi({ target = baseLang(navigator.language) } = {}) {
   const translators = new Map(); // "es>en" -> built-in Translator
   let lm = null;
 
-  const assistantState = () => open.state([ASSISTANT_MODEL]);
+  // on a phone with too little memory the assistant is never loaded: summaries fall back to the
+  // extractive one, and suggested replies read as unavailable
+  const assistantState = async () => (assistantFits(navigator.deviceMemory) ? open.state([ASSISTANT_MODEL]) : 'unavailable');
 
   async function status() {
     const builtIn = {

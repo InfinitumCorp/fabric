@@ -28,6 +28,7 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Desktop packaged builds have hardened Electron fuses: no `ELECTRON_RUN_AS_NODE`, no `NODE_OPTIONS`, no `--inspect`, app loaded only from its asar with integrity checked. Verified on a Windows build and in the unsigned macOS build.
 - Android WebView shell: `dataExtractionRules` keep the WebView's keys out of Android 12+ device-to-device transfer (`allowBackup=false` alone does not); the shell is now linted and built in the Android CI job.
 - Number change (Phase 3): verifying a new number moves the link and keeps the account and the discoverable choice; tested.
+- On-device AI: the open assistant (~0.5 GB) is not offered on phones reporting under 4 GB of memory, so it can't crash the page; summaries fall back to the extractive one there. Tested (`assistantFits`).
 - Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open

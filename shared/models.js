@@ -21,6 +21,22 @@ export const ASSISTANT_DTYPE = { webgpu: 'q4f16', wasm: 'q8' };
 export const ASSISTANT_SIZE_MB = { webgpu: 483, wasm: 512 };
 export const TRANSLATION_SIZE_MB = 113; // per language direction (8-bit encoder + decoder)
 
+/**
+ * Below this much RAM (as navigator.deviceMemory reports it) the open assistant is not offered:
+ * ~0.5 GB of weights take about twice that while running, and a tab that runs out of memory is
+ * killed, which in the Android app takes the whole page with it. Translation models are small
+ * enough to stay.
+ */
+export const ASSISTANT_MIN_MEMORY_GB = 4;
+
+/**
+ * Whether the open assistant fits this device. `deviceMemory` is navigator.deviceMemory: GB rounded
+ * to a power of two (Chromium only). Unknown (other browsers, desktop apps that hide it) means try.
+ */
+export function assistantFits(deviceMemory) {
+  return !(typeof deviceMemory === 'number' && deviceMemory > 0 && deviceMemory < ASSISTANT_MIN_MEMORY_GB);
+}
+
 /** Languages a translation can start from or end in (through English when there's no direct model). */
 export const TRANSLATION_LANGS = [...new Set([...PAIRS.keys()].flatMap((k) => k.split('>')))].sort();
 

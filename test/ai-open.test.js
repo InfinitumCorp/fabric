@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectLanguage } from '../shared/langdetect.js';
-import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS } from '../shared/models.js';
+import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits } from '../shared/models.js';
 import { translateFrom } from '../shared/ai.js';
 import { createHash } from 'node:crypto';
 import { modelsFromEnv, pinMap } from '../server/models.js';
@@ -209,4 +209,11 @@ test('relay: model files pinned by SHA-256; anything else is cut off and never c
   assert.deepEqual(Buffer.from(await again.arrayBuffer()), good);
   await settle();
   assert.deepEqual(fs.readFileSync(cached(enc)), good, 'the good bytes replaced it');
+});
+
+test('the open assistant is only offered where it fits in memory', () => {
+  for (const gb of [0.25, 0.5, 1, 2]) assert.equal(assistantFits(gb), false, `${gb} GB`);
+  for (const gb of [4, 8]) assert.equal(assistantFits(gb), true, `${gb} GB`);
+  // unknown (Firefox, Safari, hidden): try, as before
+  for (const v of [undefined, null, 0, NaN, '2']) assert.equal(assistantFits(v), true, String(v));
 });

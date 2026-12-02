@@ -1,6 +1,6 @@
 # FabriC++ Android
 
-Native Kotlin and Jetpack Compose client. `minSdk` 26, `targetSdk` 35. The debug APK is universal and includes `lib/arm64-v8a` (plus armeabi-v7a, x86, and x86_64) for the Compose graphics library, so it installs on a TECNO phone running Android 15.
+Native Kotlin and Jetpack Compose client. `minSdk` 26, `targetSdk` 36 (Google Play's requirement for updates since 31 August 2026). The debug APK is universal and includes `lib/arm64-v8a` (plus armeabi-v7a, x86, and x86_64) for the Compose graphics library, so it installs on a TECNO phone running Android 15.
 
 ```bash
 cd android-native
@@ -19,6 +19,7 @@ adb shell am instrument -w app.infinitumfabric.client.test/androidx.test.runner.
 - issuer: `-PcidIssuer=https://<mirror>` swaps in a Russia-reachable Cumulus ID mirror host (HTTPS only); the app also falls back to `ru.id.cumuluscloud.app` when the main host does not answer. Endpoints and keys come from the host that answered, but the ID token must still name `https://id.cumuluscloud.app/realms/cumulus` as `iss`.
 - relay: `https://relay.infinitumfabric.app` (`data/ApiRoutes.kt`; `infinitumfabric.app` is the landing page and has no `/api`), editable under Advanced on the sign-in screen (HTTPS only). Registration is a signed WebSocket `register` and is not performed by this build.
 
+- HRVST usage (`data/HrvstShare.kt`, `data/HrvstExits.kt`): always on once the relay's `/api/hrvst` names an https HRVST server and a Cumulus ID token is on the device. Sends `app.open` (platform, OS, version, build, install source), `tab.open` with a fixed screen name, and crashes/ANRs of earlier runs as `error.app` (kind only). Each event has a random `eid` so a retried batch is stored once. Never message text, handles, contacts or numbers.
 - ads: AdMob banner on Status and Channels (`ui/FabricAds.kt`) after Google UMP consent. Debug builds use Google's TEST banner unit; release builds use the FabriC++ unit and app ID already in `app/build.gradle.kts` and `AndroidManifest.xml`.
 
 Release builds enable R8. There is no upload key in this repository. Sign a release with the key kept outside it (password via file only):

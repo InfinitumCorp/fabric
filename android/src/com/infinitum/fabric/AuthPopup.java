@@ -43,11 +43,16 @@ final class AuthPopup {
 
     /** May this host be shown inside the app as a pop-up? The relay itself and Cumulus://ID only. */
     static boolean signInHost(Uri u, boolean release) {
-        if (u == null || u.getHost() == null) return false;
-        String h = u.getHost().toLowerCase(Locale.ROOT);
-        if ("https".equals(u.getScheme())) return h.equals("cumuluscloud.app") || h.endsWith(".cumuluscloud.app");
+        return u != null && signInHost(u.getScheme(), u.getHost(), release);
+    }
+
+    static boolean signInHost(String scheme, String host, boolean release) {
+        if (scheme == null || host == null) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        String s = scheme.toLowerCase(Locale.ROOT);
+        if ("https".equals(s)) return h.equals("cumuluscloud.app") || h.endsWith(".cumuluscloud.app");
         // a development Cumulus://ID stand-in on this device
-        return !release && "http".equals(u.getScheme()) && (h.equals("localhost") || h.equals("127.0.0.1"));
+        return !release && "http".equals(s) && (h.equals("localhost") || h.equals("127.0.0.1"));
     }
 
     boolean isOpen() {

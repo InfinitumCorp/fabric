@@ -81,6 +81,9 @@ android {
         java.setSrcDirs(listOf("${rootDir}/src"))
         res.setSrcDirs(listOf("${rootDir}/res"))
     }
+    sourceSets.getByName("test") {
+        java.setSrcDirs(listOf("${rootDir}/test"))
+    }
 }
 
 tasks.matching { it.name == "assembleRelease" }.configureEach {
@@ -97,4 +100,5 @@ dependencies {
     implementation("androidx.fragment:fragment:1.8.8")
     implementation("com.google.android.gms:play-services-ads:24.4.0")
     implementation("com.google.android.ump:user-messaging-platform:3.2.0")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -702,13 +702,13 @@ This repository holds two FABRIC client lines, kept side by side:
 | Folder | What it is | Build |
 |---|---|---|
 | `server/relay.js`, `public/`, `shared/` | The FabriC++ relay (PQXDH v3, sealed sends) and the web client every app below loads | `npm start`, `npm test` |
-| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, no Gradle. This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
+| `android/` | FabriC++ for Android: a small Java WebView shell around the web client (Gradle, for the AdMob and consent SDKs). It adds what a WebView lacks: notifications, file downloads and the Cumulus://ID sign-in window (`public/android-shell.js`). This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
 | `desktop/` | FabriC++ for Windows and macOS (Electron shell) | see `desktop/` |
 | `android-native/` | The native Kotlin Android client from the Matrix track (merged into `main` in #11), with Sign in with Cumulus://ID (#17) | `cd android-native && ./gradlew assembleDebug`; see `android-native/README.md` |
 | `app/` | The Expo (React Native) mobile app from the same track (#8) | see `app/` |
 | `server/docker-compose.yml` | Local Synapse dev server for the Matrix track | see `PROGRESS.md` |
 | `landing/` | Public landing page (#12) | Wrangler |
 
-CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` builds `android-native/`.
+CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` lints, unit-tests and builds `android-native/` and the `android/` shell.
 
 No licence file has been added. Infinitum Corporation has not chosen a licence for this repository.

@@ -53,7 +53,20 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - desktop: `tar` 8.0.5 override under electron-builder clears the open Dependabot alerts; `npm audit` is clean in every package.
 - Tests: `test/android-shell.test.js`. Lint, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) build; installed on the TECNO KM4 and launched without errors.
 
+## HRVST usage (feat/fabric-android-8h-claude-build, 2026-12-02)
+
+- The three vendored collectors (`public/hrvst-usage.js`, `app/vendor/hrvst-usage.js`, `android-native/app/src/main/assets/hrvst-usage.js`) were the older opt-in script. They are now byte-for-byte the official always-on collector from InfinitumCorp/hrvst (`src/collector/hrvst-usage.js`); a test checks the copies match.
+- Web client (also what the WebView shell shows): `public/hrvst-boot.js` starts the collector with the Cumulus ID token and fires its `cumulus-id` event at sign-in. Only a fixed list is recorded: `app.open`, `tab.open {tab}`, `message.send {kind}`, `call.start {video}`. No message text, contacts, handles, numbers or chat IDs. Tests: `test/hrvst-boot.test.js` (drives the real collector).
+- android-native: `HrvstUsage` creates the collection record once per token (`POST /v1/usage/consents`), then sends `app.open` and `tab.open` with a fixed screen name (never the handle a screen carries). Tests: `HrvstUsageTest` (MockWebServer).
+- Still off everywhere until the relay's `FABRIC_HRVST_URL` names the HRVST server; no host is invented. MIL/defense editions stay refused.
+- The privacy notice has to say that usage is collected into the person's Infinitum user file, and how to export or erase it (HRVST `GET /v1/me/export`, `POST /v1/me/erase`).
+- Checked: relay `npm test` (336 pass, 0 fail; the in-process SFU scale test timed out once and passed on re-run), `app` core tests and typecheck, android-native lint, unit tests and debug build, shell lint/tests, debug and release (`FABRIC_ALLOW_TEST_ADS=1`, existing release key) builds. The release APK was installed over 0.21.0 on the TECNO KM4 and launched with no crash.
+
 ## Open
+
+- **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.
+- **The live relay is behind the repo**: `relay.infinitumfabric.app` does not serve `/hrvst-usage.js`, so the web/shell HRVST and other web fixes reach phones only after a relay deploy (SSH is still blocked; see below).
+- **"Infinitum Corporation" wording** is still on the FabriC++ sign-in eyebrow and About line (`public/index.html`), which conflicts with William's direction for FabriC++. Left unchanged this round because UI text changes were out of scope.
 
 - **Android notifications while the app is closed.** Shell notifications come from the page, so they arrive only while Android keeps the app's process running. Android 14/15 freezes cached apps, so after a while in the background nothing arrives until the app is opened. Reliable delivery needs push (Firebase Cloud Messaging: a Firebase project and a relay sender key) or an opt-in foreground service with a persistent notification. Both need William's decision.
 - **AdMob units for the Expo app and the WebView shell.** Both run on Google TEST units. FabriC++ units for them have to be created in AdMob; android-native already has its own.

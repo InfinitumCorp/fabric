@@ -871,7 +871,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       if (call !== c) return;
       await invite(c, peer);
       if (call !== c) return;
-      feature();
+      feature({ video: !!c.video });
       render();
     } catch (e) {
       console.warn('call failed', e);
@@ -933,7 +933,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
         if (!c.sfu) throw new Error('could not reach the call');
         await send(c.from, { kind: 'call', op: 'answer', id: c.id, sfu: m.sfu, ...keyFields(c) });
         c.answered = true;
-        feature();
+        feature({ video: !!c.video });
         render();
         return;
       }
@@ -948,7 +948,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       c.answered = true;
       // offers from other members may have come in while we were answering
       for (const [a, st] of c.stash) if (c.members.has(a)) { c.stash.delete(a); onOffer(c, a, st); }
-      feature();
+      feature({ video: !!c.video });
       render();
     } catch (e) {
       console.warn('answer failed', e);

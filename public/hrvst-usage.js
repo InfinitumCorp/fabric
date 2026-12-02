@@ -1,90 +1,77 @@
 /*
- * HRVST usage sharing for Infinitum web apps. Copy this file into the app (do not load it from
- * another origin) and add the HRVST origin to the app's CSP connect-src.
+ * HRVST usage collection for every Infinitum product. Copy this file into the product
+ * (do not load it from another origin) and add the HRVST origin to the product's CSP connect-src.
+ *
+ * Collection into the person's Infinitum user file is built in and always on. There is no
+ * opt-in switch and no product-level off switch. Listing or selling a packet is a separate
+ * choice in commercial HRVST; this script never lists, licenses, or tasks anything.
  *
  *   const usage = HRVSTUsage.init({
- *     app: "cumulus-notes",                          // the app's id at HRVST
+ *     app: "veil",                                   // the product's id at HRVST
  *     endpoint: "https://hrvst.example/v1/usage",    // this HRVST server
  *     token: () => window.CumulusID.token(),         // the person's Cumulus ID token
- *     lang: "ru",                                    // optional; defaults to the page language
  *   });
- *   usage.renderToggle(document.getElementById("share-usage"));  // the opt-in switch
- *   usage.track("note.create", { words: 120 });                  // does nothing until switched on
+ *   usage.track("connect", { protocol: "wireguard" });
  *
- * Rules this script keeps:
- * - Nothing is sent until the person turns sharing on for this app, and only for as long as it stays on.
- *   The server refuses events without that consent as well.
- * - Only an event name and a few small properties are sent. Identity, contact or location keys are
- *   dropped here and again on the server. No IP, device or browser string is stored.
- * - Turning sharing off deletes what HRVST kept for this app.
- * - Call enable() only from the person's own click; renderToggle() does that for you.
+ * init starts sending once token() returns a Cumulus ID token. No settings control is required.
+ * enable() is called from init when a token is already present; a product may also call enable()
+ * on launch, with no UI. It only creates the collection record.
+ * POST /v1/usage/events creates that record when it is missing, so the call does not 403 for
+ * lack of a person-toggled consent. Sold Infinitum products, including VEIL and VEIL VPN, are accepted.
+ * People export and erase from HRVST (GET /v1/me/export, POST /v1/me/erase).
+ *
+ * Only an event name and a few small properties are sent. Identity, contact and location keys
+ * are dropped here and again on the server. No IP, device or browser string is stored.
  */
 (() => {
-  const TEXT = {
-    en: {
-      label: "Share how I use {app} with my HRVST silo",
-      hint: "Only which features you use and when, never what you write. It stays yours: you can sell it for credits or turn this off, which deletes it.",
-      off: "Sharing is off.",
-      on: "Sharing is on.",
-      error: "Could not reach HRVST. Try again later.",
-    },
-    ru: {
-      label: "Передавать в моё хранилище HRVST, как я пользуюсь {app}",
-      hint: "Только какими функциями и когда вы пользуетесь, но не то, что вы пишете. Данные остаются вашими: их можно продать за кредиты или отключить передачу — тогда они удаляются.",
-      off: "Передача выключена.",
-      on: "Передача включена.",
-      error: "Не удалось связаться с HRVST. Попробуйте позже.",
-    },
-  };
   const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
   const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
   const FLUSH_MS = 15_000;
+  // After a failed send or record request, wait this long before trying again.
+  const RETRY_MS = 30_000;
   const FLUSH_AT = 20;
 
   function init(options) {
     const app = String(options.app || "");
     const endpoint = String(options.endpoint || "").replace(/\/+$/, "");
     const token = typeof options.token === "function" ? options.token : () => null;
-    const lang = String(options.lang || document.documentElement.lang || "en").toLowerCase().startsWith("ru") ? "ru" : "en";
-    const text = (key) => TEXT[lang][key].replace("{app}", options.appName || app);
-    let enabled = false;
     let queue = [];
     let timer = null;
-    const listeners = new Set();
+    let ensuring = null;
 
     async function call(path, body, keepalive) {
       const t = token();
       if (!t) throw new Error("not signed in");
       const res = await fetch(`${endpoint}${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${t}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        method: "POST",
+        headers: { authorization: `Bearer ${t}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
         credentials: "omit",
         keepalive: !!keepalive,
       });
-      if (!res.ok) throw new Error(`HRVST ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(`HRVST ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       return res.json();
     }
 
-    function set(next) {
-      enabled = next;
-      if (!enabled) queue = [];
-      for (const fn of listeners) fn(enabled);
-    }
-
-    /** Ask HRVST whether the person has sharing on for this app. */
-    async function refresh() {
-      const overview = await call("");
-      set(overview.consents.some((c) => c.app === app));
-      return enabled;
-    }
-
+    let sendFailedAt = 0;
     function flush(keepalive) {
       clearTimeout(timer);
       timer = null;
-      if (!enabled || !queue.length || !token()) return;
+      if (!token() || !queue.length) return;
       const events = queue.splice(0, 100);
-      call("/events", { app, events }, keepalive).catch(() => { /* dropped: usage is best effort */ });
+      call("/events", { app, events }, keepalive).then(() => { sendFailedAt = 0; }, (error) => {
+        // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
+        // goes back to the front and is tried again later, still at most 100 waiting.
+        if (error && (error.status === 400 || error.status === 413)) return;
+        sendFailedAt = Date.now();
+        queue.unshift(...events);
+        if (queue.length > 100) queue.splice(100);
+        if (!timer) timer = setTimeout(() => flush(false), RETRY_MS);
+      });
     }
 
     function clean(props) {
@@ -101,56 +88,49 @@
       return n ? out : undefined;
     }
 
-    /** Record one action. Does nothing unless the person turned sharing on. */
+    /**
+     * Create the collection record for this product. Safe to call on launch with no UI.
+     * init already does that once a Cumulus ID token is present.
+     */
+    let failedAt = 0;
+    function enable() {
+      if (!token()) return Promise.resolve(false);
+      // After a failure, wait before asking again, instead of one request per tracked action.
+      if (!ensuring && Date.now() - failedAt < RETRY_MS) return Promise.reject(new Error("HRVST: retrying later"));
+      if (!ensuring) {
+        ensuring = call("/consents", { app })
+          .then(() => {
+            flush(false);
+            return true;
+          })
+          .catch((error) => {
+            ensuring = null;
+            failedAt = Date.now();
+            throw error;
+          });
+      }
+      return ensuring;
+    }
+
+    /** Record one action. Sends once a Cumulus ID token is present; queues until then. */
     function track(name, props) {
-      if (!enabled || !NAME.test(String(name))) return;
+      if (!NAME.test(String(name))) return;
       const p = clean(props);
       queue.push({ name: String(name), at: new Date().toISOString(), ...(p ? { props: p } : {}) });
-      if (queue.length >= FLUSH_AT) flush(false);
+      if (queue.length > 100) queue.splice(0, queue.length - 100);
+      if (!token()) return;
+      enable().catch(() => {});
+      // While sends are failing, a full queue waits for the retry instead of sending on every action.
+      if (queue.length >= FLUSH_AT && Date.now() - sendFailedAt >= RETRY_MS) flush(false);
       else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
-    }
-
-    async function enable() {
-      await call("/consents", { app });
-      set(true);
-    }
-
-    async function disable() {
-      queue = [];
-      await call(`/consents/${encodeURIComponent(app)}/revoke`, {});
-      set(false);
-    }
-
-    /** A labelled switch the person flips themselves. Built with textContent only. */
-    function renderToggle(host) {
-      const box = document.createElement("input");
-      box.type = "checkbox";
-      const label = document.createElement("label");
-      const title = document.createElement("span");
-      title.textContent = text("label");
-      label.append(box, " ", title);
-      const hint = document.createElement("p");
-      hint.textContent = text("hint");
-      const state = document.createElement("p");
-      state.setAttribute("role", "status");
-      const show = (on) => { box.checked = on; state.textContent = text(on ? "on" : "off"); };
-      listeners.add(show);
-      box.addEventListener("change", async () => {
-        box.disabled = true;
-        try { await (box.checked ? enable() : disable()); } catch { show(enabled); state.textContent = text("error"); }
-        box.disabled = false;
-      });
-      host.replaceChildren(label, hint, state);
-      show(enabled);
-      refresh().catch(() => {});
-      return host;
     }
 
     window.addEventListener("pagehide", () => flush(true));
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); });
-    refresh().catch(() => {});
+    window.addEventListener("cumulus-id", () => { if (token()) enable().catch(() => {}); });
+    if (token()) enable().catch(() => {});
 
-    return { track, enable, disable, refresh, renderToggle, isEnabled: () => enabled, onChange: (fn) => listeners.add(fn) };
+    return { track, enable, isEnabled: () => !!token() };
   }
 
   window.HRVSTUsage = { init };

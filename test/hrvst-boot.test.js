@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+// The page globals the collector and the boot module use.
+const listeners = new Map();
+const store = new Map();
+globalThis.window = globalThis;
+globalThis.addEventListener = (type, fn) => listeners.set(type, [...(listeners.get(type) || []), fn]);
+globalThis.dispatchEvent = (ev) => { for (const fn of listeners.get(ev.type) || []) fn(ev); return true; };
+globalThis.document = { addEventListener() {}, visibilityState: 'visible' };
+globalThis.sessionStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => store.set(k, String(v)),
+  removeItem: (k) => store.delete(k),
+};
+
+const calls = [];
+globalThis.fetch = async (url, init = {}) => {
+  if (url === '/api/hrvst') {
+    return { ok: true, json: async () => ({ enabled: true, app: 'fabric', endpoint: 'https://hrvst.example/v1/usage' }) };
+  }
+  calls.push({ url, auth: init.headers?.authorization, body: init.body ? JSON.parse(init.body) : null });
+  return { ok: true, status: 200, json: async () => ({}) };
+};
+
+// The official collector, exactly as shipped in public/.
+vm.runInThisContext(readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8'));
+const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent } = await import('../public/hrvst-boot.js');
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('the shipped collector is the official always-on one', () => {
+  const src = readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8');
+  assert.match(src, /always on/);
+  assert.doesNotMatch(src, /renderToggle/);
+  for (const copy of ['../app/vendor/hrvst-usage.js', '../android-native/app/src/main/assets/hrvst-usage.js']) {
+    assert.equal(readFileSync(new URL(copy, import.meta.url), 'utf8'), src, copy);
+  }
+});
+
+test('only listed events and listed property values pass', () => {
+  assert.equal(hrvstEvent('message.read'), null);
+  assert.deepEqual(hrvstEvent('message.send', { kind: 'photo', to: 'alice', text: 'hi' }), { name: 'message.send', props: { kind: 'photo' } });
+  assert.deepEqual(hrvstEvent('message.send', { kind: 'alice@example.com' }), { name: 'message.send', props: {} });
+  assert.deepEqual(hrvstEvent('call.start', { video: 'yes' }), { name: 'call.start', props: {} });
+  assert.deepEqual(hrvstEvent('tab.open', { tab: 'chats' }), { name: 'tab.open', props: { tab: 'chats' } });
+});
+
+test('nothing is sent before sign-in; after it, the record is created and events follow', async () => {
+  await mountHrvst();
+  hrvstTrack('tab.open', { tab: 'calls' });
+  await tick();
+  assert.equal(calls.length, 0, 'no token, no request');
+
+  hrvstSignedIn('cid-token-1');
+  await tick();
+  const consent = calls.find((c) => c.url.endsWith('/consents'));
+  assert.ok(consent, 'collection record requested');
+  assert.equal(consent.auth, 'Bearer cid-token-1');
+  assert.deepEqual(consent.body, { app: 'fabric' });
+
+  hrvstTrack('message.send', { kind: 'text' });
+  // pagehide flushes the queue at once
+  for (const fn of listeners.get('pagehide') || []) fn();
+  await tick();
+  const sent = calls.filter((c) => c.url.endsWith('/events')).flatMap((c) => c.body.events);
+  const names = sent.map((e) => e.name);
+  assert.ok(names.includes('app.open'));
+  assert.ok(names.includes('message.send'));
+  assert.ok(names.includes('tab.open'), 'queued before sign-in, sent after');
+  for (const e of sent) {
+    for (const v of Object.values(e.props || {})) assert.ok(typeof v === 'boolean' || /^[a-z]+$/.test(v), `coarse value only: ${v}`);
+  }
+});

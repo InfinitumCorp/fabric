@@ -24,7 +24,7 @@ import { createCalls } from '/calls.js';
 import { createPhone, toE164, formatNumber } from '/phone.js';
 import { mountDialpad, isTouch } from '/dialpad.js';
 import { mountSpaces } from '/spaces.js';
-import { mountHrvst, hrvstSignedIn } from '/hrvst-boot.js';
+import { mountHrvst, hrvstSignedIn, hrvstTrack } from '/hrvst-boot.js';
 import { installParity } from '/parity.js';
 import { mayRevealPresence } from '/shared/parity.js';
 import { seal, peekSealed, openSealed, isDeliveryKey } from '/shared/sealed.js';
@@ -176,7 +176,7 @@ function initSessions() {
       persist(); renderContacts();
       if (peer === active) renderMessages();
     },
-    feature: () => wsSend({ type: 'feature', feature: 'call' }),
+    feature: ({ video = false } = {}) => { wsSend({ type: 'feature', feature: 'call' }); hrvstTrack('call.start', { video }); },
     relay: { request, post: wsSend },
   });
 }
@@ -688,6 +688,7 @@ async function sendText(text, tr = null, extra = null, to = active) {
     const c = db.contacts[to];
     if (!c?.list || c.pendingAccount) return;
   }
+  hrvstTrack('message.send', { kind: extra.sticker ? 'sticker' : media ? (media.type === 'image' ? 'photo' : media.type === 'audio' ? 'voice' : media.type) : 'text' });
   const id = newMessageId();
   const ts = Date.now();
   const out = [];
@@ -1934,6 +1935,7 @@ function switchTab(name) {
   const navTab = SUBVIEWS[name] || name;
   for (const b of document.querySelectorAll('.tab')) b.classList.toggle('active', b.dataset.tab === navTab);
   for (const v of VIEWS) $(`view-${v}`).classList.toggle('hidden', name !== v);
+  hrvstTrack('tab.open', { tab: name });
   if (name === 'earn') { wsSend({ type: 'account' }); preview(); }
   if (name === 'security') renderSecurity();
   if (name === 'phone') phone?.refresh();

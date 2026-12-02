@@ -99,7 +99,9 @@ self.onmessage = async ({ data: m }) => {
           const out = await t(s, { max_new_tokens: max });
           next.push(out[0]?.translation_text ?? '');
         }
-        parts = next;
+        // a step can turn one sentence into two ("Dobré ráno, …" → "Good morning. See you …"); the
+        // next model would drop one of them, so split again before it
+        parts = next.flatMap((p) => (p ? sentences(p) : [])).slice(0, 80);
       }
       return self.postMessage({ id, text: parts.join(' ').trim() });
     }

@@ -1155,6 +1155,39 @@
           "size": 282
         }
       }
+    },
+    "Xenova/opus-mt-mul-en": {
+      "revision": "72a05e47cee89c718a9db4dc70d02fef3bc39de8",
+      "files": {
+        "config.json": {
+          "sha256": "115093532b9893a6e3ec64951db15bafbad200f34929304f9570c3cd7f1dff94",
+          "size": 1390
+        },
+        "generation_config.json": {
+          "sha256": "66300b2138c7a98fe085d16b590ecbc01d64d46e9db240ee3dab4eadd3a3b1b9",
+          "size": 293
+        },
+        "onnx/decoder_model_merged_quantized.onnx": {
+          "sha256": "6add167a0cd3f78aa298b8f927d2e8645e33cb17df11e92967f0c5b5703c8c4d",
+          "size": 59785040
+        },
+        "onnx/encoder_model_quantized.onnx": {
+          "sha256": "5ce609a524375dbdd9c66b62b82b41abc667799022667ce424f20c245bd56925",
+          "size": 52475294
+        },
+        "special_tokens_map.json": {
+          "sha256": "5e4d1f5e759d74cb1c2fe1d165cfc62b5237aa904de759380cd6f43042eec723",
+          "size": 74
+        },
+        "tokenizer.json": {
+          "sha256": "7ae61d18c438de0cf069a5cd25edc0d9d899353d710bf0e774819f97201049b9",
+          "size": 6089424
+        },
+        "tokenizer_config.json": {
+          "sha256": "0e5fceb4caf753096870f0a74ec2a0a9825327cefd1cc06e0b8dc71e75257cf7",
+          "size": 282
+        }
+      }
     }
   }
 }

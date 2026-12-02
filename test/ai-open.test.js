@@ -38,6 +38,8 @@ test('language detection without a built-in detector', () => {
     '안녕하세요, 내일 봐요': 'ko',
     'مرحبا، كيف حالك؟': 'ar',
     'नमस्ते, आप कैसे हैं?': 'hi',
+    'שלום, מה שלומך? נתראה מחר': 'he',
+    'สวัสดีครับ พรุ่งนี้เจอกัน': 'th',
   };
   for (const [text, lang] of Object.entries(cases)) {
     const r = top(text);
@@ -243,7 +245,13 @@ test('Portuguese both ways through the Romance models, with the target token onl
   assert.deepEqual(routeTokens('en', 'tr'), ['>>tur<<']);
   assert.deepEqual(routeTokens('de', 'pl'), [null, '>>pol<<']);
   assert.deepEqual(translationRoute('tr', 'en'), ['Xenova/opus-mt-tr-en'], 'the other way keeps its own model');
-  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE', 'Xenova/opus-mt-en-mul']) {
+  // into English only through the many-to-English model, then on through English
+  assert.deepEqual(translationRoute('cs', 'en'), ['Xenova/opus-mt-mul-en']);
+  assert.deepEqual(translationRoute('he', 'de'), ['Xenova/opus-mt-mul-en', 'Xenova/opus-mt-en-de']);
+  assert.deepEqual(routeTokens('th', 'pt'), [null, '>>pt<<']);
+  assert.equal(translationRoute('en', 'cs'), null, 'no model into Czech');
+  assert.equal(translationRoute('sk', 'en'), null, 'left out: wrong meanings');
+  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE', 'Xenova/opus-mt-en-mul', 'Xenova/opus-mt-mul-en']) {
     assert.match(pins[id].revision, /^[0-9a-f]{40}$/);
     assert.ok(pins[id].files['onnx/encoder_model_quantized.onnx'] && pins[id].files['onnx/decoder_model_merged_quantized.onnx'], id);
     assert.equal(modelKind(id), 'translation');

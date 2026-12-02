@@ -19,6 +19,10 @@ for (const l of ['pt', 'ro', 'ca']) {
   PAIRS.set(`${l}>en`, 'Xenova/opus-mt-ROMANCE-en');
   PAIRS.set(`en>${l}`, 'Xenova/opus-mt-en-ROMANCE');
 }
+// Into English only, through the many-to-English model (same size, no target token), for languages
+// it reads correctly: checked sentence by sentence. Slovak, Danish, Norwegian, Latvian, Greek,
+// Hungarian, Persian and Swahili are left out: it changed what those sentences meant.
+for (const l of ['cs', 'fi', 'hr', 'sr', 'sl', 'bg', 'lt', 'et', 'he', 'th']) PAIRS.set(`${l}>en`, 'Xenova/opus-mt-mul-en');
 // English into Turkish and Polish: no single-pair ONNX model, so the English-to-many one (same size)
 PAIRS.set('en>tr', 'Xenova/opus-mt-en-mul');
 PAIRS.set('en>pl', 'Xenova/opus-mt-en-mul');

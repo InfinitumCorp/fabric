@@ -315,6 +315,15 @@ public class MainActivity extends Activity {
             return saver.save(name, mime, base64);
         }
 
+        /**
+         * Crashes and ANRs of earlier runs not yet reported, as kinds ("crash,anr"), for the page's
+         * HRVST collector. Each is handed over once.
+         */
+        @JavascriptInterface
+        public String pastExits() {
+            return Exits.pending(MainActivity.this, prefs);
+        }
+
         /** Status or a public channel may show an ad. Chats, private groups and calls pass "". */
         @JavascriptInterface
         public void setAdPlace(String place) {

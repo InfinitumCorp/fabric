@@ -27,7 +27,7 @@ globalThis.fetch = async (url, init = {}) => {
 
 // The official collector, exactly as shipped in public/.
 vm.runInThisContext(readFileSync(new URL('../public/hrvst-usage.js', import.meta.url), 'utf8'));
-const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform } = await import('../public/hrvst-boot.js');
+const { mountHrvst, hrvstSignedIn, hrvstTrack, hrvstEvent, hrvstPlatform, shellExits } = await import('../public/hrvst-boot.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -87,4 +87,15 @@ test('app.open carries the platform the HRVST catalog requires', () => {
   assert.deepEqual(hrvstPlatform('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1'), { platform: 'web', os: 'ios' });
   assert.deepEqual(hrvstEvent('app.open', { ...hrvstPlatform(shell), model: 'KM4' }),
     { name: 'app.open', props: { platform: 'android', os: 'android', app_version: '0.21.0' } }, 'device model never leaves');
+});
+
+test('crashes and ANRs the Android shell kept go out by kind only', () => {
+  assert.deepEqual(shellExits(undefined), []);
+  assert.deepEqual(shellExits({}), []);
+  assert.deepEqual(shellExits({ pastExits: () => '' }), []);
+  assert.deepEqual(shellExits({ pastExits: () => 'crash,anr,stack at x' }), ['crash', 'anr']);
+  assert.deepEqual(shellExits({ pastExits: () => { throw new Error('gone'); } }), []);
+  assert.deepEqual(hrvstEvent('error.app', { kind: 'crash', fatal: true, app_version: '0.21.0', message: 'boom' }),
+    { name: 'error.app', props: { kind: 'crash', fatal: true, app_version: '0.21.0' } });
+  assert.equal(hrvstEvent('error.app', { fatal: true }), null, 'kind is required');
 });

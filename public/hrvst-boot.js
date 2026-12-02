@@ -21,10 +21,12 @@ export const HRVST_EVENTS = Object.freeze({
   'tab.open': { tab: /^[a-z][a-z0-9_-]{0,23}$/ },
   'message.send': { kind: /^(text|photo|video|file|voice|sticker)$/ },
   'call.start': { video: 'boolean' },
+  // A crash or ANR of an earlier run of the Android app (FabricShell.pastExits): its kind only.
+  'error.app': { kind: /^(crash|anr)$/, fatal: 'boolean', app_version: /^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$/ },
 });
 
 /** Properties an event must carry, or it is not sent. */
-const REQUIRED = Object.freeze({ 'app.open': ['platform'] });
+const REQUIRED = Object.freeze({ 'app.open': ['platform'], 'error.app': ['kind'] });
 
 /**
  * Where this page runs, from the user agent: the Android app (`FabricAndroid/x`), the desktop app
@@ -74,10 +76,22 @@ export function hrvstTrack(name, props) {
   usage.track(ev.name, Object.keys(ev.props).length ? ev.props : undefined);
 }
 
+/** Crash and ANR kinds the Android shell kept from earlier runs ("crash,anr"); [] anywhere else. */
+export function shellExits(shell = globalThis.FabricShell) {
+  if (!shell || typeof shell.pastExits !== 'function') return [];
+  let raw = '';
+  try { raw = String(shell.pastExits() || ''); } catch { return []; }
+  return raw.split(',').filter((k) => k === 'crash' || k === 'anr').slice(0, 10);
+}
+
 function openOnce() {
   if (opened || !usage || !readToken()) return;
   opened = true;
-  hrvstTrack('app.open', hrvstPlatform());
+  const where = hrvstPlatform();
+  hrvstTrack('app.open', where);
+  for (const kind of shellExits()) {
+    hrvstTrack('error.app', { kind, fatal: true, ...(where.app_version ? { app_version: where.app_version } : {}) });
+  }
 }
 
 /** Called when Cumulus://ID sign-in finishes on this device. */

@@ -50,7 +50,7 @@
           <input id="link-name" class="text-input" maxlength="40" autocomplete="off" placeholder="e.g. Work laptop" /></label>
         <button id="link-start" class="primary" type="button">Show link code</button>
         <div id="link-wait" class="hidden">
-          <p class="muted small">On your primary device open <b>Security → Devices</b>, choose <b>Scan QR code</b> and point the camera at this:</p>
+          <p class="muted small">On your primary device, open <b>Security → Devices → Scan QR code</b>. Then point the camera at this:</p>
           <canvas id="link-qr" class="qr" width="10" height="10" aria-label="Link code as a QR code"></canvas>
           <p class="muted small">No camera? Paste this code there instead:</p>
           <div class="code-box"><code id="link-code"></code><button id="link-copy" class="ghost" type="button">Copy</button></div>
@@ -289,7 +289,7 @@
         <div class="earn">
           <header>
             <h2>A real phone number.</h2>
-            <p class="muted">Call and text any phone from FabriC++. These go over the ordinary phone network through the relay's carrier (Twilio), so unlike FabriC++ chats and calls they are <strong>not end-to-end encrypted</strong>: the carriers can hear calls and read texts, and the relay keeps your phone history and texts for 30 days to sync your devices.</p>
+            <p class="muted">Call and text any phone from FabriC++. <strong>Unlike FabriC++ chats and calls, these are not end-to-end encrypted.</strong> They go over the ordinary phone network through the relay's carrier (Twilio): the carriers can hear calls and read texts, and the relay keeps your phone history and texts for 30 days to sync your devices.</p>
           </header>
           <div id="phone-off" class="card">
             <h3>Not set up on this relay</h3>

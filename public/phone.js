@@ -334,7 +334,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     $('burner-card').classList.toggle('hidden', !b);
     if (!b) return;
     const n = b.lines.length;
-    $('burner-summary').textContent = n ? `${n} burner number${n === 1 ? '' : 's'} on this account.` : 'No burner numbers right now.';
+    $('burner-summary').textContent = n ? (n === 1 ? `${n} burner number on this account.` : `${n} burner numbers on this account.`) : 'No burner numbers right now.';
     $('burner-burn-all').disabled = !n;
     const primary = Boolean(accountKey());
     $('burner-code').classList.toggle('hidden', !primary);
@@ -345,12 +345,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
 
   async function burnAll() {
     const n = status?.burners?.lines.length || 0;
-    if (!n || !confirm(`Burn all ${n} burner number${n === 1 ? '' : 's'}? They stop working at once, their calls and texts are deleted from the relay, and you can't get them back.`)) return;
+    if (!n || !confirm((n === 1 ? `Burn your ${n} burner number? It stops working at once, its calls and texts are deleted from the relay, and you can't get it back.` : `Burn all ${n} burner numbers? They stop working at once, their calls and texts are deleted from the relay, and you can't get them back.`))) return;
     $('burner-burn-all').disabled = true;
     try {
       const r = await request({ type: 'burner_burn_all' });
       onStatus(r);
-      $('burner-code-note').textContent = `Burned ${r.burned} number${r.burned === 1 ? '' : 's'}.`;
+      $('burner-code-note').textContent = (r.burned === 1 ? `Burned ${r.burned} number.` : `Burned ${r.burned} numbers.`);
     } catch (e) {
       $('burner-code-note').textContent = `Could not burn them: ${e.message}`;
       renderBurners();

@@ -317,7 +317,7 @@ function connect() {
   ws.onclose = (ev) => {
     registered = false;
     if (ev.code === 4001) return revokedHere();
-    setConn(ev.code === 4000 ? 'signed in in another tab' : 'offline — reconnecting', false);
+    setConn(ev.code === 4000 ? 'Signed in in another tab' : 'Offline — reconnecting', false);
     if (ev.code !== 4000) setTimeout(connect, (retry = Math.min(retry * 2, 8000)));
   };
   ws.onmessage = (ev) => handle(JSON.parse(ev.data));
@@ -370,7 +370,7 @@ async function handle(msg) {
     case 'registered':
       registered = true;
       if (isDeliveryKey(msg.deliveryKey)) db.deliveryKey = msg.deliveryKey;
-      setConn('connected', true);
+      setConn('Connected', true);
       publishPresence('online');
       if (!presenceTimer) presenceTimer = setInterval(() => { if (registered) publishPresence('online'); }, 60_000);
       bots?.onSignedIn();
@@ -443,7 +443,7 @@ async function handle(msg) {
         return;
       }
       if (msg.error === 'device not on the account') return revokedHere();
-      if (msg.error === 'handle taken' || msg.error === 'proof failed') setConn('identity rejected by relay', false);
+      if (msg.error === 'handle taken' || msg.error === 'proof failed') setConn('Identity rejected by relay', false);
       console.warn('relay error', msg.error);
       return;
     }
@@ -468,7 +468,7 @@ async function adoptOwnList(list) {
 
 function revokedHere() {
   registered = false;
-  setConn('removed from account', false);
+  setConn('Removed from account', false);
   $('app').classList.add('hidden');
   $('revoked').classList.remove('hidden');
 }

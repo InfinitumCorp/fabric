@@ -16,7 +16,7 @@ $('burn-form').onsubmit = async (ev) => {
     if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
     $('burn-code').value = '';
     $('burn-msg').textContent = body.burned
-      ? `Done: ${body.burned} burner number${body.burned === 1 ? '' : 's'} burned. The code no longer works.`
+      ? (body.burned === 1 ? `Done: ${body.burned} burner number burned. The code no longer works.` : `Done: ${body.burned} burner numbers burned. The code no longer works.`)
       : 'Done. The account had no burner numbers left. The code no longer works.';
   } catch (e) {
     $('burn-msg').textContent = `Not burned: ${e.message}.`;

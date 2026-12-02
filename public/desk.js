@@ -336,7 +336,7 @@ export function installDesk(api) {
     sweepExpired();
     const n = (db().scheduled || []).filter((s) => s.to === active()).length;
     schedBar.classList.toggle('hidden', !n);
-    schedBar.textContent = n ? `${n} scheduled message${n > 1 ? 's' : ''} · show` : '';
+    schedBar.textContent = n ? (n > 1 ? `${n} scheduled messages · show` : `${n} scheduled message · show`) : '';
     const ttl = prefs()[active()]?.ttl || 0;
     ttlNote.classList.toggle('hidden', !ttl);
     ttlNote.textContent = ttl ? `New messages disappear after ${ttlLabel(ttl)} · change` : '';
@@ -427,7 +427,12 @@ export function installDesk(api) {
       box.append(b);
     });
     const quizNote = s.quiz !== null && s.quizCorrect !== null ? (s.quizCorrect ? ' · you answered correctly' : ' · wrong answer') : '';
-    box.append(el('div', 'poll-foot', `${s.voters} vote${s.voters === 1 ? '' : 's'}${quizNote}${!showResults ? ' · vote to see results' : ''}`));
+    // separate pieces, so the interface translator can translate each one
+    const foot = el('div', 'poll-foot');
+    foot.append(el('span', '', s.voters === 1 ? `${s.voters} vote` : `${s.voters} votes`));
+    if (quizNote) foot.append(el('span', '', quizNote));
+    if (!showResults) foot.append(el('span', '', ' · vote to see results'));
+    box.append(foot);
     li.append(box);
   }
 
@@ -867,7 +872,7 @@ export function installDesk(api) {
     const lock = el('div', 'chat-prefs');
     lock.append(el('h3', 'eyebrow', 'Auto-lock'));
     hasPass = await api.passphraseSet();
-    const al = select('Lock after', AUTOLOCK_CHOICES.map((m) => [m, m ? `${m} minute${m > 1 ? 's' : ''} away` : 'Never']), uprefs().autoLock || 0);
+    const al = select('Lock after', AUTOLOCK_CHOICES.map((m) => [m, m ? (m > 1 ? `${m} minutes away` : `${m} minute away`) : 'Never']), uprefs().autoLock || 0);
     al.input.id = 'pref-autolock';
     al.input.disabled = !hasPass;
     al.input.onchange = () => { uprefs().autoLock = Number(al.input.value); api.persist(); };

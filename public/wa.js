@@ -137,7 +137,7 @@ export function installWa(api) {
   function onceEl(m) {
     const mine = m.from === me();
     const b = button('', 'wa-once' + (m.media?.data && !mine ? '' : ' spent'));
-    b.append(el('span', 'wa-once-mark', '1'), el('span', '', mine ? 'View-once photo · sent' : m.media?.data ? 'View-once photo · tap to open' : `Opened${m.opened ? ' ' + when(m.opened) : ''}`));
+    b.append(el('span', 'wa-once-mark', '1'), el('span', '', mine ? 'View-once photo · sent' : m.media?.data ? 'View-once photo · tap to open' : (m.opened ? `Opened ${when(m.opened)}` : 'Opened')));
     if (!mine && m.media?.data) b.onclick = (e) => { e.stopPropagation(); openOnce(m); };
     else b.disabled = true;
     return b;
@@ -338,7 +338,7 @@ export function installWa(api) {
     const media = (db().threads[h] || []).filter((m) => m.media && !m.deleted && !m.once).length;
     const starred = (db().threads[h] || []).filter((m) => m.starred && !m.deleted).length;
     d.append(top,
-      el('p', 'muted small', `${media} photo${media === 1 ? '' : 's'} and files · ${starred} starred`),
+      el('p', 'muted small', (media === 1 ? `${media} photo and files · ${starred} starred` : `${media} photos and files · ${starred} starred`)),
       actions(
         button('Starred', 'ghost', () => { d.close(); openStarred(h); }),
         button(isBlocked(db(), h) ? 'Unblock' : 'Block', 'ghost danger', () => { d.close(); askBlock(h); }),

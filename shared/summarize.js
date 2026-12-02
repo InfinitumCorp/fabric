@@ -27,6 +27,6 @@ export function summarize(messages, { me, max = 3 } = {}) {
   if (lastQ && lastQ.from !== me && msgs.at(-1) === lastQ) lines.push(`Open question for you: ${clip(lastQ.text)}`);
   const keyTerms = [...freq.entries()].filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);
   if (keyTerms.length) lines.push(`Topics: ${keyTerms.join(', ')}`);
-  lines.unshift(`${msgs.length} message${msgs.length === 1 ? '' : 's'}.`);
+  lines.unshift(msgs.length === 1 ? `${msgs.length} message.` : `${msgs.length} messages.`);
   return lines;
 }

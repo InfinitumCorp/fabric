@@ -91,7 +91,7 @@ export function installStatus(api) {
     st.mine.push({ sid, ...content, ts: Date.now(), to: audience, seenBy: {} });
     await api.persist();
     renderStrip();
-    toast(audience.length ? `Posted · ${audience.length} contact${audience.length === 1 ? '' : 's'} can see it for 24 hours` : 'Posted · nobody can see it yet');
+    toast(audience.length ? (audience.length === 1 ? `Posted · ${audience.length} contact can see it for 24 hours` : `Posted · ${audience.length} contacts can see it for 24 hours`) : 'Posted · nobody can see it yet');
     await sendToAll(audience, payload);
   }
 
@@ -306,7 +306,7 @@ export function installStatus(api) {
       for (const b of lists()) {
         const li = el('li', 'sched-row');
         const open = button('', 'st-list', () => { d.close(); openBroadcastCompose(b); });
-        open.append(el('span', 'contact-name', b.name), el('small', 'muted', `${b.members.length} recipient${b.members.length === 1 ? '' : 's'}`));
+        open.append(el('span', 'contact-name', b.name), el('small', 'muted', (b.members.length === 1 ? `${b.members.length} recipient` : `${b.members.length} recipients`)));
         li.append(open, button('Edit', 'ghost small', async () => { await editBroadcast(b); draw(); }),
           button('Delete', 'ghost small danger', async () => { db().broadcasts = lists().filter((x) => x.id !== b.id); await api.persist(); draw(); }));
         ul.append(li);
@@ -366,7 +366,7 @@ export function installStatus(api) {
         try { await api.sendText(text, null, {}, h); } catch { /* that one shows as failed in its chat */ }
       }
       d.close();
-      toast(`Sent to ${n} chat${n === 1 ? '' : 's'}`);
+      toast((n === 1 ? `Sent to ${n} chat` : `Sent to ${n} chats`));
     });
     d.append(ta, status, actions(button('Cancel', 'ghost', () => d.close()), send));
     d.showModal();

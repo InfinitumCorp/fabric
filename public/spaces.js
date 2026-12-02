@@ -698,7 +698,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       try { await sendKey(h, { kind: 'space_key', sid: s.id, epoch: r.epoch, key: k }); sent++; } catch { /* offline contact: they get it when an admin rotates again */ }
     }
     await sendKey(me(), { kind: 'space_key', sid: s.id, epoch: r.epoch, key: k }).catch(() => {}); // my other devices
-    toast(`New key sent to ${sent} member${sent === 1 ? '' : 's'}`);
+    toast((sent === 1 ? `New key sent to ${sent} member` : `New key sent to ${sent} members`));
     renderHead();
   }
 

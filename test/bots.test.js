@@ -382,3 +382,34 @@ test('forge menu: commands, description, privacy, new token, delete; only the ow
     assert.match((await pressed(ann, `bot:${BOT}`)).text, /no longer exists/);
   });
 });
+
+test('webhooks are delivered to the address that was just checked, and refused when it turns private', async (t) => {
+  let answer = '93.184.216.34';
+  const lookups = [];
+  const posts = [];
+  const lookup = async (host) => { lookups.push(host); return [{ address: answer, family: 4 }]; };
+  const fetchImpl = async (url, opts) => { posts.push({ url: String(url), address: opts.address, method: opts.method }); return { status: 200, ok: true, text: async () => '' }; };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, bots: { stateDir: null, lookup, fetchImpl } });
+  t.after(() => relay.close());
+  await relay.botsReady;
+  const api = async (token, method, body = {}) => (await fetch(`${relay.url}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const owner = await person(relay.port, '@hookowner.veil');
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: '/newbot' });
+  await owner.hear();
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: 'Hook' });
+  await owner.hear();
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: '+hookcheckbot' });
+  const token = /\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})\n/.exec((await owner.hear()).payload.text)[1];
+
+  assert.equal((await api(token, 'setWebhook', { url: 'https://hooks.example/in' })).ok, true);
+  answer = '93.184.216.35'; // the name moves to another public address before delivery
+  await owner.tell('@hookcheckbot.veil', { kind: 'text', text: 'hello' });
+  for (let i = 0; i < 50 && !posts.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(posts, [{ url: 'https://hooks.example/in', address: '93.184.216.35', method: 'POST' }], 'POSTed to the address checked at delivery');
+
+  answer = '10.0.0.7'; // and then to a private one: nothing is sent
+  await owner.tell('@hookcheckbot.veil', { kind: 'text', text: 'again' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(posts.length, 1);
+  assert.match((await api(token, 'getWebhookInfo')).result.last_error_message || '', /public address/);
+});

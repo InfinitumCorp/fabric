@@ -27,6 +27,7 @@ import {
   isBotHandle, FORGE_HANDLE, markupFromApi, callbackOf, commandsFrom, parseCommand, concernsBot,
 } from '../shared/bots.js';
 import { Buckets } from './limits.js';
+import { isPublicAddress, pinnedRequest } from './linkpreview.js';
 
 const apiMarkup = (rm) => { try { return markupFromApi(rm); } catch (e) { throw new ApiError(400, `Bad Request: ${e.message}`); } };
 import { newBotState, createBotDevice } from './bot-device.js';
@@ -58,17 +59,7 @@ const rid = (n = 18) => randomBytes(n).toString('base64url');
 const sameHash = (a, b) => a.length === b.length && timingSafeEqual(a, b);
 
 /** Private, loopback, link-local and other non-public addresses (webhooks may not point there). */
-export function isPrivateAddress(ip) {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
-  }
-  const x = ip.toLowerCase();
-  if (x.startsWith('::ffff:')) return isPrivateAddress(x.slice(7));
-  return x === '::' || x === '::1' || x.startsWith('fc') || x.startsWith('fd') || x.startsWith('fe8') || x.startsWith('fe9')
-    || x.startsWith('fea') || x.startsWith('feb') || x.startsWith('ff');
-}
+export const isPrivateAddress = (ip) => !isPublicAddress(ip);
 
 /**
  * The bot platform.
@@ -77,7 +68,7 @@ export function isPrivateAddress(ip) {
  * @param {Function} o.isTaken       (handle) => true when a FabriC++ account already has that handle
  * @param {boolean} [o.allowLocalWebhooks]  allow http://localhost webhooks (development, tests)
  */
-export async function createBots({ stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = globalThis.fetch, lookup = dns.lookup } = {}) {
+export async function createBots({ stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
   const hubSecret = rid(24); // lets the hub's own bot sockets past per-IP limits on loopback
   const files = stateDir ? { index: path.join(stateDir, 'index.json'), dev: (h) => path.join(stateDir, `${h.slice(1)}.json`) } : null;
   const writeJson = (file, obj) => {
@@ -326,20 +317,24 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
   }
 
   // ---------- webhooks ----------
+  /**
+   * The webhook URL and the one address it is delivered to: checked here, and connected to as is,
+   * so a DNS answer that changes between the check and the connection can't reach a private one.
+   */
   async function checkHookUrl(raw) {
     let u;
     try { u = new URL(String(raw)); } catch { throw bad('webhook url is not a URL'); }
-    const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+    const bare = u.hostname.replace(/^\[|\]$/g, '');
+    const localHost = ['localhost', '127.0.0.1', '::1'].includes(bare);
     if (u.username || u.password) throw bad('webhook url may not contain a user name or password');
-    if (allowLocalWebhooks && localHost && (u.protocol === 'http:' || u.protocol === 'https:')) return u;
+    if (allowLocalWebhooks && localHost && (u.protocol === 'http:' || u.protocol === 'https:')) return { url: u, address: bare === '::1' ? '::1' : '127.0.0.1' };
     if (u.protocol !== 'https:') throw bad('webhook url must be https');
-    if (localHost || net.isIP(u.hostname.replace(/^\[|\]$/g, '')) && isPrivateAddress(u.hostname.replace(/^\[|\]$/g, ''))) throw bad('webhook url must be a public address');
-    if (!allowLocalWebhooks) {
-      let addrs;
-      try { addrs = await lookup(u.hostname, { all: true }); } catch { throw bad('webhook host does not resolve'); }
-      if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw bad('webhook url must be a public address');
-    }
-    return u;
+    if (localHost || (net.isIP(bare) && isPrivateAddress(bare))) throw bad('webhook url must be a public address');
+    if (net.isIP(bare)) return { url: u, address: bare };
+    let addrs;
+    try { addrs = await lookup(u.hostname, { all: true }); } catch { throw bad('webhook host does not resolve'); }
+    if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) throw bad('webhook url must be a public address');
+    return { url: u, address: addrs[0].address };
   }
 
   async function pumpHook(r) {
@@ -351,10 +346,11 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
         const hook = r.meta.webhook;
         let ok = false;
         try {
-          await checkHookUrl(hook.url); // again at delivery: DNS may have changed
+          const target = await checkHookUrl(hook.url); // again at delivery: DNS may have changed
           const ctl = new AbortController();
           const t = setTimeout(() => ctl.abort(), WEBHOOK_TIMEOUT_MS);
-          const res = await fetchImpl(hook.url, {
+          const res = await fetchImpl(target.url, {
+            address: target.address, allowHttp: allowLocalWebhooks,
             method: 'POST', redirect: 'manual', signal: ctl.signal,
             headers: { 'content-type': 'application/json', ...(hook.secret ? { 'x-fabric-bot-api-secret-token': hook.secret } : {}) },
             body: JSON.stringify(publicUpdate(u)),
@@ -459,7 +455,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     getUpdates,
     async setWebhook(r, q) {
       if (!q.url) return methods.deleteWebhook(r, q);
-      const u = await checkHookUrl(q.url);
+      const { url: u } = await checkHookUrl(q.url);
       const secret = q.secret_token ? String(q.secret_token) : null;
       if (secret && !/^[A-Za-z0-9_-]{1,256}$/.test(secret)) throw bad('secret_token may use A-Z, a-z, 0-9, _ and -, up to 256 characters');
       if (q.drop_pending_updates === true || q.drop_pending_updates === 'true') r.queue = [];

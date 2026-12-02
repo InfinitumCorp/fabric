@@ -5,6 +5,7 @@
 // followed, and at most 64 KB of the page is read. Nothing but the title, description and hostname
 // is kept.
 
+import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -94,17 +95,20 @@ function textOf(html) {
 }
 
 /**
- * GET over https from one address, already checked: the hostname goes only into SNI and the Host
- * header, so nothing is resolved again. Answers like fetch ({ status, ok, text() }), with at most
- * 64 KB of body.
+ * One request to one address, already checked: the hostname goes only into TLS (SNI and the
+ * certificate check) and the Host header, so nothing is resolved again. Answers like fetch
+ * ({ status, ok, text() }), with at most 64 KB of body. Plain http only when `allowHttp` (local
+ * development webhooks).
  */
-export function pinnedGet(url, { address, headers = {}, signal } = {}) {
+export function pinnedRequest(url, { address, method = 'GET', headers = {}, body = null, signal, allowHttp = false } = {}) {
   const family = isIP(address);
   if (!family) return Promise.reject(new Error('no address'));
+  const secure = url.protocol === 'https:';
+  if (!secure && !(allowHttp && url.protocol === 'http:')) return Promise.reject(new Error('https only'));
   return new Promise((resolve, reject) => {
-    const req = https.request(url, {
-      method: 'GET', headers, signal,
-      servername: isIP(url.hostname) ? undefined : url.hostname,
+    const req = (secure ? https : http).request(url, {
+      method, headers, signal,
+      ...(secure && !isIP(url.hostname) ? { servername: url.hostname } : {}),
       lookup: (_host, opts, cb) => (opts?.all ? cb(null, [{ address, family }]) : cb(null, address, family)),
     }, (res) => {
       const chunks = [];
@@ -116,9 +120,12 @@ export function pinnedGet(url, { address, headers = {}, signal } = {}) {
       res.on('error', reject);
     });
     req.on('error', reject);
-    req.end();
+    req.end(body ?? undefined);
   });
 }
+
+/** pinnedRequest for a GET over https. */
+export const pinnedGet = (url, opts = {}) => pinnedRequest(url, { ...opts, method: 'GET', allowHttp: false });
 
 /**
  * @param {string} raw

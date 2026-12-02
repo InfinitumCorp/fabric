@@ -15,6 +15,8 @@ const PAGE = 50;
 const EDIT_WINDOW_MS = 2 * 86_400_000;
 const MAX_PINS = 50;
 const UNREAD_CAP = 999;
+const MAX_TOPICS = 200;
+const MAX_TOPIC_TITLE_BYTES = 512;
 const rid = (n = 16) => randomBytes(n).toString('base64url');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -59,7 +61,13 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
     ['requests', 'requests INTEGER NOT NULL DEFAULT 0'],
     ['discussion', 'discussion TEXT'],
     ['community', 'community TEXT'],
+    ['forum', 'forum INTEGER NOT NULL DEFAULT 0'],
   ]) if (!spaceCols.has(name)) db.exec(`ALTER TABLE spaces ADD COLUMN ${ddl}`);
+  // topics (forum threads) in large groups; a title is sealed under the space key like a post
+  if (!postCols.has('topic')) db.exec('ALTER TABLE space_posts ADD COLUMN topic INTEGER; CREATE INDEX IF NOT EXISTS space_posts_topic ON space_posts (sid, topic, seq);');
+  db.exec(`CREATE TABLE IF NOT EXISTS space_topics (id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL, title TEXT NOT NULL,
+  by_handle TEXT NOT NULL, created_at INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS space_topics_sid ON space_topics (sid);`);
   db.exec(`
 CREATE TABLE IF NOT EXISTS space_requests (sid TEXT NOT NULL, handle TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sid, handle));
 CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL, announce TEXT NOT NULL, owner TEXT NOT NULL, created_at INTEGER NOT NULL);
@@ -108,7 +116,30 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       requests: Boolean(s.requests),
       discussion: s.discussion || null,
       community: s.community || null,
+      forum: Boolean(s.forum),
     };
+  }
+
+  const topicRow = (sid, id) => (Number.isInteger(id) && id > 0 ? q('SELECT * FROM space_topics WHERE id = ? AND sid = ?').get(id, sid) : null);
+  function topicOut(t) {
+    const last = q('SELECT seq, at FROM space_posts WHERE sid = ? AND topic = ? AND deleted = 0 ORDER BY seq DESC LIMIT 1').get(t.sid, t.id);
+    const n = q('SELECT COUNT(*) AS n FROM space_posts WHERE sid = ? AND topic = ? AND deleted = 0').get(t.sid, t.id).n;
+    return {
+      id: t.id, sid: t.sid, title: JSON.parse(t.title), by: t.by_handle, at: t.created_at, closed: Boolean(t.closed),
+      count: n, lastSeq: last?.seq || 0, lastAt: last?.at || t.created_at,
+    };
+  }
+  /** A sealed topic title: the same { e, iv, ct } shape as a private post, small. */
+  function topicTitle(s, title) {
+    const b = postBody(title, 'private', MAX_TOPIC_TITLE_BYTES);
+    if (!b) throw err('topic title: a sealed { e, iv, ct } under the space key');
+    if (b.e !== s.epoch) throw err('stale key epoch', 409);
+    return JSON.stringify(b);
+  }
+  /** Delete posts (and their pins and reactions) matching a WHERE clause on space_posts. */
+  function dropPosts(where, ...args) {
+    q(`DELETE FROM space_reactions WHERE seq IN (SELECT seq FROM space_posts WHERE ${where})`).run(...args);
+    q(`UPDATE space_posts SET deleted = 1, body = '{}', bytes = 0, pinned = NULL WHERE deleted = 0 AND ${where}`).run(...args);
   }
 
   function postOut(p, me) {
@@ -116,7 +147,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const mine = me ? q('SELECT emoji FROM space_reactions WHERE seq = ? AND handle = ?').get(p.seq, me)?.emoji || null : null;
     const s = space(p.sid);
     return {
-      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views, ...(p.edited ? { edited: p.edited } : {}), ...(p.pinned ? { pinned: true } : {}),
+      seq: p.seq, id: p.id, sid: p.sid, at: p.at, views: p.views, ...(p.edited ? { edited: p.edited } : {}), ...(p.pinned ? { pinned: true } : {}), ...(p.topic ? { topic: p.topic } : {}),
       // channels speak as the channel; who of the admins posted is shown to admins only
       author: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? p.author : null,
       body: JSON.parse(p.body), reactions: Object.fromEntries(r.map((x) => [x.emoji, x.n])), mine,
@@ -220,8 +251,9 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { left: true, rotate: s.visibility === 'private' };
     },
 
-    edit(me, { sid, name, about, topic, ads, slow, protected: locked, requests: ask, discussion }) {
+    edit(me, { sid, name, about, topic, ads, slow, protected: locked, requests: ask, discussion, forum }) {
       const { s } = need(sid, me, 'edit');
+      if (forum !== undefined && forum && s.kind !== 'group') throw err('topics are for large groups');
       if (topic !== undefined && topic !== null && !TOPICS.includes(topic)) throw err('unknown topic');
       let discussionId = s.discussion || null;
       if (discussion !== undefined) {
@@ -240,6 +272,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         topic !== undefined ? topic : s.topic, ads !== undefined ? (ads ? 1 : 0) : s.ads,
         slowSeconds, locked === undefined ? (s.protected ? 1 : 0) : (locked ? 1 : 0),
         ask === undefined ? (s.requests ? 1 : 0) : (ask ? 1 : 0), discussionId, s.id);
+      if (forum !== undefined && Boolean(forum) !== Boolean(s.forum)) {
+        q('UPDATE spaces SET forum = ? WHERE id = ?').run(forum ? 1 : 0, s.id);
+        push(membersOf(s.id), { type: 'space_forum', sid: s.id, forum: Boolean(forum) });
+      }
       return { space: summary(space(s.id), me) };
     },
 
@@ -311,7 +347,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const { s } = need(sid, me, 'delete_space');
       const members = membersOf(s.id);
       store.tx(() => {
-        for (const t of ['space_members', 'space_bans', 'space_invites', 'space_requests', 'community_groups']) q(`DELETE FROM ${t} WHERE sid = ?`).run(s.id);
+        for (const t of ['space_members', 'space_bans', 'space_invites', 'space_requests', 'community_groups', 'space_topics']) q(`DELETE FROM ${t} WHERE sid = ?`).run(s.id);
         q('UPDATE spaces SET discussion = NULL WHERE discussion = ?').run(s.id);
         // a community is announced by its channel; without the channel there is no community
         for (const { id } of q('SELECT id FROM communities WHERE announce = ?').all(s.id)) {
@@ -400,8 +436,17 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { epoch, members: membersOf(s.id) };
     },
 
-    post(me, { sid, id, body }) {
+    post(me, { sid, id, body, topic }) {
       const { s, role } = need(sid, me, 'post');
+      let topicId = null;
+      if (topic != null && topic !== 0) {
+        if (!Number.isInteger(topic) || topic < 0) throw err('bad topic');
+        if (!s.forum) throw err('topics are off in this group');
+        const t = topicRow(s.id, topic);
+        if (!t) throw err('unknown topic', 404);
+        if (t.closed && role === 'member') throw err('this topic is closed', 403);
+        topicId = t.id;
+      }
       const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? AND deleted = 0 ORDER BY at DESC LIMIT 1').get(s.id, me);
       if (!slowAllows(last?.at, now(), s.slow_seconds, role !== 'member')) throw err('slow mode: wait before posting again', 429);
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw err('bad post id');
@@ -415,7 +460,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const cap = entitlements(me).storageBytes ?? TIERS.free.storageBytes;
       const used = postBytes(me);
       if (used + bytes > cap) throw err(`storage full for your plan (${Math.round(cap / 1073741824)} GB of posts in large groups and channels); delete old posts to make room`, 413);
-      const r = q('INSERT INTO space_posts (sid, id, author, body, at, bytes) VALUES (?, ?, ?, ?, ?, ?)').run(s.id, id, me, json, now(), bytes);
+      const r = q('INSERT INTO space_posts (sid, id, author, body, at, bytes, topic) VALUES (?, ?, ?, ?, ?, ?, ?)').run(s.id, id, me, json, now(), bytes, topicId);
       const p = q('SELECT * FROM space_posts WHERE seq = ?').get(Number(r.lastInsertRowid));
       push(membersOf(s.id), (h) => ({ type: 'space_post', post: postOut(p, h) }));
       return { post: postOut(p, me) };
@@ -455,6 +500,51 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { seq: p.seq, pinned: Boolean(on) };
     },
 
+    // ---------- topics (large groups with topics on) ----------
+    topics(me, { sid }) {
+      const { s } = need(sid, me, 'read');
+      const rows = q('SELECT * FROM space_topics WHERE sid = ?').all(s.id).map(topicOut);
+      return { sid: s.id, topics: rows.sort((a, b) => b.lastAt - a.lastAt || b.id - a.id) };
+    },
+
+    // any member who may post starts a topic
+    topic_create(me, { sid, title }) {
+      const { s } = need(sid, me, 'post');
+      if (!s.forum) throw err('topics are off in this group');
+      const json = topicTitle(s, title);
+      if (q('SELECT COUNT(*) AS n FROM space_topics WHERE sid = ?').get(s.id).n >= MAX_TOPICS) throw err(`at most ${MAX_TOPICS} topics; delete one first`, 409);
+      const r = q('INSERT INTO space_topics (sid, title, by_handle, created_at) VALUES (?, ?, ?, ?)').run(s.id, json, me, now());
+      const t = topicOut(q('SELECT * FROM space_topics WHERE id = ?').get(Number(r.lastInsertRowid)));
+      push(membersOf(s.id), { type: 'space_topic', sid: s.id, topic: t });
+      return { topic: t };
+    },
+
+    // its maker or an admin renames, closes or reopens a topic
+    topic_edit(me, { sid, id, title, closed }) {
+      const { s, role } = need(sid, me, 'read');
+      const t = topicRow(s.id, id);
+      if (!t) throw err('unknown topic', 404);
+      if (t.by_handle !== me && role === 'member') throw err('not allowed', 403);
+      const json = title !== undefined ? topicTitle(s, title) : t.title;
+      q('UPDATE space_topics SET title = ?, closed = ? WHERE id = ?').run(json, closed === undefined ? t.closed : (closed ? 1 : 0), t.id);
+      const out = topicOut(topicRow(s.id, t.id));
+      push(membersOf(s.id), { type: 'space_topic', sid: s.id, topic: out });
+      return { topic: out };
+    },
+
+    // admins delete a topic and everything posted in it
+    topic_delete(me, { sid, id }) {
+      const { s } = need(sid, me, 'delete_post');
+      const t = topicRow(s.id, id);
+      if (!t) throw err('unknown topic', 404);
+      store.tx(() => {
+        dropPosts('sid = ? AND topic = ?', s.id, t.id);
+        q('DELETE FROM space_topics WHERE id = ?').run(t.id);
+      });
+      push(membersOf(s.id), { type: 'space_topic_gone', sid: s.id, id: t.id });
+      return { deleted: t.id };
+    },
+
     // Read up to a post; never moves back. The member's other devices clear their badge too.
     read(me, { sid, seq }) {
       const { s } = need(sid, me, 'read');
@@ -479,12 +569,19 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { sid: s.id, posts: rows.map((p) => postOut(p, me)) };
     },
 
-    posts(me, { sid, before, limit = PAGE }) {
+    // topic: left out for every post, 0 for the general thread, or a topic id
+    posts(me, { sid, before, limit = PAGE, topic }) {
       const { s } = need(sid, me, 'read');
       const n = Math.min(PAGE, Math.max(1, Number(limit) | 0));
-      const rows = before
-        ? q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND seq < ? ORDER BY seq DESC LIMIT ?').all(s.id, Number(before), n)
-        : q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?').all(s.id, n);
+      let where = 'sid = ? AND deleted = 0';
+      const args = [s.id];
+      if (topic === 0) where += ' AND topic IS NULL';
+      else if (topic != null) {
+        if (!Number.isInteger(topic) || topic < 0) throw err('bad topic');
+        where += ' AND topic = ?'; args.push(topic);
+      }
+      if (before) { where += ' AND seq < ?'; args.push(Number(before)); }
+      const rows = q(`SELECT * FROM space_posts WHERE ${where} ORDER BY seq DESC LIMIT ?`).all(...args, n);
       return { sid: s.id, posts: rows.reverse().map((p) => postOut(p, me)) };
     },
 

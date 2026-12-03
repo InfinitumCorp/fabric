@@ -288,9 +288,10 @@ Each account gets 20 tasks per 10 minutes. `GET /api/scalvs` says whether Scalvs
 
 With `GEMINI_API_KEY` set (an AI Studio key on the theinfinitumcorp@gmail.com project; never Vertex, never paid), Scalvs
 AI tasks go to Google first through the OpenAI-compatible endpoint (`server/google-ai.js`). The model is never
-hard-coded: the model list is fetched and cached about 6 hours, chat models are ranked newest first (best: Pro, Flash,
-Gemma; fast: Flash-Lite, Flash, Gemma, stable over preview), and a model that answers 429, 403, 404, 5xx or times out
-is cooled down (Retry-After honoured) while the next one is tried. If every Google model fails, the request falls
+hard-coded: the model list is fetched and cached about 6 hours, chat models are ranked newest first (best: Gemini 4, Flash, Pro,
+Gemma 31B, Flash-Lite, Gemma 26B; fast: Flash-Lite, Gemma 26B, Gemma 31B, Flash; stable over preview; TTS, image, audio, live and
+other non-chat models are never chosen; Gemma's leading thought block is stripped), and a model that answers 429, 403, 404, 5xx or times out
+is cooled down (Retry-After honoured; 503 about 60 s; a zero-quota 429 such as Pro on the free tier, 24 h) while the next one is tried. If every Google model fails, the request falls
 through to the existing route (Claude or the open model). Pin models with `GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL`;
 `GEMINI_MODELS_JSON` is a fallback list if the list call fails (default `gemini-flash-latest`, `gemini-flash-lite-latest`).
 

@@ -2,7 +2,7 @@
 //
 // GEMINI_API_KEY (or GOOGLE_API_KEY) belongs to an AI Studio project on theinfinitumcorp@gmail.com.
 // Models are never hard-coded: the model list is fetched (cached ~6 h) and ranked into a smart tier
-// ("best": Pro, Flash, Gemma) and a fast tier ("auto": Flash-Lite, Flash, Gemma). A model that
+// ("best": Gemini 4, Flash, Pro, Gemma, Flash-Lite) and a fast tier ("auto": Flash-Lite, Gemma, Flash). A model that
 // answers 429/403/404/5xx or times out is cooled down and the next one is tried; when every Google
 // model fails the caller falls through to its other providers. Free-tier quota is per Google
 // project and shared by all Infinitum products, so failover has to be quick.
@@ -16,7 +16,39 @@ const LIST_TTL_MS = 6 * 3600_000;
 const GEO_COOLDOWN_MS = 3600_000;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const STATIC_FALLBACK = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
-const EXCLUDE = /embed|tts|image|audio|live|robotics|computer-use|imagen|veo|aqa|learnlm|native/i;
+const ZERO_QUOTA_COOLDOWN_MS = 24 * 3600_000; // free tier has no quota for this model (Pro): do not retry today
+const EXCLUDE = /embed|tts|image|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use|antigravity|deep-research|customtools|imagen|veo|aqa|learnlm|native/i;
+const isZeroQuota = (text) => /limit:\s*0|check your plan and billing|quota exceeded for metric.*free/i.test(text);
+
+/** Drop a leading <thought>...</thought> / <think>...</think> block (Gemma 4 emits one). */
+export function stripThought(text) {
+  return String(text ?? '').replace(/^\s*<(thought|think)>[\s\S]*?<\/\1>\s*/i, '');
+}
+
+/** Streaming form of stripThought: push(chunk) returns text safe to show; end() flushes. */
+export function createThoughtStripper() {
+  let buf = '', state = 'start', tag = '';
+  const OPEN = /^\s*<(thought|think)>/i;
+  return {
+    push(chunk) {
+      if (state === 'pass') return chunk;
+      buf += chunk;
+      if (state === 'start') {
+        const m = buf.match(OPEN);
+        if (m) { state = 'in'; buf = buf.slice(m[0].length); tag = m[1].toLowerCase(); }
+        else if (/^\s*(<[a-z/]*)?$/i.test(buf) && buf.length < 12) return ''; // might still become an opening tag
+        else { state = 'pass'; const o = buf; buf = ''; return o; }
+      }
+      const close = new RegExp(`</${tag}>\\s*`, 'i').exec(buf);
+      if (!close) return '';
+      state = 'pass';
+      const rest = buf.slice(close.index + close[0].length);
+      buf = '';
+      return rest;
+    },
+    end() { const o = state === 'start' ? buf : ''; buf = ''; return o; },
+  };
+}
 
 export function googleKey(env = process.env) {
   return env.GEMINI_API_KEY || env.GOOGLE_API_KEY || '';
@@ -27,14 +59,15 @@ export function parseModelId(id) {
   const s = String(id || '').replace(/^models\//, '');
   if (EXCLUDE.test(s)) return null;
   let family = null;
-  if (/^gemini-.*flash-lite/.test(s)) family = 'flash-lite';
+  if (/^gemini-4-/.test(s)) family = 'gemini4'; // gemini-4-<element>: no pro/flash word
+  else if (/^gemini-.*flash-lite/.test(s)) family = 'flash-lite';
   else if (/^gemini-.*flash/.test(s)) family = 'flash';
   else if (/^gemini-.*pro/.test(s)) family = 'pro';
   else if (/^gemma-/.test(s)) family = 'gemma';
   if (!family) return null;
   const v = (s.match(/(\d+(?:\.\d+)?)/) || [])[1];
   const size = family === 'gemma' ? Number((s.match(/(\d+)b/i) || [])[1]) || 0 : 0;
-  return { id: s, family, version: v ? Number(v) : 0, size, stable: !/preview|exp|latest/.test(s) };
+  return { id: s, family, version: v ? Number(v) : 0, size, stable: !/preview|exp|latest|-\d{2}-\d{2}$/.test(s) };
 }
 
 const byNewest = (a, b) => (b.version - a.version) || (b.stable - a.stable) || (b.size - a.size) || (a.id < b.id ? -1 : 1);
@@ -45,9 +78,13 @@ export function rankModels(models) {
     .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
     .map((m) => parseModelId(m.name || m.id)).filter(Boolean);
   const tier = (fam) => parsed.filter((p) => p.family === fam).sort(byNewest).map((p) => p.id);
-  const pro = tier('pro'), flash = tier('flash'), lite = tier('flash-lite'), gemma = tier('gemma');
-  const uniq = (a) => [...new Set(a)];
-  return { smart: uniq([...pro, ...flash, ...gemma]), fast: uniq([...lite, ...flash, ...gemma]) };
+  const g4 = tier('gemini4'), pro = tier('pro'), flash = tier('flash'), lite = tier('flash-lite');
+  const [gemmaBig, ...gemmaRest] = tier('gemma');
+  const uniq = (a) => [...new Set(a.filter(Boolean))];
+  return {
+    smart: uniq([...g4, ...flash, ...pro, gemmaBig, ...lite, ...gemmaRest]),
+    fast: uniq([...lite, ...gemmaRest, gemmaBig, ...flash]),
+  };
 }
 
 const isGeo = (status, text) => status === 400 && /location is not supported/i.test(text);
@@ -117,13 +154,15 @@ export function createGoogleAi({ apiKey, env = process.env, fetchImpl = globalTh
       if (res.ok) {
         const j = await res.json();
         const out = j?.choices?.[0]?.message?.content;
-        if (typeof out === 'string' && out.trim()) return { text: out.trim(), model };
+        const clean = stripThought(out).trim();
+        if (clean) return { text: clean, model };
         last = new Error('empty reply'); cool(model, DEFAULT_COOLDOWN_MS); continue;
       }
       if (isGeo(res.status, text)) { cool('*', GEO_COOLDOWN_MS); log('[google-ai] not served from this location; using the other providers for an hour'); last = new Error('geo'); break; }
       if (res.status === 429 || res.status === 403 || res.status === 404 || res.status >= 500 || /RESOURCE_EXHAUSTED/.test(text)) {
         const ra = Number(res.headers?.get?.('retry-after'));
-        cool(model, Number.isFinite(ra) && ra > 0 ? ra * 1000 : DEFAULT_COOLDOWN_MS);
+        const zero = res.status === 429 && isZeroQuota(text);
+        cool(model, zero ? ZERO_QUOTA_COOLDOWN_MS : Number.isFinite(ra) && ra > 0 ? ra * 1000 : DEFAULT_COOLDOWN_MS); // 503 "high demand": ~60 s
         last = new Error(`google ${res.status}`);
         continue;
       }

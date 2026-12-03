@@ -201,3 +201,9 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - `origin/main` has nothing new; no other feat/* branch has Android work to bring in.
 - android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green. Both `.debug` APKs reinstalled on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION`.
 - FABRIC_HRVST_URL still unset (no host invented); AdMob on existing in-repo / Google TEST IDs. Store-launch items unchanged.
+
+## Round check 15 (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- `origin/main` has nothing new; no other feat/* branch has Android work to bring in. No Cognito sign-in path in this repo (only a test that a Cognito issuer token is rejected).
+- android-native `testDebugUnitTest assembleDebug lintDebug`, shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` and `npm test` (344 pass) green. Both `.debug` APKs reinstalled on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION`.
+- FABRIC_HRVST_URL still unset (no host invented); AdMob on existing in-repo / Google TEST IDs. Store-launch items unchanged.

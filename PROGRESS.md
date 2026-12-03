@@ -335,3 +335,10 @@ pm run typecheck\: passes.
 - Cognito: still absent from shipping source; guard tests stay.
 - Debug builds use \pplicationIdSuffix ".debug"\ (already in \ndroid/shell/build.gradle.kts\).
 - Not done this round: store rules 1-5 (Cumulus ID Google/Apple inside sign-in, in-app account deletion, PrivacyInfo.xcprivacy, Play data safety doc), 512-bit \abric-enc-v2\ at-rest encryption, FabriC++ E2E scheme, android-native gate run. Each needs its own scoped pass.
+
+## Round 26, 3 Dec 2026 (gate re-run, on-device smoke, no source changes)
+- **Gate (all green):** root `npm test`: 372 tests, 370 pass, 0 fail, 2 skipped. `app` `npm run typecheck` clean; `app` `npm run test:core` 46 pass, 0 fail. android-native `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL. WebView shell `./gradlew :shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` BUILD SUCCESSFUL.
+- **On-device smoke, TECNO KM4 (14840705AJ005129):** `shell-debug.apk` (`com.infinitum.fabric.debug`) and `app-debug.apk` (`app.infinitumfabric.client.debug`) installed with `install -r` (Success), launched, both processes alive after 15 s, `FATAL EXCEPTION` count 0 in both the main and crash logs. Release application IDs unchanged; no user app uninstalled; no account touched.
+- **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
+- **Stub scan:** no TODO or placeholder screens in shipped app code. `app/src/FirmSuite.tsx` shows "COMING SOON" only as the designed early-access state of the FIRM card (the link still opens), not a dead end.
+- **Not done this round (unchanged, each needs its own scoped pass or a decision):** fabric-enc-v2 for the local message DB, attachments and local backups; `e2e512` in the live message path with a version gate; group sender keys; X448 + ML-KEM-1024 on Android and iOS; Cumulus ID `provider=google|apple` hint (infinitum-nexus, outside this repo); HRVST consent gate decision (store rule 5); Amplitude for FabriC++ (queued for William); production AdMob IDs; `NSPrivacyTracking`.

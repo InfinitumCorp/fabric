@@ -17,6 +17,7 @@ import app.infinitumfabric.client.data.CumulusId
 import app.infinitumfabric.client.data.EconomyPreview
 import app.infinitumfabric.client.data.FabricApi
 import app.infinitumfabric.client.data.HrvstUsage
+import app.infinitumfabric.client.data.StoreLinks
 import app.infinitumfabric.client.data.LedgerHead
 import app.infinitumfabric.client.data.LocalChat
 import app.infinitumfabric.client.data.Purpose
@@ -413,6 +414,27 @@ class FabricViewModel(
             }
         }
     }
+
+    /** True while the "Delete account" confirmation is showing. */
+    var confirmingDelete by mutableStateOf(false)
+        private set
+
+    fun askDeleteAccount() { confirmingDelete = true }
+
+    fun cancelDeleteAccount() { confirmingDelete = false }
+
+    /**
+     * Account deletion. Everything this app keeps on the device is removed and the session is ended at
+     * Cumulus ID; the public deletion page then opens so the Cumulus ID account and its data can be
+     * deleted (the same page Google Play lists as the deletion URL).
+     */
+    fun deleteAccount() {
+        confirmingDelete = false
+        signOut()
+        browserUrl = StoreLinks.DELETE_ACCOUNT
+    }
+
+    fun openPrivacyPolicy() { browserUrl = StoreLinks.PRIVACY_POLICY }
 
     fun signOut() {
         val session = store.loadSession()

@@ -109,7 +109,7 @@ private fun SignIn(model: FabricViewModel, openCumulusId: (create: Boolean) -> U
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
     ) { Text("Create a Cumulus ID") }
     Text(
-        "No Cumulus ID yet? Create one in the same step. You come back here signed in.",
+        "Use your Cumulus ID, Google or Apple account: Google and Apple sign-in are offered inside Cumulus ID. No Cumulus ID yet? Create one in the same step. You come back here signed in.",
         style = MaterialTheme.typography.bodySmall,
     )
     TextButton(onClick = model::toggleAdvanced, modifier = Modifier.testTag("advanced")) {
@@ -339,6 +339,29 @@ private fun Settings(model: FabricViewModel) {
         ) { Text("Plans and billing", color = Ink) }
     }
     PrimaryButton("Sign out", model::signOut)
+    TextButton(onClick = model::openPrivacyPolicy, modifier = Modifier.testTag("privacy-policy")) {
+        Text("Privacy policy", color = Accent)
+    }
+    if (model.confirmingDelete) {
+        Text(
+            "Delete your account? This removes everything FabriC++ keeps on this device and signs you out. " +
+                "The next page finishes deleting your Cumulus ID account and its data. This cannot be undone.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = model::deleteAccount,
+                modifier = Modifier.testTag("delete-account-confirm"),
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(1.dp, Ink),
+            ) { Text("Delete my account", color = Ink) }
+            TextButton(onClick = model::cancelDeleteAccount) { Text("Cancel", color = Accent) }
+        }
+    } else {
+        TextButton(onClick = model::askDeleteAccount, modifier = Modifier.testTag("delete-account")) {
+            Text("Delete account", color = Accent)
+        }
+    }
 }
 
 @Composable

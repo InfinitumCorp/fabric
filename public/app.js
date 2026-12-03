@@ -3590,6 +3590,25 @@ $('revoked-reset').onclick = async () => {
   location.reload();
 };
 
+// Delete account (store rule): two taps, then the device is erased, Cumulus ID is signed out and the
+// public deletion page opens to finish deleting the Cumulus ID account.
+{
+  const btn = $('acct-delete');
+  let armed = 0;
+  btn.onclick = async () => {
+    if (!armed || Date.now() - armed > 8000) {
+      armed = Date.now();
+      btn.textContent = 'Tap again to delete everything';
+      $('acct-msg').textContent = 'This cannot be undone.';
+      return;
+    }
+    btn.disabled = true;
+    await vault.destroy().catch(() => {});
+    try { localStorage.removeItem('fabric-cid-token'); sessionStorage.clear(); } catch { /* storage blocked */ }
+    location.href = 'https://infinitumfabric.app/account/delete';
+  };
+}
+
 // onboarding: switch between create / link / restore
 for (const b of document.querySelectorAll('[data-onboard]')) {
   b.onclick = () => {

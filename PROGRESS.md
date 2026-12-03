@@ -154,6 +154,15 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green. Both `.debug` APKs reinstalled on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION`.
 - FABRIC_HRVST_URL still unset (no host invented); AdMob on existing in-repo / Google TEST IDs.
 
+## Store launch rules (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- **Account deletion**: android-native Settings has Privacy policy and Delete account (two-step confirm; signs out, wipes local data, opens `https://infinitumfabric.app/account/delete`). The web client has the same (two taps, `vault.destroy()`). Public deletion page added at `landing/public/account/delete.html` for the Play deletion URL. Tests: `AccountDeletionTest`, `test/store-launch.test.js`.
+- **Sign-in**: Cumulus ID only; the screen names Google and Apple as inside Cumulus ID. No direct Google/Apple buttons until the authorize `provider=` hint exists; no app-local Google/Apple SDK.
+- **Play data safety**: `docs/play-data-safety.md`. targetSdk 36 (>= 35). UMP consent (`AdConsent.kt`) before ads; AdMob stays on TEST ids.
+- **Consent gate needed for store review**: HRVST "always on, no opt-in" collection (android-native `HrvstUsage`, shell/web `hrvst-usage.js`) would need a disclosure and consent gate, and ATT on iOS, to pass Play User Data / App Store 5.1.1-5.1.2. HRVST code is unchanged; it stays idle while FABRIC_HRVST_URL is unset. Decision pending from William.
+- **Still William's**: Play Console account and upload key, production AdMob IDs, privacy-policy URL confirmation (`https://infinitumcorporation.ai/privacy-policy` is the link used).
+- Gate: android-native `testDebugUnitTest assembleDebug lintDebug`, shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug`, `npm test` (344 pass) all green.
+
 ## Open
 
 - **Two branches carry HRVST.** `feat/consumer-parity` (another session, still active) made the same collector update with its own web events (`message.send {kind, group}`, `translate.run`) in `public/hrvst-boot.js` and `app.js`. It forked before main's #60 and was not merged here. Whichever merges second keeps one `hrvst-boot.js`; the android-native tracker exists only on this branch.

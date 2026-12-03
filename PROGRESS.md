@@ -324,3 +324,14 @@ Not done, and what it needs:
 - **Amplitude (standing rule):** the landing page (`landing/public/amplitude-boot.js`, `amplitude.vendor.js`) already loads Amplitude. The Expo app, Android and the WebView shell have no Amplitude SDK. Whether FabriC++ counts as a "new" app under that rule is William's call (queued). Its Amplitude options were not reviewed this round.
 - **Account deletion page:** `landing/public/account/delete.html` exists, matching the Play deletion URL used by the apps.
 - **Still open, unchanged this round (see Ship checklist above):** HRVST consent gate decision (store rule 5); production AdMob IDs; `NSPrivacyTracking`; Cumulus ID `provider=google|apple` hint and redeploy; Play Console and App Store accounts; `FABRIC_BACKUP_KEY` 64-byte key; client message DB, attachments and `e2e512` wiring; group sender keys; X448 + ML-KEM-1024 on Android and iOS.
+
+## Round 25, 3 Dec 2026 (gate check, no source changes)
+- Root \
+pm test\: 369 pass, 0 fail, 3 skipped.
+- \pp\ \
+pm run test:core\: 46 pass, 0 fail. \
+pm run typecheck\: passes.
+- \ndroid/\ (shell) \gradlew assembleDebug testDebugUnitTest\: BUILD SUCCESSFUL (tasks were up to date from the previous build of unchanged sources).
+- Cognito: still absent from shipping source; guard tests stay.
+- Debug builds use \pplicationIdSuffix ".debug"\ (already in \ndroid/shell/build.gradle.kts\).
+- Not done this round: store rules 1-5 (Cumulus ID Google/Apple inside sign-in, in-app account deletion, PrivacyInfo.xcprivacy, Play data safety doc), 512-bit \abric-enc-v2\ at-rest encryption, FabriC++ E2E scheme, android-native gate run. Each needs its own scoped pass.

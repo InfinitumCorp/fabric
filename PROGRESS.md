@@ -225,3 +225,19 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - On-device smoke test, TECNO KM4 (14840705AJ005129): `com.infinitum.fabric.debug` and `app.infinitumfabric.client.debug` installed with `install -r`, launched, both processes alive, zero `FATAL EXCEPTION` in logcat. Release applicationIds unchanged.
 - HRVST: `FABRIC_HRVST_URL` / `EXPO_PUBLIC_HRVST_URL` still unset (no host invented), so collection stays idle.
 - Store-launch gaps still open: direct Google/Apple buttons (waiting on `provider=` in Cumulus ID authorize), in-app delete for the Android native client (verify), ATT for iOS, HRVST consent gate decision for store review (William).
+
+## Round 17, 3 Dec 2026 (store-rule audit and Android gate)
+
+- **Gate (all green, this round):** android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` pass (0 failures). Root `npm test` 346 tests, 344 pass, 0 fail. `app` `test:core` 45 pass. Build outputs stay untracked.
+- **Cognito (store rule 0):** no Cognito sign-in path, provider, `COGNITO_*` setting or dependency in tracked source. Only the guard test and a rejected-token test (`app/src/core/cid.test.ts`) mention it.
+- **HRVST collector:** `android-native/app/src/main/assets/hrvst-usage.js`, `app/vendor/hrvst-usage.js` and `public/hrvst-usage.js` are byte-identical to the official `_wt-hrvst-claude-8h/src/collector/hrvst-usage.js`. App id `fabric` on the Expo client. `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are still unset, so collection stays idle and no host is invented.
+- **Account deletion (rule 2):** Expo app ("Delete account", two steps), android-native (`FabricViewModel.deleteAccount`, `StoreLinks.DELETE_ACCOUNT`) and the WebView shell (`public/app.js`, Settings) all offer it. The public page `/account/delete` is the Play deletion URL.
+- **Permissions (rule 4, "declare only what is used"):** the shell's camera, microphone, location and notification permissions each back a visible feature (calls, Send > Location, notifications). Nothing is declared without a use. The android-native manifest declares only INTERNET and ACCESS_NETWORK_STATE.
+- **targetSdk:** 36 on both Android targets. The debug build type keeps `applicationIdSuffix ".debug"`; release IDs are unchanged.
+- **ATT (iOS):** personalized ads stay off on iOS until ATT is granted (`personalizedAllowed` in `app/src/core/ads.ts`, tested). ATT itself is still not wired, and the Expo project has no iOS target yet.
+- **Still open, each needs William's decision or another repo (none changed here):**
+  - HRVST consent gate for store review (STORE-LAUNCH-RULES §5). Code left as is.
+  - Direct Google and Apple buttons: need the `provider=google|apple` hint on the Cumulus ID authorize endpoint (infinitum-nexus, outside this repo) and a redeploy of id.cumuluscloud.app.
+  - Production AdMob app and ad unit IDs for FabriC++ on the Expo and shell targets. Android-native keeps its in-repo units.
+  - Cumulus ID account deletion endpoint (issuer side, infinitum-nexus). The public page and in-app flows only sign out and open the page.
+  - Google Play Console account location and the data safety form submission.

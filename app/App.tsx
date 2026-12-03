@@ -6,16 +6,18 @@ import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
 import { Billing } from "./src/Billing";
 import { ACCOUNT_DELETE_URL, PRIVACY_POLICY_URL, billingHidden } from "./src/core/store";
-import { enableHrvst } from "./src/core/hrvst";
+import { trackHrvst } from "./src/core/hrvst";
 import { FabricAdBanner, resetAds } from "./src/Ads";
 
 const BILLING_HIDDEN = billingHidden(Platform.OS, process.env);
 
 export default function App() {
   const cid = useCumulusId();
+  // Consent and app.open already run in CumulusIdSignIn (sign-in and restore) with the real platform.
+  // Here only the signed-in home view is recorded, once per session token.
   useEffect(() => {
     const token = cid.session?.token;
-    if (token) enableHrvst(token).catch(() => {});
+    if (token) void trackHrvst(token, "screen.view", { route: "home" }).catch(() => {});
   }, [cid.session?.token]);
   return (
     <View style={styles.container}>

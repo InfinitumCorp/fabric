@@ -45,7 +45,7 @@ import { cidFromEnv, createCid } from './cid.js';
 import { turnFromEnv, turnCredentials } from './turn.js';
 import { createScalvs, scalvsFromEnv, isScalvsAccount, SCALVS_HANDLE } from './scalvs.js';
 import { aiFromEnv, createAi, withGoogleFirst } from './scalvs-ai.js';
-import { createGoogleAi } from './google-ai.js';
+import { createAiRegistry } from './ai-providers.js';
 import { localAiFromEnv, createLocalAi } from './scalvs-local.js';
 import { createBots, botsFromEnv } from './bots.js';
 import { isBotHandle } from '../shared/bots.js';
@@ -1239,7 +1239,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // AI tasks: Claude with an Anthropic key, else an open model on this machine (FABRIC_SCALVS_LOCAL=0: none)
   const scalvsAi = scalvs && (aiFromEnv() || localAiFromEnv(process.env, ROOT));
   const bots = botsFromEnv(process.env, dataFile);
-  const google = scalvs ? createGoogleAi({ log: console.log }) : null; // null without GEMINI_API_KEY / GOOGLE_API_KEY
+  const google = scalvs ? createAiRegistry({ log: console.log }) : null; // Google (GEMINI_API_KEY) plus any AI_PROVIDERS_JSON entries; null when none
   const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
   console.log(`FABRIC relay listening on ${relay.url}`);
   if (bots) console.log('[relay] Bot API on /bot<token>/<method>; text +forgebot.veil to make a bot');

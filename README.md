@@ -275,6 +275,7 @@ Built-in tasks never leave the relay host. Scalvs keeps the last few turns of a 
 | `FABRIC_SCALVS=0` | Don't run Scalvs. The handle stays reserved. |
 | `FABRIC_SCALVS_STATE` | Where Scalvs keeps its keys, ratchet state and pending reminders (default: `scalvs.json` next to `FABRIC_DB`). **Secret**, like the database: whoever holds it can read what people send Scalvs. |
 | `FABRIC_SCALVS_AI_KEY` | Anthropic API key: AI tasks go to Claude instead of the open model (falls back to `ANTHROPIC_API_KEY`). |
+| `AI_PROVIDERS_JSON` / `AI_PROVIDERS_FILE` / `AI_PROVIDER_ORDER` | Add any LLM by config (see "Add any LLM by config"). |
 | `GEMINI_API_KEY` | Google AI Studio key (free tier; also `GOOGLE_API_KEY`). When set, Scalvs AI tasks try Google Gemini **first**; Claude or the open model stay as the fallback. See "Google free AI models" below. |
 | `FABRIC_SCALVS_AI=0` | Don't use Claude even with a key set. |
 | `FABRIC_SCALVS_LOCAL=0` | No open model either: without a key, Scalvs runs built-in tasks only. |
@@ -301,6 +302,28 @@ through to the existing route (Claude or the open model). Pin models with `GEMIN
 - Free-tier quota is per Google project and shared by every Infinitum product. Google may use free-tier prompts to
   improve its products. Only messages sent to +scalvs.veil as AI tasks are sent; end-to-end-encrypted chats, keys and
   on-device AI never reach any model.
+
+### Add any LLM by config (`server/ai-providers.js`)
+
+`AI_PROVIDERS_JSON` (or a file named by `AI_PROVIDERS_FILE`) is a JSON array; each entry adds a provider with no code
+change. Fields: `name`, `kind` (`openai` = any OpenAI-compatible server such as OpenRouter, Groq, Together, DeepSeek,
+Mistral, xAI, vLLM, Ollama, LM Studio, OmniRoute or an Azure-style base URL; `anthropic` = Messages API; `gemini` =
+the Google provider above), `baseUrl`, `apiKeyEnv` (the *name* of the env var holding the key), `smart` / `fast`
+(models tried in order, or `"auto"` to discover them through `GET /models`), `priority` (Google is 10; lower goes
+first; default 50), `headers`, `enabled`. Entries that embed a literal key (a `key`/`apiKey` field, an
+`Authorization` header, a key in the URL or in `apiKeyEnv`) are rejected, and keys are never logged. A bad entry is
+skipped with one warning. Providers use the same cool-down and failover rules as Google; when all of them fail the
+request still falls through to the existing Claude or open-model route. `AI_PROVIDER_ORDER=name,name` overrides
+priority. AI tasks are plain chat turns here, so streaming and tool calls are not mapped.
+
+```sh
+# OpenAI-compatible host (Mistral); MISTRAL_API_KEY holds the key
+AI_PROVIDERS_JSON='[{"name":"mistral","kind":"openai","baseUrl":"https://api.mistral.ai/v1","apiKeyEnv":"MISTRAL_API_KEY","smart":["mistral-large-latest"],"fast":["mistral-small-latest"],"priority":20}]'
+# Anthropic (Messages API, default base https://api.anthropic.com/v1)
+AI_PROVIDERS_JSON='[{"name":"claude","kind":"anthropic","apiKeyEnv":"ANTHROPIC_API_KEY","smart":["claude-opus-5-5"],"fast":["claude-haiku-5-5"],"priority":30}]'
+# Local Ollama, no key, models discovered automatically, tried before Google
+AI_PROVIDERS_JSON='[{"name":"ollama","kind":"openai","baseUrl":"http://127.0.0.1:11434/v1","smart":"auto","fast":"auto","priority":5}]'
+```
 
 ## Bots and the Bot API
 
@@ -663,6 +686,7 @@ server/scalvs.js     Scalvs: SCALVS.ai as the contact +scalvs.veil (its own devi
 server/scalvs-tasks.js  Scalvs built-in tasks (calc, time, reminders, ...) and the AI hand-off
 server/scalvs-ai.js  Scalvs AI tasks through the Anthropic API (and Google-first wrapper)
 server/google-ai.js  Gemini free-tier provider: model ranking, failover, geo-block handling
+server/ai-providers.js  Provider registry: any LLM by AI_PROVIDERS_JSON (openai, anthropic, gemini kinds)
 server/scalvs-local.js  Scalvs AI tasks on an open model on the relay host (resumable model download)
 public/idb.js        IndexedDB backend for the vault
 public/calls.js      call engine (1:1, group mesh, SFU) and call screen

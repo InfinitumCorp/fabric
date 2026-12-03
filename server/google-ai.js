@@ -18,7 +18,7 @@ const DEFAULT_COOLDOWN_MS = 60_000;
 const STATIC_FALLBACK = ['gemini-flash-latest', 'gemini-flash-lite-latest'];
 const ZERO_QUOTA_COOLDOWN_MS = 24 * 3600_000; // free tier has no quota for this model (Pro): do not retry today
 const EXCLUDE = /embed|tts|image|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use|antigravity|deep-research|customtools|imagen|veo|aqa|learnlm|native/i;
-const isZeroQuota = (text) => /limit:\s*0|check your plan and billing|quota exceeded for metric.*free/i.test(text);
+export const isZeroQuota = (text) => /limit:\s*0|check your plan and billing|quota exceeded for metric.*free/i.test(text);
 
 /** Drop a leading <thought>...</thought> / <think>...</think> block (Gemma 4 emits one). */
 export function stripThought(text) {

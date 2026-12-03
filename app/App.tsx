@@ -1,7 +1,9 @@
 import React, { useEffect } from "react";
-import { ActivityIndicator, Pressable, View, Text, StyleSheet } from "react-native";
+import { ActivityIndicator, Alert, Pressable, View, Text, StyleSheet } from "react-native";
+import * as WebBrowser from "expo-web-browser";
 import { theme } from "./src/core/theme";
 import { displayName } from "./src/core/cid";
+import { DELETE_ACCOUNT_URL, PRIVACY_POLICY_URL } from "./src/core/store";
 import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
 import { Billing, BILLING_HIDDEN } from "./src/Billing";
@@ -14,6 +16,18 @@ export default function App() {
     const token = cid.session?.token;
     if (token) enableHrvst(token).catch(() => {});
   }, [cid.session?.token]);
+  // Store rule 2: deletion starts in the app (two steps) and finishes on the public deletion page.
+  const deleteAccount = () =>
+    Alert.alert("Delete account?", "Your FabriC++ account is deleted and you are signed out.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          void cid.signOut().then(() => WebBrowser.openBrowserAsync(DELETE_ACCOUNT_URL));
+        },
+      },
+    ]);
   return (
     <View style={styles.container}>
       <Text style={styles.title}>{theme.name}</Text>
@@ -34,6 +48,14 @@ export default function App() {
             {BILLING_HIDDEN ? null : <Billing token={cid.session.token} />}
             <FirmSuite />
             <AdBanner />
+            <View style={styles.legal}>
+              <Pressable accessibilityRole="link" onPress={() => void WebBrowser.openBrowserAsync(PRIVACY_POLICY_URL)}>
+                <Text style={styles.link}>Privacy policy</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={deleteAccount}>
+                <Text style={styles.link}>Delete account</Text>
+              </Pressable>
+            </View>
           </>
         ) : (
           <CumulusIdSignIn onSignedIn={cid.setSession} />
@@ -76,4 +98,9 @@ const styles = StyleSheet.create({
   },
   whoText: { flex: 1, fontSize: 13, color: theme.muted },
   link: { fontSize: 13, color: theme.accent },
+  legal: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 24,
+  },
 });

@@ -207,3 +207,13 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - `origin/main` has nothing new; no other feat/* branch has Android work to bring in. No Cognito sign-in path in this repo (only a test that a Cognito issuer token is rejected).
 - android-native `testDebugUnitTest assembleDebug lintDebug`, shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` and `npm test` (344 pass) green. Both `.debug` APKs reinstalled on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION`.
 - FABRIC_HRVST_URL still unset (no host invented); AdMob on existing in-repo / Google TEST IDs. Store-launch items unchanged.
+
+## Store launch, Expo app (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- **Cognito**: no Cognito sign-in path, provider, setting or dependency remains in this repo. The only mention is a test that a Cognito-issued token is rejected (`app/src/core/cid.test.ts`).
+- **Account deletion and privacy link** in the Expo app (signed-in screen): "Delete account" asks twice, signs out, and opens `https://infinitumfabric.app/account/delete`; "Privacy policy" opens `https://infinitumcorporation.ai/privacy-policy`. Same URLs as android-native (`app/src/core/store.ts`, tested).
+- **iOS privacy manifest** in `app/app.json` (`ios.privacyManifests`): no tracking, UserDefaults reason CA92.1, collected data Cumulus ID user ID (app functionality) and device ID (third-party advertising, not linked). `ios.config.usesNonExemptEncryption: false`. The app has no iOS project yet (no `ios/` folder), so the manifest is applied at prebuild time.
+- **ATT**: iOS ads are non-personalized until App Tracking Transparency is wired (`personalizedAllowed` in `app/src/core/ads.ts`, tested). Android keeps UMP consent. ATT itself is not implemented; needs a decision and `expo-tracking-transparency` before personalized iOS ads.
+- **Sign-in copy** on the Expo sign-in screen names Google and Apple inside Cumulus ID. No direct Google/Apple buttons until the authorize `provider=` hint exists (Cumulus ID server work in infinitum-nexus, not in this repo).
+- Gate: `app` typecheck and `test:core` (43 pass); android-native `testDebugUnitTest assembleDebug lintDebug` green; shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green; root `npm test` green.
+- Open for William: Apple Sign-in on the Cumulus ID server (APPLE_* secrets, deploy OK), HRVST consent gate decision, production AdMob IDs, iOS bundle ID and signing (Apple team WBD4HHG5RP) before an iOS build.

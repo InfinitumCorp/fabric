@@ -129,7 +129,7 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
   return (
     <View style={styles.card} accessibilityLabel="Sign in">
       <Text style={styles.heading}>Sign in</Text>
-      <Text style={styles.sub}>FabriC++ signs you in with your Cumulus ID. No password is stored in the app.</Text>
+      <Text style={styles.sub}>Use your Cumulus ID, Google or Apple account. No password is stored in the app.</Text>
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(false)} style={[styles.btn, styles.primary]}>
         <Text style={styles.primaryText}>Sign in with Cumulus ID</Text>
       </Pressable>

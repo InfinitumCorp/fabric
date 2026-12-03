@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import mobileAds, { AdsConsent, BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
-import { adsAllowed, bannerUnit } from "./core/ads";
+import { adsAllowed, bannerUnit, personalizedAllowed } from "./core/ads";
 
 const UNIT = bannerUnit(Platform.OS, {
   android: process.env.EXPO_PUBLIC_ADMOB_BANNER_ANDROID,
@@ -18,7 +18,8 @@ function useAdsReady(): Ready {
     if (!UNIT || !ALLOWED) return;
     let live = true;
     (async () => {
-      let personalized = true;
+      // iOS: non-personalized until App Tracking Transparency is granted (not wired yet).
+      let personalized = personalizedAllowed(Platform.OS);
       try {
         const info = await AdsConsent.gatherConsent();
         if (!info.canRequestAds) return;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { TEST_APP_IDS, TEST_BANNER_UNITS, adsAllowed, bannerUnit, isAdUnitId, isTestUnit } from "./ads.ts";
+import { TEST_APP_IDS, TEST_BANNER_UNITS, adsAllowed, bannerUnit, isAdUnitId, isTestUnit, personalizedAllowed } from "./ads.ts";
 
 const appJson = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "app.json");
 
@@ -48,4 +48,26 @@ test("app.json declares the same TEST app IDs for the AdMob config plugin", () =
   assert.ok(entry, "react-native-google-mobile-ads plugin missing from app.json");
   assert.equal(entry[1].androidAppId, TEST_APP_IDS.android);
   assert.equal(entry[1].iosAppId, TEST_APP_IDS.ios);
+});
+
+test("personalized ads: Android follows consent; iOS needs ATT, which is not wired yet", () => {
+  assert.equal(personalizedAllowed("android"), true);
+  assert.equal(personalizedAllowed("ios"), false);
+  assert.equal(personalizedAllowed("ios", true), true);
+  assert.equal(personalizedAllowed("web"), false);
+});
+
+test("app.json declares an iOS privacy manifest with no tracking and the UserDefaults reason", () => {
+  const ios = JSON.parse(readFileSync(appJson, "utf8")).expo.ios;
+  assert.equal(ios.config.usesNonExemptEncryption, false);
+  const manifest = ios.privacyManifests;
+  assert.equal(manifest.NSPrivacyTracking, false);
+  assert.deepEqual(manifest.NSPrivacyTrackingDomains, []);
+  const api = manifest.NSPrivacyAccessedAPITypes.find(
+    (t: { NSPrivacyAccessedAPIType: string }) => t.NSPrivacyAccessedAPIType === "NSPrivacyAccessedAPICategoryUserDefaults",
+  );
+  assert.deepEqual(api.NSPrivacyAccessedAPITypeReasons, ["CA92.1"]);
+  for (const c of manifest.NSPrivacyCollectedDataTypes as { NSPrivacyCollectedDataTypeTracking: boolean }[]) {
+    assert.equal(c.NSPrivacyCollectedDataTypeTracking, false);
+  }
 });

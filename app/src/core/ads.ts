@@ -38,6 +38,17 @@ export function isTestUnit(id: string): boolean {
   return id.startsWith("ca-app-pub-3940256099942544/");
 }
 
+/**
+ * Whether ads may be personalized on this platform. Android follows the UMP consent form. iOS may
+ * use personalized ads only after App Tracking Transparency is granted (ATT is not wired yet, so
+ * iOS stays non-personalized, as store rules 3 require).
+ */
+export function personalizedAllowed(platform: string, attGranted = false): boolean {
+  if (platform === "android") return true;
+  if (platform === "ios") return attGranted;
+  return false;
+}
+
 /** Defense (MIL) builds carry no ads, the same rule that hides plans and billing there. */
 export function adsAllowed(edition: string | undefined): boolean {
   const e = (edition ?? "").trim().toLowerCase();

@@ -364,3 +364,16 @@ pm run typecheck\: passes.
 - **HRVST:** the official collector is vendored unchanged in `android-native/app/src/main/assets/hrvst-usage.js` (identical to the HRVST repo copy). The endpoint stays unset (no FABRIC_HRVST_URL), so collection is idle until a real origin is configured.
 - **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
 - **Still open (unchanged, each needs its own pass or a William decision):** wiring `e2e512` and sender keys into the live group path; fabric-enc-v2 for the local message DB, attachments and local backups; X448 + ML-KEM-1024 on Android and iOS; Cumulus ID `provider=google|apple` hint (infinitum-nexus); HRVST consent gate decision (store rule 5); production AdMob IDs; `NSPrivacyTracking`; Amplitude for FabriC++.
+
+## Round 30: 512-bit audit, privacy manifest, gate (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- **Cognito (store rule 0)**: re-verified across the whole worktree (excluding `node_modules` and build outputs). The only mentions are the guard `app/src/core/no-cognito.test.ts` and the rejected-token case in `app/src/core/cid.test.ts`. No sign-in path, provider, `COGNITO_*` setting or dependency remains.
+- **Privacy manifest (store rule 3)**: `app/app.json` `privacyManifests` now declares HRVST usage as `NSPrivacyCollectedDataTypeProductInteraction` (linked, not tracking, purposes Analytics and AppFunctionality), because the Expo app runs always-on HRVST collection. New test `app/src/core/privacy-manifest.test.ts` pins this, the no-tracking flag, the UserDefaults reason CA92.1, export compliance, and the absence of Cognito. Tests: 15 pass; `tsc --noEmit` clean.
+- **512-bit audit (what exists and is tested)**: `shared/enc512.js` (`fabric-enc-v2`: HKDF-SHA-512 sub-keys, AES-256-GCM then ChaCha20-Poly1305 cascade, both tags verified, migration helper) with `test/enc512.test.js`; `shared/e2e512.js` (`fabric-e2e-512-v2`: hybrid X448 + ML-KEM-1024, Ed448 signature) with `test/e2e512.test.js`; `shared/sender-keys.js` and `shared/sender-distribution.js` with tests; `server/backup.js` FBK2 backups on the cascade with `test/backup-v2.test.js`. 43 targeted tests pass.
+- **Gaps still open (not done this round)**:
+  - The web vault (`shared/vault.js`) seals its state with AES-256-GCM only. It is not on the cascade and does not use `fabric-enc-v2`.
+  - The double ratchet (`shared/ratchet.js`) uses HKDF-SHA-256 and AES-256-GCM, not HKDF-SHA-512 and the cascade. Changing it breaks existing sessions, so it needs a version gate and a decision from William (queued).
+  - Attachments and the local message store are not wrapped in `fabric-enc-v2` at rest.
+  - Calls stay on SRTP/DTLS as the brief requires.
+- **Gate**: relay `npm test` 385 pass, 0 fail, 2 skipped. android-native `testDebugUnitTest assembleDebug lintDebug` BUILD SUCCESSFUL. No Android source changed this round.
+- **HRVST**: `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are still unset. No host was invented, so collection stays idle until a real origin is configured.

@@ -377,3 +377,11 @@ pm run typecheck\: passes.
   - Calls stay on SRTP/DTLS as the brief requires.
 - **Gate**: relay `npm test` 385 pass, 0 fail, 2 skipped. android-native `testDebugUnitTest assembleDebug lintDebug` BUILD SUCCESSFUL. No Android source changed this round.
 - **HRVST**: `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are still unset. No host was invented, so collection stays idle until a real origin is configured.
+
+## Round 31, 3 Dec 2026 (Android gate and on-device smoke, no source changes)
+
+- **Gate (all green):** android-native `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL. WebView shell `./gradlew --no-daemon :shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` BUILD SUCCESSFUL. Root `npm test`: 387 tests, 385 pass, 0 fail, 2 skipped.
+- **On-device smoke, TECNO KM4 (14840705AJ005129):** `app-debug.apk` (`app.infinitumfabric.client.debug`) and `shell-debug.apk` (`com.infinitum.fabric.debug`) installed with `install -r` (Success), launched, both processes alive after 15 s, `FATAL EXCEPTION` count 0 in the main and crash logs. Release application IDs unchanged; no user app uninstalled; no account touched.
+- **Cognito (store rule 0):** still absent from shipping source. The only mentions are guard tests and the rejected-token case in `app/src/core/cid.test.ts`.
+- **HRVST:** `android-native/app/src/main/assets/hrvst-usage.js` is byte-identical to the HRVST repo's `src/collector/hrvst-usage.js`. `FABRIC_HRVST_URL` is still unset, so collection stays idle.
+- **Still open, needs William or a larger pass:** HRVST consent gate decision (store rule 5); production AdMob IDs; Cumulus ID `provider=google|apple` hint (infinitum-nexus); fabric-enc-v2 for the local message DB and attachments; `e2e512` and sender keys in the live group path; double ratchet still on SHA-256 (version gate needed); X448 + ML-KEM-1024 on Android and iOS; `NSPrivacyTracking`.

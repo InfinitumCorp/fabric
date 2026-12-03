@@ -185,3 +185,7 @@ npm ci && npm test                                                # relay, crypt
 cd app && node --test --experimental-strip-types src/core/*.test.ts   # React Native core
 cd android-native && ./gradlew test assembleDebug                 # native Android
 ```
+
+## Round check 12 (feat/fabric-android-8h-claude-build, 2026-12-03)
+
+- Store-launch work committed and pushed. Both `.debug` APKs installed on the TECNO KM4 (14840705AJ005129) and launched; both processes alive, no `FATAL EXCEPTION`, crash buffer empty. Gate green (see Store launch rules).

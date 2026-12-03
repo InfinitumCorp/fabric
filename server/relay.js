@@ -653,14 +653,14 @@ export async function createRelay({
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
       return fs.createReadStream(lib).pipe(res);
     }
-    const noble = /^\/vendor\/noble\/(post-quantum|hashes|curves)\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.js)$/i.exec(url.pathname);
+    const noble = /^\/vendor\/noble\/(post-quantum|hashes|curves|ciphers)\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.js)$/i.exec(url.pathname);
     if (noble) {
       // ML-KEM-768 for post-quantum session setup (shared/pq.js), from node_modules. The packages
       // import each other by bare name, which browsers cannot resolve, so those imports are
       // rewritten to these same /vendor/noble/ paths.
       const lib = path.join(ROOT, 'node_modules', '@noble', noble[1], noble[2]);
       if (!lib.startsWith(path.join(ROOT, 'node_modules', '@noble') + path.sep) || !fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
-      const src = fs.readFileSync(lib, 'utf8').replace(/(\bfrom\s*|\bimport\s*\(?\s*)(['"])@noble\/(post-quantum|hashes|curves)\//g, '$1$2/vendor/noble/$3/');
+      const src = fs.readFileSync(lib, 'utf8').replace(/(\bfrom\s*|\bimport\s*\(?\s*)(['"])@noble\/(post-quantum|hashes|curves|ciphers)\//g, '$1$2/vendor/noble/$3/');
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
       return res.end(src);
     }

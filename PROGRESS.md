@@ -276,3 +276,20 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - **origin/main:** nothing new. No other feat/* branch has Android work to bring in.
 - **HRVST:** unchanged. `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are still unset; no host is invented; collection stays idle. No consent gate added (STORE-LAUNCH-RULES §5, William's decision, already in `_WILLIAM-6H-QUEUE.md`).
 - **Still open, each needs William or another repo (no code change possible here):** Cumulus ID `provider=google|apple` hint and ID server redeploy with the Apple credentials (infinitum-nexus); production AdMob IDs for the Expo and shell targets; `NSPrivacyTracking` in `app/app.json` (William's call after ATT); iOS target creation (no `ios/` project yet); Play Console account and data-safety submission.
+
+## Round 22, 3 Dec 2026 (512-bit encryption for FabriC++)
+
+- **Cognito (store rule 0):** still none in tracked source; the guard test (`app/src/core/no-cognito.test.ts`) stays.
+- **fabric-enc-v2 at rest (`shared/enc512.js`)**: 512-bit master key (64 bytes) from the key store; HKDF-SHA-512 sub-keys per user/org/unit, object and purpose; two independent 256-bit keys in a cascade (AES-256-GCM inside, ChaCha20-Poly1305 outside), fresh 96-bit nonce per layer; both tags verified on read. Migration helpers `migrateToV2` and `openAny` re-seal legacy values on write. Tests `test/enc512.test.js` (11): round trip, flipped bit at every byte fails, wrong key and wrong label fail, AAD bound, distinct sub-keys, 20,000 nonces unique, base64url text form, migration, malformed input. It is called "512-bit key material (AES-256-GCM + ChaCha20-Poly1305 cascade, HKDF-SHA-512)", never "AES-512".
+- **FabriC++ end-to-end (`shared/e2e512.js`, suite `fabric-e2e-512-v2`)**: hybrid ephemeral X448 + ML-KEM-1024; both secrets go through HKDF-SHA-512 into the message key; the same cascade seals the content; the packet is signed with Ed448 and the sender must match the directory key; safety numbers are symmetric (12 groups of 5 digits). Tests `test/e2e512.test.js` (9): round trip, tamper at header/body/signature, wrong recipient, sender and context binding, server sees ciphertext only, fresh ephemerals, key rotation, safety number, context validation.
+- **Libraries**: `@noble/ciphers` and `@noble/hashes` (2.4.0) added as direct dependencies. All use vetted @noble code loaded through `shared/noble.js`. The relay's `/vendor/noble/` route now also serves `ciphers`.
+- **Gate (this round):** root `npm test` 366 tests, 364 pass, 0 fail, 2 skipped. android-native `testDebugUnitTest assembleDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug` BUILD SUCCESSFUL. No Android code changed.
+
+### Still open for 512-bit and E2E
+
+- **Not wired into clients or storage yet.** `enc512` is not used by the message DB, attachments or `server/backup.js` (still AES-256-GCM); migrating those needs a decision on the on-disk format and a migration command.
+- **E2E is not in the live message path.** Chats still use the existing ratchet (`shared/ratchet.js`, AES-GCM). `e2e512` is a module with tests; switching the protocol and the mail path needs a version gate for older clients.
+- **Group sender keys are not built.** The re-keying on membership change is still to do.
+- **X448 vs ML-KEM split on platforms:** Android and iOS hybrid paths are not implemented; web/Node only so far.
+- **Ed448 on Android and iOS** needs a vetted library on those platforms (Tink/BouncyCastle or CryptoKit), not built.
+- **Key storage**: private keys must live in the OS keystore or secure enclave; the module returns them to the caller and does not store them.

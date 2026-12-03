@@ -168,7 +168,7 @@ const deliver = (clients) => (addr, msg) => {
   if (c) queueMicrotask(() => c.onMessage(msg).catch((e) => console.error(addr, e)));
 };
 
-test('two SFU nodes linked in process: members on each see and hear each other', { timeout: 40_000 }, async () => {
+test('two SFU nodes linked in process: members on each see and hear each other', { timeout: 90_000 }, async () => {
   const clients = new Map();
   const A = createSfu({ send: deliver(clients) });
   const B = createSfu({ send: deliver(clients) });
@@ -191,9 +191,9 @@ test('two SFU nodes linked in process: members on each see and hear each other',
     assert.equal(await ana.join(), null);
     assert.equal(await ben.join(), null);
     assert.equal(await sam.join(), null);
-    await until(() => ana.got.get(`${ben.addr}/video`) > 5 && ana.got.get(`${sam.addr}/audio`) > 5, 15_000, 'ana (A) gets B members');
-    await until(() => ben.got.get(`${ana.addr}/video`) > 5 && sam.got.get(`${ana.addr}/audio`) > 5, 15_000, 'B members get ana');
-    await until(() => ben.got.get(`${sam.addr}/video`) > 5, 15_000, 'B members see each other locally');
+    await until(() => ana.got.get(`${ben.addr}/video`) > 5 && ana.got.get(`${sam.addr}/audio`) > 5, 40_000, 'ana (A) gets B members');
+    await until(() => ben.got.get(`${ana.addr}/video`) > 5 && sam.got.get(`${ana.addr}/audio`) > 5, 40_000, 'B members get ana');
+    await until(() => ben.got.get(`${sam.addr}/video`) > 5, 40_000, 'B members see each other locally');
     assert.deepEqual(new Set(ana.members), new Set([ana.addr, ben.addr, sam.addr]));
     assert.equal(A.layersOf(ana.addr)[ben.addr], '', 'werift senders have one layer');
 

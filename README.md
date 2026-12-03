@@ -574,14 +574,15 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
 | `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_BACKUP_LEGACY_KEY` | 32-byte key, only to restore older `FBK1` snapshots after moving `FABRIC_BACKUP_KEY` to 64 bytes. |
 
 ### Supabase backend
 
 SQLite stays the relay's working copy; Supabase holds the record. When `FABRIC_SUPABASE_STORE` is set, the
-relay seals a consistent snapshot (`VACUUM INTO`, then AES-256-GCM under `FABRIC_BACKUP_KEY`) and uploads it
+relay seals a consistent snapshot (`VACUUM INTO`, then the `fabric-enc-v2` cascade under a 64-byte `FABRIC_BACKUP_KEY`: AES-256-GCM then ChaCha20-Poly1305 with HKDF-SHA-512 sub-keys; there is no "AES-512") and uploads it
 whenever its data changed, and once more on shutdown. A relay started on a fresh host with no local database
 restores the latest snapshot first, so the relay machine is replaceable. Supabase only ever holds ciphertext.
-Keep `FABRIC_BACKUP_KEY` somewhere other than Supabase: without it the snapshots cannot be restored.
+Keep `FABRIC_BACKUP_KEY` somewhere other than Supabase: without it the snapshots cannot be restored. A 32-byte key still works and writes the older `FBK1` format; move to a 64-byte key and keep the old one as `FABRIC_BACKUP_LEGACY_KEY` until the next upload has replaced the old snapshot.
 
 Uploads go through the `fabric-store` edge function (`supabase/functions/fabric-store`, deploy with JWT
 verification off; it checks its own key). The relay presents `FABRIC_SUPABASE_KEY`, whose SHA-256 must be in

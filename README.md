@@ -571,15 +571,21 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
 | `FABRIC_HRVST_URL` | The https origin of the HRVST server that keeps usage in each person's Infinitum user file. Unset (the default), nothing is collected. Set, the web client, the Android shell and android-native send coarse usage once a Cumulus ID token is present (`public/hrvst-boot.js`, `server/hrvst.js`), and the page's CSP allows that origin. That HRVST server must list this relay's origin in its `HRVST_USAGE_ORIGINS`. Refused on MIL, defense and VEIL editions (`FABRIC_EDITION`). |
-| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES`, `FABRIC_BACKUP_LEGACY_KEY` | Snapshot name (default `relay`), how often to check for changes (default 2 minutes), and the old 32-byte key, only while migrating from `FBK1` snapshots. |
 
 ### Supabase backend
 
 SQLite stays the relay's working copy; Supabase holds the record. When `FABRIC_SUPABASE_STORE` is set, the
-relay seals a consistent snapshot (`VACUUM INTO`, then AES-256-GCM under `FABRIC_BACKUP_KEY`) and uploads it
+relay seals a consistent snapshot (`VACUUM INTO`, then `fabric-enc-v2`) and uploads it
 whenever its data changed, and once more on shutdown. A relay started on a fresh host with no local database
 restores the latest snapshot first, so the relay machine is replaceable. Supabase only ever holds ciphertext.
 Keep `FABRIC_BACKUP_KEY` somewhere other than Supabase: without it the snapshots cannot be restored.
+
+`FABRIC_BACKUP_KEY` is 64 random bytes (base64url), which gives 512-bit key material. It is not "AES-512"
+(no such cipher exists): the snapshot is sealed with an AES-256-GCM layer and a ChaCha20-Poly1305 layer, each
+with its own 256-bit key and random nonce, and sub-keys come from HKDF-SHA-512 (`shared/enc512.js`, format
+`FBK2`). A 32-byte key still works and writes the older `FBK1` (AES-256-GCM) format. To migrate, set a 64-byte
+`FABRIC_BACKUP_KEY` and keep the old key as `FABRIC_BACKUP_LEGACY_KEY` for one restore; the next upload is `FBK2`.
 
 Uploads go through the `fabric-store` edge function (`supabase/functions/fabric-store`, deploy with JWT
 verification off; it checks its own key). The relay presents `FABRIC_SUPABASE_KEY`, whose SHA-256 must be in

@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { ACCOUNT_DELETE_URL, PRIVACY_POLICY_URL, billingHidden, nonPersonalizedAds, parseProviders, providersUrl, signInHint } from "./store.ts";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ACCOUNT_DELETE_URL, PRIVACY_POLICY_URL, billingHidden, nonPersonalizedAds, parseProviders, providersToName, providersUrl, signInHint } from "./store.ts";
 
 const appJson = JSON.parse(readFileSync("app.json", "utf8")).expo;
 
@@ -31,6 +33,25 @@ test("sign-in hint names only what is offered", () => {
   assert.equal(signInHint([]), "Use your Cumulus ID account");
   assert.equal(signInHint(["google"]), "Use your Cumulus ID or Google account");
   assert.equal(signInHint(["google", "apple"]), "Use your Cumulus ID, Google or Apple account");
+});
+
+test("App Store 4.8: iOS and macOS name Google only when Sign in with Apple is offered too", () => {
+  assert.deepEqual(providersToName("ios", ["google"]), []);
+  assert.deepEqual(providersToName("macos", ["google"]), []);
+  assert.deepEqual(providersToName("ios", ["google", "apple"]), ["google", "apple"]);
+  assert.deepEqual(providersToName("ios", ["apple"]), ["apple"]);
+  assert.deepEqual(providersToName("android", ["google"]), ["google"]);
+  assert.deepEqual(providersToName("web", ["google"]), ["google"]);
+});
+
+test("Cognito is not offered anywhere in the app's sources (sign-in is Cumulus ID only)", () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "..");
+  // Test files may name Cognito to prove it is refused (cid.test.ts); only shipped sources and config count.
+  const files = [...readdirSync(dir, { recursive: true })].map(String).filter((f) => /\.(tsx?|json)$/.test(f) && !/\.test\.ts$/.test(f));
+  for (const f of files) {
+    const text = readFileSync(join(dir, f), "utf8");
+    assert.doesNotMatch(text, /cognito/i, `${f} mentions Cognito`);
+  }
 });
 
 test("store links are https and point at the product sites", () => {

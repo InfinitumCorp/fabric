@@ -51,6 +51,17 @@ export function parseProviders(body: unknown): SocialProvider[] {
   return out;
 }
 
+/**
+ * App Store Review 4.8: an iOS or macOS app that offers Google sign-in must also offer Sign in with
+ * Apple. Until the issuer lists Apple, the sign-in screen does not name Google there (Cumulus ID
+ * itself still offers it on its own page). Other platforms name whatever the issuer lists.
+ */
+export function providersToName(platform: StorePlatform, providers: SocialProvider[]): SocialProvider[] {
+  const apple = providers.includes("apple");
+  if ((platform === "ios" || platform === "macos") && !apple) return [];
+  return providers;
+}
+
 /** "Use your Cumulus ID, Google or Apple account" built from what is really offered. */
 export function signInHint(providers: SocialProvider[]): string {
   const names = ["Cumulus ID", ...providers.map((p) => (p === "google" ? "Google" : "Apple"))];

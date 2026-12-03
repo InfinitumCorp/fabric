@@ -26,7 +26,7 @@ import {
 } from "./core/cid";
 import { verifyEs256 } from "./es256";
 import { enableHrvst } from "./core/hrvst";
-import { PRIVACY_POLICY_URL, parseProviders, providersUrl, signInHint, type SocialProvider } from "./core/store";
+import { PRIVACY_POLICY_URL, parseProviders, providersToName, providersUrl, signInHint, type SocialProvider, type StorePlatform } from "./core/store";
 
 const KEY = "cumulus-id.session";
 const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
@@ -145,7 +145,7 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(true)} style={styles.btn}>
         <Text style={styles.btnText}>Create a Cumulus ID</Text>
       </Pressable>
-      <Text style={styles.sub}>{signInHint(providers)}. No Cumulus ID yet? Create one in the same step. You come back here signed in.</Text>
+      <Text style={styles.sub}>{signInHint(providersToName(Platform.OS as StorePlatform, providers))}. No Cumulus ID yet? Create one in the same step. You come back here signed in.</Text>
       <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}>
         <Text style={styles.link}>Privacy policy</Text>
       </Pressable>

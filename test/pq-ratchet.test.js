@@ -46,7 +46,7 @@ async function roundTrip(sa, sb) {
   return { sa: m2.state, sb: o2.state, fromB: m1.header, fromA: m2.header };
 }
 
-test('v3: a KEM key is offered after KEM_EVERY chains, answered once, and the secret key is deleted', async () => {
+test('v3: a KEM key is offered after KEM_EVERY chains, answered once, and the secret key is deleted', { timeout: 120_000 }, async () => {
   let { sa, sb } = await pair();
   let offered = 0; let stepped = 0; let kpSeen = null;
   for (let i = 0; i < KEM_EVERY * 3; i++) {
@@ -64,7 +64,7 @@ test('v3: a KEM key is offered after KEM_EVERY chains, answered once, and the se
   for (const s of [sa, sb]) if (s.kem.my) assert.ok(s.kem.my.secret && s.kem.my.pub);
 });
 
-test('v3: a changed or stripped KEM field makes the message fail, and the old state still works', async () => {
+test('v3: a changed or stripped KEM field makes the message fail, and the old state still works', { timeout: 120_000 }, async () => {
   let { sa, sb } = await pair();
   // run until Bob's next message would carry a KEM step
   for (let i = 0; i < KEM_EVERY * 3; i++) {
@@ -94,7 +94,7 @@ test('v3: a changed or stripped KEM field makes the message fail, and the old st
   assert.fail('no KEM step happened');
 });
 
-test('v3: out-of-order messages in a KEM-stepped chain still open', async () => {
+test('v3: out-of-order messages in a KEM-stepped chain still open', { timeout: 120_000 }, async () => {
   let { sa, sb } = await pair();
   for (let i = 0; i < KEM_EVERY * 3; i++) {
     const n = seq++;
@@ -117,7 +117,7 @@ test('v3: out-of-order messages in a KEM-stepped chain still open', async () => 
   assert.fail('no KEM step happened');
 });
 
-test('v2 sessions never offer or step, and a peer that never offers is never sent a step', async () => {
+test('v2 sessions never offer or step, and a peer that never offers is never sent a step', { timeout: 120_000 }, async () => {
   let { sa, sb } = await pair({ pq: false });
   assert.equal(sa.v, 2);
   for (let i = 0; i < KEM_EVERY * 2; i++) {

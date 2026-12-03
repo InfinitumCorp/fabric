@@ -219,7 +219,7 @@ test('two SFU nodes linked in process: members on each see and hear each other',
   }
 });
 
-test('sfu cluster: separate node processes, a room spilling onto a second node', { timeout: 60_000 }, async () => {
+test('sfu cluster: separate node processes, a room spilling onto a second node', { timeout: 90_000 }, async () => {
   assert.equal(clusterFromEnv({}), null);
   assert.throws(() => clusterFromEnv({ FABRIC_SFU_NODES: 'ws://n1:8800' }), /SECRET/);
   assert.throws(() => clusterFromEnv({ FABRIC_SFU_NODES: 'http://n1', FABRIC_SFU_NODE_SECRET: SECRET }), /origin/);
@@ -245,7 +245,7 @@ test('sfu cluster: separate node processes, a room spilling onto a second node',
     assert.equal(await ana.join(), null);
     assert.equal(await ben.join(), null);
     assert.notEqual(cluster.nodeOf(ana.addr), cluster.nodeOf(ben.addr), 'cap 1: the room spilled onto the second node');
-    await until(() => ana.got.get(`${ben.addr}/video`) > 5 && ben.got.get(`${ana.addr}/audio`) > 5, 20_000, 'media across nodes');
+    await until(() => ana.got.get(`${ben.addr}/video`) > 5 && ben.got.get(`${ana.addr}/audio`) > 5, 40_000, 'media across nodes');
     assert.deepEqual(new Set(ben.members), new Set([ana.addr, ben.addr]));
     assert.equal(cluster.stats().members, 2);
 

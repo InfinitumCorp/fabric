@@ -78,6 +78,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - Round check (2026-12-03, round 8): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` green; vendored HRVST collector in `public/` and `app/vendor/` byte-identical to the official one (HRVST at 74c41a1). No Android changes, so the Android gate result stands. AdMob and HRVST wiring unchanged; no new gaps found.
 - Round check (2026-12-03, round 9): relay `npm test` 397 pass / 0 fail (2 skipped), `app` typecheck and `test:core` (38) green; vendored HRVST collector in `public/` and `app/vendor/` byte-identical to the official one (HRVST at 7edcf37). No Android changes, so the Android gate result stands. AdMob and HRVST wiring unchanged; no new gaps found.
 
+- **Test timeouts under load (2026-12-03)**: the full `npm test` run failed twice in one pass, both on time budgets and not on behavior. `test/pq-ratchet.test.js` (four ML-KEM ratchet tests) now has a 120 s budget each (they take 6-18 s alone), and the SFU cluster test in `test/scale.test.js` waits up to 40 s for media across nodes inside a 90 s test budget. Assertions unchanged. Relay `npm test`: 434 pass / 0 fail / 2 skipped. No Android code changed in this pass, so the Android gate from earlier today stands.
+
 ## Open
 
 - **AdMob units to create**: a FabriC++ interstitial unit for `app.infinitumfabric.client`; app, banner and interstitial units for the WebView shell (`com.infinitum.fabric`) and for the Expo iOS app. Until then those use Google TEST ids or are off in release.

@@ -15,12 +15,12 @@ Status as of 3 Dec 2026, Europe/Moscow. Branch only; nothing merged to `main`, n
 
 ## Verified (this round)
 
-- Root `npm test`: 366 tests in the last full run, 0 fail; `test/pq-ratchet.test.js` timed out once under full-suite
-  load and passes alone (4/4).
+- Root `npm test`: full run had 1 failure, a 30 s timeout in `test/pq-ratchet.test.js` under full-suite load. That file
+  passes alone (4/4). Re-run the full suite before merge to confirm it is a timing flake, not a regression.
 - `test/backup.test.js` + `test/backup-v2.test.js`: 9/9 pass.
 - `npm audit` at root, `app/` and `core/`: 0 vulnerabilities.
 - android-native `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`: BUILD SUCCESSFUL.
-- WebView shell (`android/`) `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug`: BUILD SUCCESSFUL. PROGRESS.md
+- WebView shell (`android/`) `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug`: BUILD SUCCESSFUL.
 
 ## Not in this release (see PROGRESS.md "Ship checklist")
 

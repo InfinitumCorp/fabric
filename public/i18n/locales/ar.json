@@ -1351,5 +1351,13 @@
   "They stay in the group and can still read and react.": "سيبقى في المجموعة ويمكنه القراءة والتفاعل.",
   "Until I lift it": "حتى أرفع التقييد",
   "Restricted.": "تم التقييد.",
-  "They can post again.": "يمكنه النشر مجددًا."
+  "They can post again.": "يمكنه النشر مجددًا.",
+  "Delete account": "حذف الحساب",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "يحذف هذا الحساب وكل ما يحتفظ به المرحّل عنه: عنوانك وقائمة الأجهزة والرسائل المنتظرة والنسخة الاحتياطية وسجل الباقة وأرقام الهاتف والمجموعات والقنوات التي تملكها. سيتم تسجيل خروج جميع الأجهزة المسجّلة ومسحها. لا يمكن التراجع عن ذلك. إذا كانت لديك باقة مدفوعة فألغِها أولاً.",
+  "Type DELETE to confirm": "اكتب DELETE للتأكيد",
+  "Privacy policy": "سياسة الخصوصية",
+  "Type DELETE to confirm.": "اكتب DELETE للتأكيد.",
+  "Use your Cumulus://ID, Google or Apple account.": "استخدم Cumulus://ID أو حساب Google أو Apple.",
+  "Use your Cumulus://ID or Google account.": "استخدم Cumulus://ID أو حساب Google.",
+  "Use your Cumulus://ID or Apple account.": "استخدم Cumulus://ID أو حساب Apple."
 }

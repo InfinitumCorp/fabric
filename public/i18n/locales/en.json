@@ -1351,5 +1351,13 @@
   "They stay in the group and can still read and react.": "They stay in the group and can still read and react.",
   "Until I lift it": "Until I lift it",
   "Restricted.": "Restricted.",
-  "They can post again.": "They can post again."
+  "They can post again.": "They can post again.",
+  "Delete account": "Delete account",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.",
+  "Type DELETE to confirm": "Type DELETE to confirm",
+  "Privacy policy": "Privacy policy",
+  "Type DELETE to confirm.": "Type DELETE to confirm.",
+  "Use your Cumulus://ID, Google or Apple account.": "Use your Cumulus://ID, Google or Apple account.",
+  "Use your Cumulus://ID or Google account.": "Use your Cumulus://ID or Google account.",
+  "Use your Cumulus://ID or Apple account.": "Use your Cumulus://ID or Apple account."
 }

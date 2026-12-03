@@ -27,6 +27,14 @@
   "linked",
   "primary device",
   "linked device",
-  "typing…"
+  "typing…",
+  "Delete account",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.",
+  "Type DELETE to confirm",
+  "Privacy policy",
+  "Type DELETE to confirm.",
+  "Use your Cumulus://ID, Google or Apple account.",
+  "Use your Cumulus://ID or Google account.",
+  "Use your Cumulus://ID or Apple account."
  ]
 }

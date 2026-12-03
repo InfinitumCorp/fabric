@@ -1354,7 +1354,15 @@ export default {
   "They stay in the group and can still read and react.": "They stay in the group and can still read and react.",
   "Until I lift it": "Until I lift it",
   "Restricted.": "Restricted.",
-  "They can post again.": "They can post again."
+  "They can post again.": "They can post again.",
+  "Delete account": "Delete account",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.",
+  "Type DELETE to confirm": "Type DELETE to confirm",
+  "Privacy policy": "Privacy policy",
+  "Type DELETE to confirm.": "Type DELETE to confirm.",
+  "Use your Cumulus://ID, Google or Apple account.": "Use your Cumulus://ID, Google or Apple account.",
+  "Use your Cumulus://ID or Google account.": "Use your Cumulus://ID or Google account.",
+  "Use your Cumulus://ID or Apple account.": "Use your Cumulus://ID or Apple account."
  },
  "ar": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". يعمل على هذا الجهاز؛ لا تُرسَل المنشورات إلى أي مكان لترجمتها.",
@@ -2709,7 +2717,15 @@ export default {
   "They stay in the group and can still read and react.": "سيبقى في المجموعة ويمكنه القراءة والتفاعل.",
   "Until I lift it": "حتى أرفع التقييد",
   "Restricted.": "تم التقييد.",
-  "They can post again.": "يمكنه النشر مجددًا."
+  "They can post again.": "يمكنه النشر مجددًا.",
+  "Delete account": "حذف الحساب",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "يحذف هذا الحساب وكل ما يحتفظ به المرحّل عنه: عنوانك وقائمة الأجهزة والرسائل المنتظرة والنسخة الاحتياطية وسجل الباقة وأرقام الهاتف والمجموعات والقنوات التي تملكها. سيتم تسجيل خروج جميع الأجهزة المسجّلة ومسحها. لا يمكن التراجع عن ذلك. إذا كانت لديك باقة مدفوعة فألغِها أولاً.",
+  "Type DELETE to confirm": "اكتب DELETE للتأكيد",
+  "Privacy policy": "سياسة الخصوصية",
+  "Type DELETE to confirm.": "اكتب DELETE للتأكيد.",
+  "Use your Cumulus://ID, Google or Apple account.": "استخدم Cumulus://ID أو حساب Google أو Apple.",
+  "Use your Cumulus://ID or Google account.": "استخدم Cumulus://ID أو حساب Google.",
+  "Use your Cumulus://ID or Apple account.": "استخدم Cumulus://ID أو حساب Apple."
  },
  "de": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Das läuft auf diesem Gerät; Beiträge werden zum Übersetzen nirgendwohin gesendet.",
@@ -4064,7 +4080,15 @@ export default {
   "They stay in the group and can still read and react.": "Die Person bleibt in der Gruppe und kann weiterhin lesen und reagieren.",
   "Until I lift it": "Bis ich es aufhebe",
   "Restricted.": "Eingeschränkt.",
-  "They can post again.": "Die Person darf wieder posten."
+  "They can post again.": "Die Person darf wieder posten.",
+  "Delete account": "Konto löschen",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Löscht dieses Konto und alles, was das Relay dazu speichert: Ihre Adresse, die Geräteliste, wartende Nachrichten, die Sicherung, den Tarifeintrag, Telefonnummern sowie die Gruppen und Kanäle, die Ihnen gehören. Alle angemeldeten Geräte werden abgemeldet und gelöscht. Das kann nicht rückgängig gemacht werden. Bei einem bezahlten Tarif kündigen Sie ihn zuerst.",
+  "Type DELETE to confirm": "Zur Bestätigung DELETE eingeben",
+  "Privacy policy": "Datenschutzerklärung",
+  "Type DELETE to confirm.": "Zur Bestätigung DELETE eingeben.",
+  "Use your Cumulus://ID, Google or Apple account.": "Verwenden Sie Ihre Cumulus://ID, Ihr Google- oder Apple-Konto.",
+  "Use your Cumulus://ID or Google account.": "Verwenden Sie Ihre Cumulus://ID oder Ihr Google-Konto.",
+  "Use your Cumulus://ID or Apple account.": "Verwenden Sie Ihre Cumulus://ID oder Ihr Apple-Konto."
  },
  "es": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Se ejecuta en este dispositivo; las publicaciones nunca se envían a ningún lugar para traducirse.",
@@ -5419,7 +5443,15 @@ export default {
   "They stay in the group and can still read and react.": "Seguirá en el grupo y podrá leer y reaccionar.",
   "Until I lift it": "Hasta que lo quite",
   "Restricted.": "Restringido.",
-  "They can post again.": "Ya puede volver a publicar."
+  "They can post again.": "Ya puede volver a publicar.",
+  "Delete account": "Eliminar cuenta",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Elimina esta cuenta y todo lo que el relé guarda de ella: tu dirección, la lista de dispositivos, los mensajes en espera, la copia de seguridad, el registro del plan, los números de teléfono y los grupos y canales que posees. Todos los dispositivos con sesión iniciada cerrarán sesión y se borrarán. No se puede deshacer. Si tienes un plan de pago, cancélalo primero.",
+  "Type DELETE to confirm": "Escribe DELETE para confirmar",
+  "Privacy policy": "Política de privacidad",
+  "Type DELETE to confirm.": "Escribe DELETE para confirmar.",
+  "Use your Cumulus://ID, Google or Apple account.": "Usa tu Cumulus://ID, tu cuenta de Google o de Apple.",
+  "Use your Cumulus://ID or Google account.": "Usa tu Cumulus://ID o tu cuenta de Google.",
+  "Use your Cumulus://ID or Apple account.": "Usa tu Cumulus://ID o tu cuenta de Apple."
  },
  "fr": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Elle s’exécute sur cet appareil ; les publications ne sont jamais envoyées ailleurs pour être traduites.",
@@ -6774,7 +6806,15 @@ export default {
   "They stay in the group and can still read and react.": "Cette personne reste dans le groupe et peut toujours lire et réagir.",
   "Until I lift it": "Jusqu’à ce que je lève la restriction",
   "Restricted.": "Restreint.",
-  "They can post again.": "Cette personne peut de nouveau publier."
+  "They can post again.": "Cette personne peut de nouveau publier.",
+  "Delete account": "Supprimer le compte",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Supprime ce compte et tout ce que le relais conserve à son sujet : votre adresse, la liste des appareils, les messages en attente, la sauvegarde, l'enregistrement du forfait, les numéros de téléphone ainsi que les groupes et canaux que vous possédez. Tous les appareils connectés seront déconnectés et effacés. Cette action est irréversible. Si vous avez un forfait payant, annulez-le d'abord.",
+  "Type DELETE to confirm": "Saisissez DELETE pour confirmer",
+  "Privacy policy": "Politique de confidentialité",
+  "Type DELETE to confirm.": "Saisissez DELETE pour confirmer.",
+  "Use your Cumulus://ID, Google or Apple account.": "Utilisez votre Cumulus://ID, votre compte Google ou Apple.",
+  "Use your Cumulus://ID or Google account.": "Utilisez votre Cumulus://ID ou votre compte Google.",
+  "Use your Cumulus://ID or Apple account.": "Utilisez votre Cumulus://ID ou votre compte Apple."
  },
  "pt": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Ele roda neste dispositivo; as postagens nunca são enviadas a lugar nenhum para serem traduzidas.",
@@ -8129,7 +8169,15 @@ export default {
   "They stay in the group and can still read and react.": "A pessoa continua no grupo e ainda pode ler e reagir.",
   "Until I lift it": "Até eu remover",
   "Restricted.": "Restrito.",
-  "They can post again.": "A pessoa pode publicar de novo."
+  "They can post again.": "A pessoa pode publicar de novo.",
+  "Delete account": "Excluir conta",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Exclui esta conta e tudo o que o relé guarda sobre ela: seu endereço, a lista de dispositivos, as mensagens em espera, o backup, o registro do plano, os números de telefone e os grupos e canais que você possui. Todos os dispositivos conectados serão desconectados e apagados. Isso não pode ser desfeito. Se você tem um plano pago, cancele-o primeiro.",
+  "Type DELETE to confirm": "Digite DELETE para confirmar",
+  "Privacy policy": "Política de privacidade",
+  "Type DELETE to confirm.": "Digite DELETE para confirmar.",
+  "Use your Cumulus://ID, Google or Apple account.": "Use seu Cumulus://ID, sua conta Google ou Apple.",
+  "Use your Cumulus://ID or Google account.": "Use seu Cumulus://ID ou sua conta Google.",
+  "Use your Cumulus://ID or Apple account.": "Use seu Cumulus://ID ou sua conta Apple."
  },
  "ru": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Он работает на этом устройстве; публикации никуда не отправляются для перевода.",
@@ -9484,7 +9532,15 @@ export default {
   "They stay in the group and can still read and react.": "Участник останется в группе и сможет читать и ставить реакции.",
   "Until I lift it": "Пока я не сниму",
   "Restricted.": "Ограничено.",
-  "They can post again.": "Участник снова может писать."
+  "They can post again.": "Участник снова может писать.",
+  "Delete account": "Удалить аккаунт",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Удаляет этот аккаунт и всё, что реле хранит о нём: ваш адрес, список устройств, ожидающие сообщения, резервную копию, запись о тарифе, номера телефонов, а также группы и каналы, которыми вы владеете. Все устройства с этим входом выйдут из аккаунта и будут очищены. Это нельзя отменить. Если у вас платный тариф, сначала отмените его.",
+  "Type DELETE to confirm": "Введите DELETE для подтверждения",
+  "Privacy policy": "Политика конфиденциальности",
+  "Type DELETE to confirm.": "Введите DELETE для подтверждения.",
+  "Use your Cumulus://ID, Google or Apple account.": "Используйте ваш Cumulus://ID, аккаунт Google или Apple.",
+  "Use your Cumulus://ID or Google account.": "Используйте ваш Cumulus://ID или аккаунт Google.",
+  "Use your Cumulus://ID or Apple account.": "Используйте ваш Cumulus://ID или аккаунт Apple."
  },
  "uk": {
   ". It runs on this device; posts are never sent anywhere to be translated.": ". Працює на цьому пристрої; дописи нікуди не надсилаються для перекладу.",
@@ -10839,7 +10895,15 @@ export default {
   "They stay in the group and can still read and react.": "Учасник залишиться в групі й зможе читати та ставити реакції.",
   "Until I lift it": "Доки я не зніму",
   "Restricted.": "Обмежено.",
-  "They can post again.": "Учасник знову може писати."
+  "They can post again.": "Учасник знову може писати.",
+  "Delete account": "Видалити акаунт",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Видаляє цей акаунт і все, що реле зберігає про нього: вашу адресу, список пристроїв, повідомлення в очікуванні, резервну копію, запис про тариф, номери телефонів, а також групи й канали, якими ви володієте. Усі пристрої з цим входом вийдуть з акаунта й будуть очищені. Це не можна скасувати. Якщо у вас платний тариф, спершу скасуйте його.",
+  "Type DELETE to confirm": "Введіть DELETE для підтвердження",
+  "Privacy policy": "Політика конфіденційності",
+  "Type DELETE to confirm.": "Введіть DELETE для підтвердження.",
+  "Use your Cumulus://ID, Google or Apple account.": "Використайте ваш Cumulus://ID, акаунт Google або Apple.",
+  "Use your Cumulus://ID or Google account.": "Використайте ваш Cumulus://ID або акаунт Google.",
+  "Use your Cumulus://ID or Apple account.": "Використайте ваш Cumulus://ID або акаунт Apple."
  },
  "zh": {
   ". It runs on this device; posts are never sent anywhere to be translated.": "。它在本设备上运行；帖子绝不会被发送到任何地方进行翻译。",
@@ -12194,6 +12258,14 @@ export default {
   "They stay in the group and can still read and react.": "对方仍留在群组中，可以阅读和添加回应。",
   "Until I lift it": "直到我解除",
   "Restricted.": "已限制。",
-  "They can post again.": "对方可以再次发言。"
+  "They can post again.": "对方可以再次发言。",
+  "Delete account": "删除账户",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "删除此账户以及中继为其保存的一切：你的地址、设备列表、待收消息、备份、套餐记录、电话号码，以及你拥有的群组和频道。所有已登录的设备都会退出登录并被清除。此操作无法撤销。如果你有付费套餐，请先取消。",
+  "Type DELETE to confirm": "输入 DELETE 以确认",
+  "Privacy policy": "隐私政策",
+  "Type DELETE to confirm.": "输入 DELETE 以确认。",
+  "Use your Cumulus://ID, Google or Apple account.": "使用你的 Cumulus://ID、Google 或 Apple 账户。",
+  "Use your Cumulus://ID or Google account.": "使用你的 Cumulus://ID 或 Google 账户。",
+  "Use your Cumulus://ID or Apple account.": "使用你的 Cumulus://ID 或 Apple 账户。"
  }
 };

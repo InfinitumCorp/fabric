@@ -1351,5 +1351,13 @@
   "They stay in the group and can still read and react.": "Учасник залишиться в групі й зможе читати та ставити реакції.",
   "Until I lift it": "Доки я не зніму",
   "Restricted.": "Обмежено.",
-  "They can post again.": "Учасник знову може писати."
+  "They can post again.": "Учасник знову може писати.",
+  "Delete account": "Видалити акаунт",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Видаляє цей акаунт і все, що реле зберігає про нього: вашу адресу, список пристроїв, повідомлення в очікуванні, резервну копію, запис про тариф, номери телефонів, а також групи й канали, якими ви володієте. Усі пристрої з цим входом вийдуть з акаунта й будуть очищені. Це не можна скасувати. Якщо у вас платний тариф, спершу скасуйте його.",
+  "Type DELETE to confirm": "Введіть DELETE для підтвердження",
+  "Privacy policy": "Політика конфіденційності",
+  "Type DELETE to confirm.": "Введіть DELETE для підтвердження.",
+  "Use your Cumulus://ID, Google or Apple account.": "Використайте ваш Cumulus://ID, акаунт Google або Apple.",
+  "Use your Cumulus://ID or Google account.": "Використайте ваш Cumulus://ID або акаунт Google.",
+  "Use your Cumulus://ID or Apple account.": "Використайте ваш Cumulus://ID або акаунт Apple."
 }

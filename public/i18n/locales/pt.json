@@ -1351,5 +1351,13 @@
   "They stay in the group and can still read and react.": "A pessoa continua no grupo e ainda pode ler e reagir.",
   "Until I lift it": "Até eu remover",
   "Restricted.": "Restrito.",
-  "They can post again.": "A pessoa pode publicar de novo."
+  "They can post again.": "A pessoa pode publicar de novo.",
+  "Delete account": "Excluir conta",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "Exclui esta conta e tudo o que o relé guarda sobre ela: seu endereço, a lista de dispositivos, as mensagens em espera, o backup, o registro do plano, os números de telefone e os grupos e canais que você possui. Todos os dispositivos conectados serão desconectados e apagados. Isso não pode ser desfeito. Se você tem um plano pago, cancele-o primeiro.",
+  "Type DELETE to confirm": "Digite DELETE para confirmar",
+  "Privacy policy": "Política de privacidade",
+  "Type DELETE to confirm.": "Digite DELETE para confirmar.",
+  "Use your Cumulus://ID, Google or Apple account.": "Use seu Cumulus://ID, sua conta Google ou Apple.",
+  "Use your Cumulus://ID or Google account.": "Use seu Cumulus://ID ou sua conta Google.",
+  "Use your Cumulus://ID or Apple account.": "Use seu Cumulus://ID ou sua conta Apple."
 }

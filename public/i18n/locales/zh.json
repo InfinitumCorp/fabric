@@ -1351,5 +1351,13 @@
   "They stay in the group and can still read and react.": "对方仍留在群组中，可以阅读和添加回应。",
   "Until I lift it": "直到我解除",
   "Restricted.": "已限制。",
-  "They can post again.": "对方可以再次发言。"
+  "They can post again.": "对方可以再次发言。",
+  "Delete account": "删除账户",
+  "Deletes this account and everything the relay keeps for it: your address, device list, waiting messages, backup, plan record, phone numbers and the groups and channels you own. Every signed-in device is signed out and wiped. This cannot be undone. If you have a paid plan, cancel it first.": "删除此账户以及中继为其保存的一切：你的地址、设备列表、待收消息、备份、套餐记录、电话号码，以及你拥有的群组和频道。所有已登录的设备都会退出登录并被清除。此操作无法撤销。如果你有付费套餐，请先取消。",
+  "Type DELETE to confirm": "输入 DELETE 以确认",
+  "Privacy policy": "隐私政策",
+  "Type DELETE to confirm.": "输入 DELETE 以确认。",
+  "Use your Cumulus://ID, Google or Apple account.": "使用你的 Cumulus://ID、Google 或 Apple 账户。",
+  "Use your Cumulus://ID or Google account.": "使用你的 Cumulus://ID 或 Google 账户。",
+  "Use your Cumulus://ID or Apple account.": "使用你的 Cumulus://ID 或 Apple 账户。"
 }

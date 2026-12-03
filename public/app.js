@@ -3264,7 +3264,7 @@ function renderCidOnboard() {
   // Google and Apple sign-in live inside Cumulus://ID; name only what it offers
   const social = cidCfg.social.map((p) => (p === 'google' ? 'Google' : 'Apple'));
   for (const id of ['cid-register-social', 'cid-restore-social']) {
-    $(id).textContent = social.length ? `Use your Cumulus://ID, ${social.join(' or ')} account. Google and Apple sign-in happen inside Cumulus://ID.` : '';
+    $(id).textContent = social.length === 2 ? 'Use your Cumulus://ID, Google or Apple account.' : social[0] === 'Google' ? 'Use your Cumulus://ID or Google account.' : social[0] === 'Apple' ? 'Use your Cumulus://ID or Apple account.' : '';
     $(id).classList.toggle('hidden', !social.length);
   }
   $('cid-restore-box').classList.toggle('hidden', !cidCfg.enabled);

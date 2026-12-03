@@ -125,3 +125,20 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - **fabric-enc-v2 in the browser and the local vault (2026-12-03, 12-hour session)**: `shared/cascade-web.js` (WebCrypto AES-256-GCM plus ChaCha20-Poly1305 from `@noble/ciphers`, served by the relay under `/vendor/noble/ciphers/`) reads and writes the same envelope as `shared/cascade.js`; `test/cascade-web.test.js` proves both directions. **The local vault's state is now fabric-enc-v2**: a random 64-byte state master is stored under the non-extractable storage key (`stateMaster`), and the state blob is sealed under it. Vaults from before are AES-GCM blobs and migrate on the next unlock in one atomic write. **Trade-off:** the 512-bit master is raw bytes in page memory while the vault is unlocked (WebCrypto cannot hold ChaCha20 keys non-extractably); it is zeroed on lock. Identity keys are unchanged (still non-extractable). Tests in `test/vault.test.js`: format on disk, legacy migration, master from another vault refused, tampering, fresh nonces.
 - **Hybrid key agreement primitive (`shared/hybrid-kem.js`, not yet in the message path)**: ephemeral X448 plus ML-KEM-1024 encapsulation; the two shared secrets are combined with HKDF-SHA-512 (salt = SHA-512 of the transcript, info = label and context) into a 512-bit message key, which seals content with the cascade. Ed448 sign and verify for senders. Tests in `test/hybrid-kem.test.js`: round trip, server copy is ciphertext, wrong recipient refused, bit flips, context binding, fresh keys, malformed input, signatures. **Still open for FabriC++ to FabriC++:** wiring this into `shared/ratchet.js` and `shared/sealed.js` (needs a protocol version gate so older clients keep working), a double-ratchet for chats, per-group sender keys re-keyed on membership changes, the safety-number screen, and the key directory on Cumulus ID. Those are protocol changes and need William's decision on the version gate before they ship.
 - Checks (2026-12-03): relay `npm test` 426 pass / 0 fail (2 skipped); vault, cascade and hybrid-kem suites pass; `android` (shell) and `android-native` `assembleDebug`, `testDebugUnitTest`, `lintDebug` BUILD SUCCESSFUL; shell debug APK installed on TECNO KM4 (`com.infinitum.fabric.debug`), launched, running, 0 `FATAL EXCEPTION`.
+
+## Ship checklist (2026-12-03, 12-hour session)
+
+Done and verified in this branch:
+- [x] Cognito removed from shipped source (only tests name it); sign-in is Cumulus ID with Google/Apple inside it.
+- [x] In-app account deletion (relay `delete_account`, web client and native apps link the public page).
+- [x] Privacy manifest (Expo app), `docs/play-data-safety.md`, targetSdk 35+ (shell is 36).
+- [x] Relay `npm test` 426 pass / 0 fail; Android shell and android-native `assembleDebug`, `testDebugUnitTest`, `lintDebug` pass; shell debug APK launches on the test phone with no fatal exceptions.
+- [x] fabric-enc-v2 at rest: backups (FBK2) and the local vault state; browser build of the format.
+- [x] Hybrid X448 + ML-KEM-1024 key agreement and Ed448 signatures, tested as modules.
+
+Not done (needs a decision or a credential from William; see `_WILLIAM-6H-QUEUE.md`):
+- [ ] HRVST consent gate (STORE-LAUNCH-RULES section 5).
+- [ ] E2E in the message path: hybrid KEM in the ratchet (protocol version gate), group sender keys, key directory on Cumulus ID.
+- [ ] Cumulus ID `provider=google|apple` hint and account-deletion endpoint (infinitum-nexus, not in this repo); Apple enablement on the live ID server.
+- [ ] Production AdMob ids, Android release signing, Apple signing.
+- [ ] Attachments are sealed only through the vault state (no separate attachment store yet to migrate).

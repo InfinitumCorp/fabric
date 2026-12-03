@@ -4,6 +4,8 @@ Status as of 3 Dec 2026, Europe/Moscow. Branch only; nothing merged to `main`, n
 
 ## Changed in this round
 
+- **Group sender-key distribution** (`shared/sender-distribution.js`): each member's chain key is sealed per recipient with the hybrid X448 + ML-KEM-1024 packet (`e2e512`), bound to group and epoch. Tests: `test/sender-distribution.test.js` (8/8). Not yet used by the live group path.
+
 - **Backups are sealed with fabric-enc-v2 (`FBK2`).** A 64-byte `FABRIC_BACKUP_KEY` seals the Supabase snapshot
   with the AES-256-GCM + ChaCha20-Poly1305 cascade and HKDF-SHA-512 sub-keys (`shared/enc512.js`). It is 512-bit
   key material; there is no AES-512. Legacy `FBK1` snapshots still restore; `FABRIC_BACKUP_LEGACY_KEY` migrates them.

@@ -404,3 +404,10 @@ pm run typecheck\: passes.
 - **AdMob:** android-native uses the in-repo units (release IDs in `android-native/app/build.gradle.kts`; debug builds use Google TEST IDs). The WebView shell uses Google TEST IDs unless `FABRIC_ADMOB_*` / `-PfabricAdmob*` is set. No new IDs were invented.
 - **HRVST:** `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are still unset; no host is invented; collection stays idle. The collector is vendored in `android-native/app/src/main/assets/hrvst-usage.js`, `app/vendor/hrvst-usage.js` and `public/hrvst-usage.js`.
 - **No code changed this round.** Open items are unchanged and listed under Round 23 and Round 31 above, including the store-rule 5 HRVST consent decision and the Cumulus ID `provider=google|apple` hint (infinitum-nexus, outside this repo).
+
+## Round 33, 3 Dec 2026 (12-hour window gate, no source changes)
+
+- **Gate (all green on this head):** root `npm test`: 387 tests, 385 pass, 0 fail, 2 skipped. Expo `app`: `npm run typecheck` exit 0; `npm run test:core` 49 pass, 0 fail. android-native `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL.
+- **HRVST:** the Android client hooks `track()` in `FabricViewModel.kt` (app open, tab open, errors). `FABRIC_HRVST_URL` stays unset, so collection is idle; no host is invented.
+- **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
+- **Still open (needs William or a larger pass):** HRVST consent gate decision (store rule 5); production AdMob IDs; Cumulus ID `provider=google|apple` hint (infinitum-nexus); the web vault (`shared/vault.js`) stays AES-GCM because WebCrypto cannot use ChaCha20 on a non-extractable key, so moving it to the cascade needs a design decision; double ratchet still on SHA-256 (version gate needed); `e2e512` and sender keys in the live group path; X448 + ML-KEM-1024 on Android and iOS; `NSPrivacyTracking`.

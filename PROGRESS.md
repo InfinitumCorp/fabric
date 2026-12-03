@@ -342,3 +342,9 @@ pm run typecheck\: passes.
 - **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
 - **Stub scan:** no TODO or placeholder screens in shipped app code. `app/src/FirmSuite.tsx` shows "COMING SOON" only as the designed early-access state of the FIRM card (the link still opens), not a dead end.
 - **Not done this round (unchanged, each needs its own scoped pass or a decision):** fabric-enc-v2 for the local message DB, attachments and local backups; `e2e512` in the live message path with a version gate; group sender keys; X448 + ML-KEM-1024 on Android and iOS; Cumulus ID `provider=google|apple` hint (infinitum-nexus, outside this repo); HRVST consent gate decision (store rule 5); Amplitude for FabriC++ (queued for William); production AdMob IDs; `NSPrivacyTracking`.
+
+## Round 27, 3 Dec 2026 (group sender keys, fabric-sender-512-v1)
+
+- **Group sender keys (`shared/sender-keys.js`)**: each member's chain starts from a random 64-byte key and advances by HKDF-SHA-512 (message key per index, next chain key). Each message is sealed with the fabric-enc-v2 cascade (`shared/enc512.js`) under that message key. A membership change starts a new epoch with fresh chain keys, so a removed member cannot read later messages. Out-of-order delivery is allowed up to 1000 skipped messages. Tests: `test/sender-keys.test.js` (7/7).
+- **Not wired yet**: distribution of chain keys (sealed per recipient with `e2e512`) and the group UI/storage path are still to do. The live group path does not use this module.
+- **Gate**: root `npm test` 379 tests, 376 pass, 1 fail, 2 skipped. The one failure is `sfu: every member receives every other member` (33 s, load-timeout flake, already noted in earlier rounds); it passes alone (`test/sfu.test.js`, 5/5). No Android source changed this round, so the Android gate was not re-run.

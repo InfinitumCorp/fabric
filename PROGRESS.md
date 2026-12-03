@@ -241,3 +241,12 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
   - Production AdMob app and ad unit IDs for FabriC++ on the Expo and shell targets. Android-native keeps its in-repo units.
   - Cumulus ID account deletion endpoint (issuer side, infinitum-nexus). The public page and in-app flows only sign out and open the page.
   - Google Play Console account location and the data safety form submission.
+
+## Round 18, 3 Dec 2026 (Android gate, store-rule and HRVST check)
+
+- **Gate (all green, this round):** android-native `testDebugUnitTest assembleDebug lintDebug` and shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` both BUILD SUCCESSFUL (Gradle exit 0). Root `npm test`: 346 tests, 344 pass, 0 fail, 2 skipped. `app` `test:core`: 45 pass, 0 fail. `app` `typecheck` (`tsc --noEmit`) clean.
+- **On-device smoke test, TECNO KM4 (14840705AJ005129):** `app-debug.apk` (`app.infinitumfabric.client.debug`) and `shell-debug.apk` (`com.infinitum.fabric.debug`) installed with `install -r`, launched, both processes alive after 12 s, `FATAL EXCEPTION` count 0 in logcat. Release applicationIds unchanged; no user app was uninstalled and no account was touched.
+- **Cognito (store rule 0):** still no Cognito sign-in path, provider, `COGNITO_*` setting or dependency in tracked source (guard test `app/src/core/no-cognito.test.ts` and rejected-token test `app/src/core/cid.test.ts` only).
+- **HRVST:** collection stays idle. `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` are unset; no host is invented. Consent gate is still not added (STORE-LAUNCH-RULES §5 decision pending from William). Notes for store review: the HRVST collector runs on every launch once a Cumulus ID token is present, with no opt-in. Builds that would need a consent gate before store submission: android-native (`HrvstShare.kt`), the WebView shell (`public/hrvst-boot.js`), and the Expo app (`app/src/core/hrvst.ts`).
+- **AdMob:** unchanged this round. Expo uses Google TEST units (`app/src/core/ads.ts`, `app/app.json`). android-native uses its in-repo release units, and the WebView shell uses TEST units unless `FABRIC_ADMOB_*` is set.
+- **Still open, outside this repo or needing William:** Cumulus ID `provider=google|apple` hint (infinitum-nexus `packages/cid`) before direct Google/Apple buttons; ID server redeploy and Apple credentials (William's OK); production AdMob IDs for the Expo and shell targets; ATT for iOS; `ITSAppUsesNonExemptEncryption` decision for the iOS/macOS app; Play Console data-safety submission.

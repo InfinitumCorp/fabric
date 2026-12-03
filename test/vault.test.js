@@ -105,9 +105,69 @@ test('tampered or swapped blobs do not open', async () => {
   backend.map.set('identity', original);
 
   const st = structuredClone(backend.map.get('state'));
-  const ct = Buffer.from(st.ct, 'base64'); ct[5] ^= 1;
-  backend.map.set('state', { ...st, ct: ct.toString('base64') });
+  const body = Buffer.from(st.env.slice(st.env.indexOf('.') + 1), 'base64url');
+  body[body.length >> 1] ^= 1; // one bit inside the sealed state
+  backend.map.set('state', { ...st, env: st.env.slice(0, st.env.indexOf('.') + 1) + body.toString('base64url') });
   await assert.rejects(new Vault(backend, FAST).unlock());
+});
+
+const LEGACY_STATE = 'FABRIC/vault/v1/state';
+/** Rewrite the stored state as the pre-fabric-enc-v2 AES-GCM blob that older vaults hold. */
+async function asLegacy(backend, vault, state) {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = await globalThis.crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(LEGACY_STATE) },
+    vault.sk, new TextEncoder().encode(JSON.stringify(state)),
+  );
+  backend.map.set('state', { iv: Buffer.from(iv).toString('base64'), ct: Buffer.from(ct).toString('base64') });
+  backend.map.delete('stateMaster');
+}
+
+test('state is fabric-enc-v2 on disk and the 512-bit master is wrapped under the storage key', async () => {
+  const backend = memoryBackend();
+  await new Vault(backend, FAST).create({ identity: await generateUserIdentity(), state: STATE });
+  const rec = backend.map.get('state');
+  assert.equal(rec.f, 'fabric-enc-v2');
+  assert.ok(rec.env.startsWith('fabric-enc-v2.'));
+  assert.ok(backend.map.get('stateMaster').ct, 'master is stored as a sealed blob');
+  assert.ok(!dump(backend).includes('0600'), 'no plaintext in the store');
+});
+
+test('a legacy AES-GCM state migrates to fabric-enc-v2 on unlock and keeps its data', async () => {
+  const backend = memoryBackend();
+  const v = new Vault(backend, FAST);
+  await v.create({ identity: await generateUserIdentity(), state: STATE });
+  await asLegacy(backend, v, STATE);
+  assert.equal(backend.map.get('state').f, undefined);
+
+  const opened = await new Vault(backend, FAST).unlock();
+  assert.deepEqual(opened.state, STATE);
+  assert.equal(backend.map.get('state').f, 'fabric-enc-v2', 'rewritten in the new format');
+  assert.ok(backend.map.get('stateMaster'), 'a master now exists');
+  assert.deepEqual((await new Vault(backend, FAST).unlock()).state, STATE, 'and it opens again');
+});
+
+test('a state master from another vault does not open this one', async () => {
+  const a = memoryBackend();
+  const b = memoryBackend();
+  await new Vault(a, FAST).create({ identity: await generateUserIdentity(), state: { who: 'a' } });
+  await new Vault(b, FAST).create({ identity: await generateUserIdentity(), state: { who: 'b' } });
+  a.map.set('stateMaster', b.map.get('stateMaster'));
+  await assert.rejects(new Vault(a, FAST).unlock());
+});
+
+test('every save seals the state under fresh cascade nonces', async () => {
+  const backend = memoryBackend();
+  const v = new Vault(backend, FAST);
+  await v.create({ identity: await generateUserIdentity(), state: { n: 0 } });
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) {
+    await v.save({ n: 0 }); // identical plaintext each time
+    const body = JSON.parse(Buffer.from(backend.map.get('state').env.split('.')[1], 'base64url').toString('utf8'));
+    seen.add(body.n1);
+    seen.add(body.n2);
+  }
+  assert.equal(seen.size, 80);
 });
 
 test('saves are serialized, coalesced, and only resolve once the newest is written', async () => {

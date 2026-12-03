@@ -7,13 +7,16 @@
 //   identity      long-term DH + signing private keys, encrypted under the storage key and
 //                 unwrapped straight into non-extractable CryptoKeys. Page script can use
 //                 them but can never read them out.
-//   state         contacts, history, ratchet sessions and prekeys as one AES-GCM blob.
+//   state         contacts, history, ratchet sessions and prekeys as one fabric-enc-v2 blob
+//                 (AES-256-GCM + ChaCha20-Poly1305, 512-bit master wrapped under the storage key).
+//                 Vaults written before that are AES-GCM blobs, re-sealed on the next unlock.
 //
 // Every ciphertext carries a purpose label as AAD, so blobs cannot be swapped for one another.
 // The backend is a tiny key-value interface (IndexedDB in the browser, memory in tests):
 //   get(key) -> value | null      putMany({key: value | null}) -> atomic write (null deletes)
 
 import { b64, unb64, ECDH, ECDSA, publicOnly } from './crypto.js';
+import { FORMAT as CASCADE_FORMAT, sealCascadeWeb, openCascadeWeb } from './cascade-web.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -27,10 +30,17 @@ const SK_USAGES = ['encrypt', 'decrypt', 'unwrapKey'];
 const LABEL = {
   sk: 'FABRIC/vault/v1/storage-key',
   state: 'FABRIC/vault/v1/state',
+  stateMaster: 'FABRIC/vault/v2/state-master',
   dh: 'FABRIC/vault/v1/identity/dh',
   sig: 'FABRIC/vault/v1/identity/sig',
   account: 'FABRIC/vault/v1/identity/account',
 };
+// The state is sealed with fabric-enc-v2 (AES-256-GCM, then ChaCha20-Poly1305, 512-bit master,
+// HKDF-SHA-512 sub-keys; shared/cascade-web.js). The 64-byte master is itself stored under the
+// non-extractable storage key, so it is never on disk in the clear. There is no "AES-512".
+const STATE_MASTER_BYTES = 64;
+const STATE_PURPOSE = 'vault';
+const STATE_CONTEXT = 'state';
 const PARTS = {
   dh: { alg: ECDH, usages: ['deriveBits'] },
   sig: { alg: ECDSA, usages: ['sign'] },
@@ -79,8 +89,36 @@ export class Vault {
     this.backend = backend;
     this.iterations = iterations;
     this.sk = null;
+    this.stateMaster = null; // 64-byte fabric-enc-v2 master, held only while unlocked
     this.queue = Promise.resolve();
     this.saveSeq = 0;
+  }
+
+  /** Seal the state snapshot (JSON bytes) as a fabric-enc-v2 record under the state master. */
+  async sealState(master, bytes) {
+    return { f: CASCADE_FORMAT, env: await sealCascadeWeb(master, STATE_PURPOSE, STATE_CONTEXT, bytes) };
+  }
+
+  /** Read the stored state. Returns the JSON bytes and whether it is still in the legacy format. */
+  async openState(sk, master, record) {
+    if (record && record.f === CASCADE_FORMAT) {
+      if (!master) throw new VaultError('corrupt', 'State master is missing.');
+      return { bytes: await openCascadeWeb(master, STATE_PURPOSE, STATE_CONTEXT, record.env), legacy: false };
+    }
+    return { bytes: await unseal(sk, LABEL.state, record), legacy: true };
+  }
+
+  /** The state master is stored under the storage key; null when this vault predates it. */
+  async loadStateMaster(sk) {
+    const box = await this.backend.get('stateMaster');
+    if (!box) return null;
+    const master = await unseal(sk, LABEL.stateMaster, box);
+    if (master.length !== STATE_MASTER_BYTES) throw new VaultError('corrupt', 'State master has the wrong size.');
+    return master;
+  }
+
+  static zero(bytes) {
+    if (bytes) bytes.fill(0);
   }
 
   meta() { return this.backend.get('meta'); }
@@ -180,23 +218,39 @@ export class Vault {
     return this.serial(async () => {
       if (await this.exists()) throw new VaultError('exists', 'A vault already exists on this device.');
       const { sk, records } = await this.newStorageKey(passphrase);
+      const master = rand(STATE_MASTER_BYTES);
       records.identity = await this.wrapIdentity(sk, identity);
-      records.state = await seal(sk, LABEL.state, enc.encode(JSON.stringify(state)));
+      records.stateMaster = await seal(sk, LABEL.stateMaster, master);
+      records.state = await this.sealState(master, enc.encode(JSON.stringify(state)));
       await this.backend.putMany(records);
       this.sk = sk;
+      this.stateMaster = master;
       return this.unwrapIdentity(sk, records.identity);
     });
   }
 
-  /** Returns { identity (non-extractable CryptoKeys), state }. */
+  /**
+   * Returns { identity (non-extractable CryptoKeys), state }. A vault saved before fabric-enc-v2
+   * is migrated here: its state is re-sealed in the new format in the same atomic write.
+   */
   unlock(passphrase = null) {
     return this.serial(async () => {
       const meta = await this.meta();
       if (!meta) throw new VaultError('missing', 'No vault on this device.');
       const sk = await this.unwrapStorageKey(meta, passphrase);
       const identity = await this.unwrapIdentity(sk, await this.backend.get('identity'));
-      const state = JSON.parse(dec.decode(await unseal(sk, LABEL.state, await this.backend.get('state'))));
+      let master = await this.loadStateMaster(sk);
+      const { bytes, legacy } = await this.openState(sk, master, await this.backend.get('state'));
+      const state = JSON.parse(dec.decode(bytes));
+      if (legacy) {
+        master = master ?? rand(STATE_MASTER_BYTES);
+        await this.backend.putMany({
+          stateMaster: await seal(sk, LABEL.stateMaster, master),
+          state: await this.sealState(master, bytes),
+        });
+      }
       this.sk = sk;
+      this.stateMaster = master;
       return { identity, state };
     });
   }
@@ -211,7 +265,7 @@ export class Vault {
     const run = this.serial(async () => {
       if (seq !== this.saveSeq) return; // superseded; the newer save writes a newer snapshot
       if (!this.sk) throw new VaultError('locked', 'Vault is locked.');
-      await this.backend.putMany({ state: await seal(this.sk, LABEL.state, enc.encode(snapshot)) });
+      await this.backend.putMany({ state: await this.sealState(this.stateMaster, enc.encode(snapshot)) });
     });
     this.newestSave = run;
     // a superseded save resolves only when the snapshot that replaced it is on disk
@@ -225,12 +279,15 @@ export class Vault {
       const meta = await this.meta();
       if (meta.mode === 'passphrase') await this.unwrapStorageKey(meta, currentPassphrase); // proves knowledge
       const jwks = await this.readIdentityJwks(this.sk, await this.backend.get('identity'));
-      const state = await unseal(this.sk, LABEL.state, await this.backend.get('state'));
+      const { bytes } = await this.openState(this.sk, this.stateMaster, await this.backend.get('state'));
+      const master = this.stateMaster ?? rand(STATE_MASTER_BYTES);
       const { sk, records } = await this.newStorageKey(newPassphrase);
       records.identity = await this.wrapIdentity(sk, jwks);
-      records.state = await seal(sk, LABEL.state, state);
+      records.stateMaster = await seal(sk, LABEL.stateMaster, master);
+      records.state = await this.sealState(master, bytes);
       await this.backend.putMany(records); // one atomic write: never half old, half new
       this.sk = sk;
+      this.stateMaster = master;
     });
   }
 
@@ -262,13 +319,17 @@ export class Vault {
   }
 
   lock() {
+    Vault.zero(this.stateMaster);
+    this.stateMaster = null;
     this.sk = null;
   }
 
   /** Remove everything this vault stored. */
   destroy() {
     return this.serial(async () => {
-      await this.backend.putMany({ meta: null, deviceKey: null, identity: null, state: null });
+      await this.backend.putMany({ meta: null, deviceKey: null, identity: null, state: null, stateMaster: null });
+      Vault.zero(this.stateMaster);
+      this.stateMaster = null;
       this.sk = null;
     });
   }

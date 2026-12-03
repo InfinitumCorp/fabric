@@ -217,3 +217,11 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - **Sign-in copy** on the Expo sign-in screen names Google and Apple inside Cumulus ID. No direct Google/Apple buttons until the authorize `provider=` hint exists (Cumulus ID server work in infinitum-nexus, not in this repo).
 - Gate: `app` typecheck and `test:core` (43 pass); android-native `testDebugUnitTest assembleDebug lintDebug` green; shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` green; root `npm test` green.
 - Open for William: Apple Sign-in on the Cumulus ID server (APPLE_* secrets, deploy OK), HRVST consent gate decision, production AdMob IDs, iOS bundle ID and signing (Apple team WBD4HHG5RP) before an iOS build.
+
+## Round 16, 3 Dec 2026 (Cognito removal guard, Android gate)
+
+- **Cognito guard test**: `app/src/core/no-cognito.test.ts` fails if any non-test app source mentions Cognito, and checks that the sign-in screen offers Cumulus ID and "Create a Cumulus ID" only. The repo itself already had no Cognito sign-in path, provider, `COGNITO_*` setting or dependency.
+- Gate: `app` `test:core` 45 pass, typecheck clean. android `:shell:assembleDebug :shell:testDebugUnitTest` green. android-native `assembleDebug testDebugUnitTest` green (lint not re-run this round).
+- On-device smoke test, TECNO KM4 (14840705AJ005129): `com.infinitum.fabric.debug` and `app.infinitumfabric.client.debug` installed with `install -r`, launched, both processes alive, zero `FATAL EXCEPTION` in logcat. Release applicationIds unchanged.
+- HRVST: `FABRIC_HRVST_URL` / `EXPO_PUBLIC_HRVST_URL` still unset (no host invented), so collection stays idle.
+- Store-launch gaps still open: direct Google/Apple buttons (waiting on `provider=` in Cumulus ID authorize), in-app delete for the Android native client (verify), ATT for iOS, HRVST consent gate decision for store review (William).

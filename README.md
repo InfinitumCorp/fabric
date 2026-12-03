@@ -275,6 +275,7 @@ Built-in tasks never leave the relay host. Scalvs keeps the last few turns of a 
 | `FABRIC_SCALVS=0` | Don't run Scalvs. The handle stays reserved. |
 | `FABRIC_SCALVS_STATE` | Where Scalvs keeps its keys, ratchet state and pending reminders (default: `scalvs.json` next to `FABRIC_DB`). **Secret**, like the database: whoever holds it can read what people send Scalvs. |
 | `FABRIC_SCALVS_AI_KEY` | Anthropic API key: AI tasks go to Claude instead of the open model (falls back to `ANTHROPIC_API_KEY`). |
+| `GEMINI_API_KEY` | Google AI Studio key (free tier; also `GOOGLE_API_KEY`). When set, Scalvs AI tasks try Google Gemini **first**; Claude or the open model stay as the fallback. See "Google free AI models" below. |
 | `FABRIC_SCALVS_AI=0` | Don't use Claude even with a key set. |
 | `FABRIC_SCALVS_LOCAL=0` | No open model either: without a key, Scalvs runs built-in tasks only. |
 | `FABRIC_MODEL_DIR`, `FABRIC_MODEL_SOURCE` | Where the open model is cached and fetched from (shared with on-device AI). |
@@ -282,6 +283,23 @@ Built-in tasks never leave the relay host. Scalvs keeps the last few turns of a 
 | `FABRIC_SCALVS_AI_DAILY` | AI tasks per account per day, either route (default 50). |
 
 Each account gets 20 tasks per 10 minutes. `GET /api/scalvs` says whether Scalvs and AI tasks are on.
+
+### Google free AI models (Gemini free tier, Google first)
+
+With `GEMINI_API_KEY` set (an AI Studio key on the theinfinitumcorp@gmail.com project; never Vertex, never paid), Scalvs
+AI tasks go to Google first through the OpenAI-compatible endpoint (`server/google-ai.js`). The model is never
+hard-coded: the model list is fetched and cached about 6 hours, chat models are ranked newest first (best: Pro, Flash,
+Gemma; fast: Flash-Lite, Flash, Gemma, stable over preview), and a model that answers 429, 403, 404, 5xx or times out
+is cooled down (Retry-After honoured) while the next one is tried. If every Google model fails, the request falls
+through to the existing route (Claude or the open model). Pin models with `GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL`;
+`GEMINI_MODELS_JSON` is a fallback list if the list call fails (default `gemini-flash-latest`, `gemini-flash-lite-latest`).
+
+- Only the relay holds the key; apps and desktop clients never see it.
+- The Gemini API does not serve Russia. A "User location is not supported" answer fails over and rests Google for an
+  hour; nothing routes around the block, so Russian mirrors simply use the other routes.
+- Free-tier quota is per Google project and shared by every Infinitum product. Google may use free-tier prompts to
+  improve its products. Only messages sent to +scalvs.veil as AI tasks are sent; end-to-end-encrypted chats, keys and
+  on-device AI never reach any model.
 
 ## Bots and the Bot API
 
@@ -642,7 +660,8 @@ shared/burner.js     burner number record (shared with ÆTHER), bundle sizes, ro
 server/models.js     model file pass-through: allowlist, disk cache, ranges
 server/scalvs.js     Scalvs: SCALVS.ai as the contact +scalvs.veil (its own device, keys and ratchet sessions)
 server/scalvs-tasks.js  Scalvs built-in tasks (calc, time, reminders, ...) and the AI hand-off
-server/scalvs-ai.js  Scalvs AI tasks through the Anthropic API
+server/scalvs-ai.js  Scalvs AI tasks through the Anthropic API (and Google-first wrapper)
+server/google-ai.js  Gemini free-tier provider: model ranking, failover, geo-block handling
 server/scalvs-local.js  Scalvs AI tasks on an open model on the relay host (resumable model download)
 public/idb.js        IndexedDB backend for the vault
 public/calls.js      call engine (1:1, group mesh, SFU) and call screen

@@ -6,6 +6,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { AI_NOTE } from './scalvs-tasks.js';
+import { GOOGLE_NOTE } from './google-ai.js';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 const HISTORY_TURNS = 8;         // user+assistant pairs remembered per chat
@@ -88,4 +89,52 @@ export function createAi({ apiKey, model = DEFAULT_MODEL, dailyPerUser = 50, cli
   }
 
   return { ask, forget: (handle) => chats.delete(handle), model, note: AI_NOTE };
+}
+
+/**
+ * Google first, then the existing route. `google` is createGoogleAi(); `fallback` is any
+ * { ask(handle, text), note?, model?, warm? } or null. A Google failover (quota, geo-block, outage)
+ * falls through to `fallback`; with no fallback the person gets a "busy" message.
+ */
+export function withGoogleFirst({ google, fallback = null, dailyPerUser = 50, now = Date.now, log = console.log }) {
+  if (!google) return fallback;
+  const chats = new Map(); // handle -> { at, messages }
+  const used = new Map();
+  const SYS = { role: 'system', content: SYSTEM };
+  function quota(handle) {
+    const day = new Date(now()).toISOString().slice(0, 10);
+    const u = used.get(handle);
+    if (!u || u.day !== day) { used.set(handle, { day, n: 1 }); return true; }
+    if (u.n >= dailyPerUser) return false;
+    u.n++;
+    return true;
+  }
+  async function ask(handle, text) {
+    let chat = chats.get(handle);
+    if (!chat || now() - chat.at > HISTORY_IDLE_MS) chat = { at: now(), messages: [] };
+    const messages = [...chat.messages, { role: 'user', content: text }];
+    if (google.available()) {
+      if (!quota(handle)) throw Object.assign(new Error('quota'), { userMessage: `You've used today's ${dailyPerUser} AI tasks. Built-in tasks still work; AI tasks reset at midnight UTC.` });
+      try {
+        const { text: reply } = await google.chat([SYS, ...messages], { tier: 'smart', maxTokens: 2000 });
+        const next = [...messages, { role: 'assistant', content: reply }];
+        chat.messages = next.length > HISTORY_TURNS * 2 ? [] : next;
+        chat.at = now();
+        chats.set(handle, chat);
+        return reply;
+      } catch (e) {
+        if (!e.failover) throw e;
+        log(`[scalvs] Google AI unavailable (${e.message}); using the fallback`);
+      }
+    }
+    if (!fallback) throw Object.assign(new Error('no AI route'), { userMessage: 'Scalvs is busy right now. Try again in a minute.' });
+    return fallback.ask(handle, text);
+  }
+  return {
+    ask,
+    forget: (h) => { chats.delete(h); fallback?.forget?.(h); },
+    model: 'google/auto',
+    note: GOOGLE_NOTE,
+    warm: fallback?.warm ? () => fallback.warm() : undefined,
+  };
 }

@@ -44,7 +44,8 @@ import { newDeliveryKey, isDeliveryKey, isSealed } from '../shared/sealed.js';
 import { cidFromEnv, createCid } from './cid.js';
 import { turnFromEnv, turnCredentials } from './turn.js';
 import { createScalvs, scalvsFromEnv, isScalvsAccount, SCALVS_HANDLE } from './scalvs.js';
-import { aiFromEnv, createAi } from './scalvs-ai.js';
+import { aiFromEnv, createAi, withGoogleFirst } from './scalvs-ai.js';
+import { createGoogleAi } from './google-ai.js';
 import { localAiFromEnv, createLocalAi } from './scalvs-local.js';
 import { createBots, botsFromEnv } from './bots.js';
 import { isBotHandle } from '../shared/bots.js';
@@ -238,8 +239,10 @@ export async function createRelay({
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.
   // `ai` is either a config from aiFromEnv or (tests) anything with ask(handle, text).
-  const scalvsAi = !scalvs?.ai ? null : typeof scalvs.ai.ask === 'function' ? scalvs.ai
+  const baseAi = !scalvs?.ai ? null : typeof scalvs.ai.ask === 'function' ? scalvs.ai
     : scalvs.ai.local ? createLocalAi({ ...scalvs.ai, log }) : createAi({ ...scalvs.ai, log }); // open model, or Claude
+  // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
+  const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
   const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
   const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
@@ -1236,10 +1239,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // AI tasks: Claude with an Anthropic key, else an open model on this machine (FABRIC_SCALVS_LOCAL=0: none)
   const scalvsAi = scalvs && (aiFromEnv() || localAiFromEnv(process.env, ROOT));
   const bots = botsFromEnv(process.env, dataFile);
-  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi }, bots });
+  const google = scalvs ? createGoogleAi({ log: console.log }) : null; // null without GEMINI_API_KEY / GOOGLE_API_KEY
+  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
   console.log(`FABRIC relay listening on ${relay.url}`);
   if (bots) console.log('[relay] Bot API on /bot<token>/<method>; text +forgebot.veil to make a bot');
-  if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);
+  if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${google ? 'Google Gemini free tier first, then ' : ''}${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);
   if (backup) {
     await backup.start(relay.store);
     console.log(`[backup] snapshots to Supabase every ${backupCfg.intervalMs / 60_000} min when data changes`);

@@ -293,3 +293,24 @@ cd android-native && ./gradlew test assembleDebug                 # native Andro
 - **X448 vs ML-KEM split on platforms:** Android and iOS hybrid paths are not implemented; web/Node only so far.
 - **Ed448 on Android and iOS** needs a vetted library on those platforms (Tink/BouncyCastle or CryptoKit), not built.
 - **Key storage**: private keys must live in the OS keystore or secure enclave; the module returns them to the caller and does not store them.
+
+## Round 23, 3 Dec 2026 (backup fabric-enc-v2, gates, ship checklist)
+
+- **Backups (`server/backup.js`)**: Supabase snapshots seal as `FBK2` (fabric-enc-v2 cascade, HKDF-SHA-512) under a 64-byte `FABRIC_BACKUP_KEY`. Legacy 32-byte keys still write and read `FBK1`; `FABRIC_BACKUP_LEGACY_KEY` migrates old snapshots. Commit `b069b8d`. Tests: `test/backup-v2.test.js` and `test/backup.test.js`, 9/9 pass.
+- **Gate**: root `npm test` passes except a one-off timeout in `test/pq-ratchet.test.js` under full-suite load (passes alone, 4/4). `npm audit` is clean at root, `app/` and `core/`. android-native `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL. WebView shell `:shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` BUILD SUCCESSFUL (exit 0).
+- **Dependabot**: GitHub reports 14 alerts (13 high) on the default branch `main`. This branch audits clean; they clear on merge, which was not done.
+
+### Ship checklist
+
+Done and verified in this branch:
+- Cognito: not offered anywhere in shipping source (guard test `app/src/core/no-cognito.test.ts`).
+- Sign-in names Google and Apple inside Cumulus ID; no app-local password or PIN.
+- In-app account deletion on the Expo app, android-native and the WebView shell; public `/account/delete` page.
+- Privacy: iOS privacy manifest in `app/app.json`; ATT before personalized iOS ads; UMP on Android; `docs/play-data-safety.md`.
+- Android: targetSdk 36; debug builds use `applicationIdSuffix ".debug"`; release application IDs unchanged.
+- Backups and at-rest: relay Supabase snapshots use fabric-enc-v2 (`FBK2`).
+
+Not done, and what it needs:
+- William: HRVST consent decision (gate or no store collection). Production AdMob app and ad unit IDs (Expo and shell). `NSPrivacyTracking` decision. A 64-byte `FABRIC_BACKUP_KEY` set on the relay (the 32-byte key is legacy). Merge of this branch to `main`, which clears the Dependabot alerts. Play Console and App Store accounts and data-safety submission.
+- Cumulus ID `provider=google|apple` authorize hint and redeploy (infinitum-nexus, outside this repo).
+- Engineering: client message DB, attachments and local backups not yet on fabric-enc-v2; `e2e512` not wired into the live message path; group sender keys; X448 + ML-KEM-1024 on Android and iOS.

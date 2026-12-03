@@ -221,5 +221,23 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
   const forget = (owner) => { for (const [s, f] of flows) if (f.owner === owner) flows.delete(s); };
   const sweep = () => { const t = now(); for (const [s, f] of flows) if (f.expires < t) flows.delete(s); };
 
-  return { begin, finish, forget, sweep, discover };
+  // Social sign-in lives inside Cumulus ID (Google, Apple). The sign-in screen names only the ones
+  // the issuer really has switched on (GET /api/auth/providers); kept for ten minutes, never throws.
+  let social = { at: -Infinity, list: [] };
+  async function providers() {
+    if (now() - social.at < 10 * 60_000) return social.list;
+    let list = [];
+    for (const origin of [issuerUrl.origin, ...mirrorOrigins]) {
+      try {
+        const body = await getJson(`${origin}/api/auth/providers`, { headers: { accept: 'application/json' } });
+        const names = (Array.isArray(body) ? body : body?.providers || []).map((p) => String(typeof p === 'string' ? p : p?.id ?? '').toLowerCase());
+        list = ['google', 'apple'].filter((p) => names.includes(p));
+        break;
+      } catch { /* try the next host */ }
+    }
+    social = { at: now(), list };
+    return list;
+  }
+
+  return { begin, finish, forget, sweep, discover, providers };
 }

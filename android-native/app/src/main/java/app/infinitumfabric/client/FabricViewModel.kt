@@ -24,6 +24,7 @@ import app.infinitumfabric.client.data.MemorySessionStore
 import app.infinitumfabric.client.data.RelayStatus
 import app.infinitumfabric.client.data.RevenueApi
 import app.infinitumfabric.client.data.SessionStore
+import app.infinitumfabric.client.domain.StoreRules
 import app.infinitumfabric.client.domain.GeoHook
 import app.infinitumfabric.client.domain.GeoLists
 import app.infinitumfabric.client.domain.GeoRoutingSettings
@@ -128,10 +129,16 @@ class FabricViewModel(
 
     val cidIssuer: String get() = cid.activeIssuer
 
+    /** Google and Apple, when Cumulus ID offers them; they live inside Cumulus ID, not in this app. */
+    var socialProviders by mutableStateOf<List<String>>(emptyList())
+        private set
+
     /** Picks a Cumulus ID host that works on this network before the person taps "Sign in". */
     fun chooseCidIssuer(throttledNetwork: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { cid.pickReachableIssuer(throttledNetwork = throttledNetwork) }
+            val offered = cid.fetchProviders()
+            withContext(Dispatchers.Main) { socialProviders = offered }
         }
     }
 
@@ -291,6 +298,17 @@ class FabricViewModel(
     /** Manage billing: the Stripe customer portal. */
     fun manageBilling() {
         billing { token -> revenue.portal(token, RevenueApi.BILLING_RETURN_URL) }
+    }
+
+    /** Delete account: ends this session, then opens the page that finishes the request. */
+    fun requestAccountDeletion() {
+        signOut()
+        browserUrl = StoreRules.ACCOUNT_DELETE_URL
+    }
+
+    /** Opens the privacy policy in the browser. */
+    fun openPrivacyPolicy() {
+        browserUrl = StoreRules.PRIVACY_POLICY_URL
     }
 
     fun browserOpened() {

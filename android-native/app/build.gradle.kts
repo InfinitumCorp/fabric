@@ -80,6 +80,8 @@ android {
 
     buildTypes {
         debug {
+            // installs beside the release app (signed with another key); the release application ID is unchanged
+            applicationIdSuffix = ".debug"
             isMinifyEnabled = false
             isDebuggable = true
             // Google's TEST units only: never real impressions from debug builds.

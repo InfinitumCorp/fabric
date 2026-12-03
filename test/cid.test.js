@@ -91,7 +91,7 @@ test('link a CID, save a backup to Cumulus, find it again on a new device', asyn
   const env = await setup();
   const base = `http://127.0.0.1:${env.relay.port}`;
   try {
-    assert.deepEqual(await fetch(`${base}/api/cid`).then((r) => r.json()), { enabled: true, required: false });
+    assert.deepEqual(await fetch(`${base}/api/cid`).then((r) => r.json()), { enabled: true, required: false, social: [] });
     const amy = await newAccount('@amy.veil');
     const c = client(env.relay.port);
     await register(c, amy);

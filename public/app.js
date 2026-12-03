@@ -134,7 +134,7 @@ let ws = null;
 let hello = null;
 let registered = false;
 let account = null;
-let cidCfg = { enabled: false, required: false }; // from /api/cid
+let cidCfg = { enabled: false, required: false, social: [] }; // from /api/cid
 let cidState = null; // cid_status from the relay, once registered
 let active = null; // handle of open thread
 const pending = new Map(); // ref -> {resolve, reject}
@@ -3261,6 +3261,12 @@ const who = (r) => r?.email || r?.name || 'your Cumulus://ID';
 const fmtSize = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function renderCidOnboard() {
+  // Google and Apple sign-in live inside Cumulus://ID; name only what it offers
+  const social = cidCfg.social.map((p) => (p === 'google' ? 'Google' : 'Apple'));
+  for (const id of ['cid-register-social', 'cid-restore-social']) {
+    $(id).textContent = social.length ? `Use your Cumulus://ID, ${social.join(' or ')} account. Google and Apple sign-in happen inside Cumulus://ID.` : '';
+    $(id).classList.toggle('hidden', !social.length);
+  }
   $('cid-restore-box').classList.toggle('hidden', !cidCfg.enabled);
   $('cid-required').classList.toggle('hidden', !cidCfg.required);
   $('cid-register-who').textContent = cidPending ? `Signed in as ${who(cidPending)}. Now pick your address.` : '';
@@ -3446,7 +3452,7 @@ async function autoBackup() {
 setInterval(() => { autoBackup().catch(() => {}); }, AUTO_BACKUP_RETRY_MS / 4);
 
 fetch('/api/cid', { cache: 'no-store' }).then((r) => r.json()).then((c) => {
-  cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required) };
+  cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required), social: Array.isArray(c.social) ? c.social.filter((p) => p === 'google' || p === 'apple') : [] };
   renderCidOnboard();
   renderCid();
 }).catch(() => {});

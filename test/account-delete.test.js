@@ -67,3 +67,25 @@ test('relay: delete_account needs the confirmation, wipes the account and closes
   t.after(() => again.ws.close());
   assert.ok(again.deviceId);
 });
+
+test('cid: the sign-in screen names only the social providers the issuer has on (Google, Apple)', async () => {
+  const { createCid } = await import('../server/cid.js');
+  let calls = 0;
+  let body = [{ id: 'google', label: 'Google' }, { id: 'github', label: 'GitHub' }, { id: 'apple', label: 'Apple' }];
+  let t = 0;
+  const fetchImpl = async (url) => {
+    calls++;
+    assert.equal(new URL(url).pathname, '/api/auth/providers');
+    return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+  };
+  const cid = createCid({ issuer: 'https://id.example.test/realms/cumulus', clientId: 'fabric', redirectUri: 'https://fabric.example.test/cid-callback.html', secret: 's', mirrors: [], fetchImpl, now: () => t });
+  assert.deepEqual(await cid.providers(), ['google', 'apple']);
+  assert.deepEqual(await cid.providers(), ['google', 'apple']);
+  assert.equal(calls, 1, 'kept for ten minutes');
+  t += 11 * 60_000;
+  body = [{ id: 'microsoft' }];
+  assert.deepEqual(await cid.providers(), []);
+  t += 11 * 60_000;
+  const down = createCid({ issuer: 'https://id.example.test/realms/cumulus', clientId: 'fabric', redirectUri: 'https://fabric.example.test/cid-callback.html', secret: 's', mirrors: [], fetchImpl: async () => { throw new Error('offline'); } });
+  assert.deepEqual(await down.providers(), [], 'an unreachable issuer offers nothing and does not throw');
+});

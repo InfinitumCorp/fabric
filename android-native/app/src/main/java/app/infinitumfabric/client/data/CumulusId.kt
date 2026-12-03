@@ -2,6 +2,7 @@ package app.infinitumfabric.client.data
 
 import app.infinitumfabric.client.domain.redact
 import okhttp3.FormBody
+import app.infinitumfabric.client.domain.StoreRules
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -93,6 +94,12 @@ class CumulusId(
     /** Checks ID tokens; keeps the JWKS between sign-ins. Tests inject one with a fixed clock. */
     private val verifier: IdTokenVerifier = IdTokenVerifier(config.clientId, { url -> fetchJwks(http, url) }),
 ) {
+    /** Social sign-in options the issuer has on (Google, Apple), or none when it cannot be reached. */
+    fun fetchProviders(): List<String> = runCatching {
+        val request = okhttp3.Request.Builder().url(StoreRules.providersUrl(activeIssuer)).header("Accept", "application/json").build()
+        http.newCall(request).execute().use { r -> if (r.isSuccessful) StoreRules.parseProviders(r.body?.string().orEmpty()) else emptyList() }
+    }.getOrDefault(emptyList())
+
     /** The issuer sign-in uses: [CidConfig.issuer], or the first fallback that answered when it did not. */
     @Volatile
     var activeIssuer: String = config.issuer

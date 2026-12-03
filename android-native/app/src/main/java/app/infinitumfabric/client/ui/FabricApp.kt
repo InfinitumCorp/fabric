@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.infinitumfabric.client.FabricViewModel
 import app.infinitumfabric.client.Screen
+import app.infinitumfabric.client.domain.StoreRules
 import app.infinitumfabric.client.domain.formatPlanPrice
 import app.infinitumfabric.client.domain.formatUsdFromCents
 
@@ -109,9 +110,11 @@ private fun SignIn(model: FabricViewModel, openCumulusId: (create: Boolean) -> U
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink),
     ) { Text("Create a Cumulus ID") }
     Text(
-        "No Cumulus ID yet? Create one in the same step. You come back here signed in.",
+        "${StoreRules.signInHint(model.socialProviders)}. No Cumulus ID yet? Create one in the same step. You come back here signed in.",
         style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.testTag("sign-in-hint"),
     )
+    TextButton(onClick = model::openPrivacyPolicy, modifier = Modifier.testTag("privacy-policy")) { Text("Privacy policy", color = Accent) }
     TextButton(onClick = model::toggleAdvanced, modifier = Modifier.testTag("advanced")) {
         Text(if (model.showAdvanced) "Hide advanced" else "Advanced", color = Accent)
     }
@@ -339,6 +342,8 @@ private fun Settings(model: FabricViewModel) {
         ) { Text("Plans and billing", color = Ink) }
     }
     PrimaryButton("Sign out", model::signOut)
+    TextButton(onClick = model::openPrivacyPolicy, modifier = Modifier.testTag("privacy-policy")) { Text("Privacy policy", color = Accent) }
+    TextButton(onClick = model::requestAccountDeletion, modifier = Modifier.testTag("delete-account")) { Text("Delete account", color = Accent) }
 }
 
 @Composable

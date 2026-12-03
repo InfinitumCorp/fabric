@@ -509,7 +509,7 @@ export async function createRelay({
         return json(200, botHub ? botHub.info(h) : { bot: false });
       }
       if (url.pathname === '/api/scalvs') return json(200, { enabled: Boolean(bot), handle: bot ? bot.handle : null, ai: Boolean(scalvsAi), ...(scalvsAi?.model ? { model: scalvsAi.model } : {}) });
-      if (url.pathname === '/api/cid') return json(200, { enabled: Boolean(cidSvc), required: Boolean(cidSvc && cid.required) });
+      if (url.pathname === '/api/cid') return json(200, { enabled: Boolean(cidSvc), required: Boolean(cidSvc && cid.required), social: cidSvc ? await cidSvc.providers().catch(() => []) : [] });
       if (url.pathname === '/api/hrvst') return json(200, hrvstPublicConfig());
       // ----- plans -----
       if (url.pathname === '/api/plans') return json(200, { tiers: TIERS_PUBLIC(), payments: payments.mode, checkout: payments.mode === 'stub' || Boolean(payments.checkoutUrl) });

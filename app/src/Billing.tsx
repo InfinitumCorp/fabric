@@ -2,7 +2,7 @@
 // Plans come from the Infinitum revenue API (EXPO_PUBLIC_REVENUE_URL). The app never holds a Stripe
 // key: it sends the person's Cumulus ID access token and opens the Checkout / portal URL it returns.
 // Stripe sends the browser back to https://infinitumfabric.app/billing/rn, which hands the result to
-// infinitumfabric-app://billing/return. Hidden on MIL editions (EXPO_PUBLIC_EDITION=mil).
+// infinitumfabric-app://billing/return. Hidden on MIL editions (EXPO_PUBLIC_EDITION=mil) and on iOS (no outside payment page for digital goods; see core/store.ts).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
@@ -21,7 +21,6 @@ import {
 const REVENUE_URL = revenueUrl(process.env.EXPO_PUBLIC_REVENUE_URL);
 const RETURN_URL = "https://infinitumfabric.app/billing/rn";
 const APP_RETURN = "infinitumfabric-app://billing/return";
-export const BILLING_HIDDEN = (process.env.EXPO_PUBLIC_EDITION ?? "").toLowerCase().startsWith("mil");
 
 export function Billing({ token }: { token: string }) {
   const client = useMemo(

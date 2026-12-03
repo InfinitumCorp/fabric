@@ -12,6 +12,7 @@ import mobileAds, {
 } from "react-native-google-mobile-ads";
 import { adFree, adUnits, adsEnabled, createPacer } from "./core/ads";
 import { createRevenueClient, revenueUrl } from "./core/revenue";
+import { nonPersonalizedAds } from "./core/store";
 
 const ENABLED = adsEnabled(process.env as Record<string, string | undefined>) && (Platform.OS === "ios" || Platform.OS === "android");
 const UNITS = adUnits(Platform.OS === "ios" ? "ios" : "android", process.env as Record<string, string | undefined>);
@@ -34,7 +35,8 @@ export function freePlan(token: string): Promise<boolean> {
 export function adsReady(): Promise<{ ok: boolean; npa: boolean }> {
   if (!ENABLED) return Promise.resolve({ ok: false, npa: true });
   consent ??= AdsConsent.gatherConsent()
-    .then((info) => ({ ok: info.canRequestAds, npa: false }))
+    // iOS: no App Tracking Transparency prompt, so only non-personalized ads (core/store.ts)
+    .then((info) => ({ ok: info.canRequestAds, npa: nonPersonalizedAds(Platform.OS, false) }))
     // consent service unreachable: non-personalized ads only, as on the native Android app
     .catch(() => ({ ok: true, npa: true }))
     .then(async (r) => {

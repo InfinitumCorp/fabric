@@ -4,7 +4,7 @@
 // and state to infinitumfabric-app://cid/return. The ID token is verified against the issuer's JWKS
 // (ES256, iss, aud, exp, nonce) before the session is kept; the person is keyed by its sub.
 import React, { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
@@ -26,6 +26,7 @@ import {
 } from "./core/cid";
 import { verifyEs256 } from "./es256";
 import { enableHrvst } from "./core/hrvst";
+import { PRIVACY_POLICY_URL, parseProviders, providersUrl, signInHint, type SocialProvider } from "./core/store";
 
 const KEY = "cumulus-id.session";
 const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
@@ -112,6 +113,16 @@ export function useCumulusId() {
 export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Google and Apple sign-in live inside Cumulus ID; name only what the issuer really offers.
+  const [providers, setProviders] = useState<SocialProvider[]>([]);
+  useEffect(() => {
+    let live = true;
+    fetch(providersUrl(ISSUER), { headers: { Accept: "application/json" } })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((body) => { if (live) setProviders(parseProviders(body)); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, []);
   const start = async (create: boolean) => {
     setBusy(true);
     setError("");
@@ -134,7 +145,10 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
       <Pressable accessibilityRole="button" disabled={busy} onPress={() => start(true)} style={styles.btn}>
         <Text style={styles.btnText}>Create a Cumulus ID</Text>
       </Pressable>
-      <Text style={styles.sub}>No Cumulus ID yet? Create one in the same step. You come back here signed in.</Text>
+      <Text style={styles.sub}>{signInHint(providers)}. No Cumulus ID yet? Create one in the same step. You come back here signed in.</Text>
+      <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}>
+        <Text style={styles.link}>Privacy policy</Text>
+      </Pressable>
       {busy ? <ActivityIndicator color={theme.ink} /> : null}
       {error ? (
         <Text style={styles.error} accessibilityRole="alert">
@@ -154,4 +168,5 @@ const styles = StyleSheet.create({
   primaryText: { color: theme.paper, fontSize: 15 },
   btnText: { color: theme.ink, fontSize: 15 },
   error: { color: "#b3261e", fontSize: 13 },
+  link: { fontSize: 13, color: theme.accent },
 });

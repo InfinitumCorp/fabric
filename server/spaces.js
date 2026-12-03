@@ -697,5 +697,26 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     return { space: sum, posts };
   }
 
-  return { ws, ops, postBytes, publicPreview, space, roleOf, isMember: (sid, h) => Boolean(roleOf(sid, h)), handleTaken: (h) => Boolean(q('SELECT 1 FROM spaces WHERE handle = ?').get(h)) };
+  /**
+   * Account deletion: spaces this handle owns are deleted, every other membership is left, and what
+   * the handle posted, reacted to, viewed or asked for is removed. Returns how many spaces went.
+   */
+  function forget(handle) {
+    const h = String(handle);
+    let gone = 0;
+    for (const { id } of q('SELECT id FROM spaces WHERE owner = ?').all(h)) { ops.remove_space(h, { sid: id }); gone++; }
+    for (const { sid } of q('SELECT sid FROM space_members WHERE handle = ?').all(h)) {
+      const s = space(sid);
+      q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(sid, h);
+      if (s?.kind === 'group') push(membersOf(sid), { type: 'space_member', sid, handle: h, op: 'leave' });
+    }
+    dropPosts('author = ?', h);
+    q('DELETE FROM space_reactions WHERE handle = ?').run(h);
+    q('DELETE FROM space_views WHERE viewer = ?').run(h);
+    for (const t of ['space_bans', 'space_requests']) q(`DELETE FROM ${t} WHERE handle = ?`).run(h);
+    q('DELETE FROM space_invites WHERE created_by = ?').run(h);
+    return gone;
+  }
+
+  return { ws, ops, forget, postBytes, publicPreview, space, roleOf, isMember: (sid, h) => Boolean(roleOf(sid, h)), handleTaken: (h) => Boolean(q('SELECT 1 FROM spaces WHERE handle = ?').get(h)) };
 }

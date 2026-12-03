@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FABRIC · Delete your account</title>
+<meta name="description" content="How to delete your FabriC++ account and what is deleted.">
+<meta name="theme-color" content="#ffffff">
+<style>:root{--paper:#fff;--ink:#111820;--muted:#52606b;--line:#d6dce1;--accent:#2454dd;color-scheme:light}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;letter-spacing:-.011em}
+a{color:inherit}a:hover{color:var(--accent)}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+header,main,footer{max-width:1080px;margin:0 auto;padding:0 24px}
+header{display:flex;align-items:center;height:72px;border-bottom:1px solid var(--line)}
+.wordmark{font-size:20px;letter-spacing:-.03em;text-decoration:none}
+sup.tm{font-size:.38em;vertical-align:super;line-height:0;margin-left:.08em;letter-spacing:0;font-weight:400}
+main{padding-top:56px;padding-bottom:96px;max-width:720px}
+h1{font-size:40px;font-weight:400;letter-spacing:-.04em;margin:0 0 8px}
+h2{font-size:20px;font-weight:400;letter-spacing:-.02em;margin:40px 0 8px}
+.muted{color:var(--muted)}
+ol,ul{padding-left:20px}li{margin:6px 0}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;padding-top:24px;padding-bottom:40px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}</style>
+</head>
+<body>
+<header><a class="wordmark" href="/" aria-label="FABRIC home">FABRIC<sup class="tm">™</sup></a></header>
+<main id="main">
+<h1>Delete your account</h1>
+<p class="muted">FabriC++ accounts are deleted from inside the app. This page lists the steps, what is deleted and what is kept.</p>
+
+<h2>Delete it in the app</h2>
+<ol>
+<li>Open FabriC++ on your primary device and sign in.</li>
+<li>Go to <b>Settings</b>, then <b>Delete account</b>.</li>
+<li>If you have a paid plan, cancel it first (<b>Account</b>, then <b>Plans</b>, then <b>Manage</b>). The account cannot be deleted while a plan is still running, so you are never billed for an account that no longer exists.</li>
+<li>Type <b>DELETE</b> and press <b>Delete account</b>. Every device signed in to the account is signed out and wiped.</li>
+</ol>
+
+<h2>What is deleted</h2>
+<ul>
+<li>Your address and signed device list, and the keys the relay held for your devices.</li>
+<li>Messages still waiting on the relay for your devices.</li>
+<li>Your cloud backup and the link to your Cumulus ID.</li>
+<li>Your consent choices, usage counters and balance, your linked phone number and any burner numbers (the numbers rest before anyone else gets them), call history and voicemail.</li>
+<li>Presence, plan and checkout records, and your reports.</li>
+<li>Groups and channels you own, and what you posted, reacted to or viewed in other spaces. Groups owned by other people stay, without you.</li>
+</ul>
+<p class="muted">Messages and files on your own devices are end-to-end encrypted and are wiped from the devices that were signed in. People you messaged keep their own copies.</p>
+
+<h2>What is kept</h2>
+<ul>
+<li>A settlement ledger of consent receipts and payouts. It is a hash chain: editing a line would break it, so it is kept as written and holds no message content.</li>
+<li>Records we must keep by law, for example payment records held by our payment processor.</li>
+<li>Your Cumulus ID itself belongs to Cumulus://ID and is not deleted by deleting FabriC++. It works across Infinitum apps; manage or close it at <a href="https://id.cumuluscloud.app">id.cumuluscloud.app</a>.</li>
+</ul>
+
+<h2>Cannot get into the app?</h2>
+<p>Write to <a href="mailto:info@infinitumcorporation.ai?subject=FabriC%2B%2B%20account%20deletion">info@infinitumcorporation.ai</a> with the subject <b>FabriC++ account deletion</b> from the email on your Cumulus ID. We confirm it is you and delete what we can reach. Your address and keys exist only on your devices, so without a signed-in device the relay cannot tell us which records are yours.</p>
+
+<p class="muted">See also the <a href="https://infinitumcorporation.ai/privacy-policy">privacy policy</a>.</p>
+</main>
+<footer><span>© 2026 Infinitum Corporation<sup class="tm">®</sup></span><span><a href="https://infinitumcorporation.ai/privacy-policy">Privacy</a> · <a href="https://infinitumcorporation.ai/terms-of-use">Terms</a></span></footer>
+</body>
+</html>

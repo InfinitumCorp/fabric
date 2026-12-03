@@ -1,12 +1,15 @@
 import React, { useEffect } from "react";
-import { ActivityIndicator, Pressable, View, Text, StyleSheet } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, View, Text, StyleSheet } from "react-native";
 import { theme } from "./src/core/theme";
 import { displayName } from "./src/core/cid";
 import { FirmSuite } from "./src/FirmSuite";
 import { CumulusIdSignIn, useCumulusId } from "./src/CumulusIdSignIn";
-import { Billing, BILLING_HIDDEN } from "./src/Billing";
+import { Billing } from "./src/Billing";
+import { ACCOUNT_DELETE_URL, PRIVACY_POLICY_URL, billingHidden } from "./src/core/store";
 import { enableHrvst } from "./src/core/hrvst";
 import { FabricAdBanner, resetAds } from "./src/Ads";
+
+const BILLING_HIDDEN = billingHidden(Platform.OS, process.env);
 
 export default function App() {
   const cid = useCumulusId();
@@ -34,6 +37,17 @@ export default function App() {
             {BILLING_HIDDEN ? null : <Billing token={cid.session.token} />}
             <FirmSuite />
             <FabricAdBanner token={cid.session.token} />
+            <View style={styles.legal}>
+              <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_POLICY_URL)}>
+                <Text style={styles.link}>Privacy policy</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => { resetAds(); void cid.signOut().then(() => Linking.openURL(ACCOUNT_DELETE_URL)); }}
+              >
+                <Text style={styles.link}>Delete account</Text>
+              </Pressable>
+            </View>
           </>
         ) : (
           <CumulusIdSignIn onSignedIn={cid.setSession} />
@@ -76,4 +90,5 @@ const styles = StyleSheet.create({
   },
   whoText: { flex: 1, fontSize: 13, color: theme.muted },
   link: { fontSize: 13, color: theme.accent },
+  legal: { flexDirection: "row", justifyContent: "space-between", marginTop: 24 },
 });

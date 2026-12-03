@@ -51,6 +51,7 @@ import { createBots, botsFromEnv } from './bots.js';
 import { isBotHandle } from '../shared/bots.js';
 import { createPlus, paymentsFromEnv } from './plus.js';
 import { createSpaces } from './spaces.js';
+import { createEraser } from './erase.js';
 import { createAds } from './ads.js';
 import { MAX_UPLOAD_BYTES, TIERS } from '../shared/tiers.js';
 import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
@@ -250,6 +251,7 @@ export async function createRelay({
   };
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
   const social = createSocial({ store, now: clock });
+  const eraser = createEraser({ store, spaces, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   // dataSales.noise is for tests only; without it releases use Laplace noise.
   const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock, noise: dataSales.noise }) : null;
@@ -1074,6 +1076,21 @@ export async function createRelay({
           store.unlinkCid(me.handle); // the cloud backup goes with it
           notifyAccount(me.handle, cidStatus(me.handle));
           return send(ws, { type: 'cid_unlinked', ref: msg.ref });
+        }
+        case 'delete_account': {
+          // in-app account deletion; the connection already proved it owns this address
+          if (limited(limits.misc, me.addr)) return;
+          if (msg.confirm !== 'DELETE') return fail('Type DELETE to confirm.');
+          const blocked = eraser.blocker(me.handle);
+          if (blocked) return fail(blocked);
+          const h = me.handle;
+          const out = eraser.erase(h);
+          log(`[relay] ${h} deleted`);
+          // every device of the account, here and on peer processes, wipes itself and goes offline
+          push([h], { type: 'account_deleted' });
+          send(ws, { type: 'account_deleted', ref: msg.ref, ...out });
+          for (const [addr, w] of online) if (parseAddr(addr).handle === h) w.close(4001, 'account deleted');
+          return;
         }
         case 'cid_backup_ticket': {
           if (limited(limits.misc, me.addr)) return;

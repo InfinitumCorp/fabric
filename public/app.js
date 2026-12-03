@@ -417,6 +417,10 @@ async function handle(msg) {
       return onNumberStatus(msg);
     case 'phone_event':
       return phone?.onEvent(msg.event);
+    case 'account_deleted': // deleted from another device: wipe this one too
+      await vault.destroy().catch(() => {});
+      location.reload();
+      return;
     case 'account':
       account = msg;
       renderEarn();
@@ -3616,6 +3620,18 @@ async function lockApp() {
   location.reload(); // drops every key from memory
 }
 $('sec-lock').onclick = lockApp;
+
+$('delete-account').onclick = async () => {
+  const msg = $('delete-msg');
+  msg.className = 'small'; msg.textContent = '';
+  if ($('delete-confirm').value.trim() !== 'DELETE') { msg.className = 'error small'; msg.textContent = 'Type DELETE to confirm.'; return; }
+  $('delete-account').disabled = true;
+  try {
+    await request({ type: 'delete_account', confirm: 'DELETE' });
+    await vault.destroy().catch(() => {});
+    location.reload();
+  } catch (err) { msg.className = 'error small'; msg.textContent = err.message; $('delete-account').disabled = false; }
+};
 
 $('revoked-reset').onclick = async () => {
   await vault.destroy().catch(() => {});

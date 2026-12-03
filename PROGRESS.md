@@ -411,3 +411,11 @@ pm run typecheck\: passes.
 - **HRVST:** the Android client hooks `track()` in `FabricViewModel.kt` (app open, tab open, errors). `FABRIC_HRVST_URL` stays unset, so collection is idle; no host is invented.
 - **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
 - **Still open (needs William or a larger pass):** HRVST consent gate decision (store rule 5); production AdMob IDs; Cumulus ID `provider=google|apple` hint (infinitum-nexus); the web vault (`shared/vault.js`) stays AES-GCM because WebCrypto cannot use ChaCha20 on a non-extractable key, so moving it to the cascade needs a design decision; double ratchet still on SHA-256 (version gate needed); `e2e512` and sender keys in the live group path; X448 + ML-KEM-1024 on Android and iOS; `NSPrivacyTracking`.
+
+## Round 34, 3 Dec 2026 (gate re-run and on-device smoke, no source changes)
+
+- **Gate (all green on this head):** android-native `./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL. WebView shell `./gradlew --no-daemon :shell:testDebugUnitTest :shell:assembleDebug :shell:lintDebug` BUILD SUCCESSFUL. Root `npm test`: 387 tests, 385 pass, 0 fail, 2 skipped. Expo `app`: `npm run typecheck` exit 0; `npm run test:core` exit 0.
+- **On-device smoke, TECNO KM4 (14840705AJ005129):** `app-debug.apk` (`app.infinitumfabric.client.debug`) and `shell-debug.apk` (`com.infinitum.fabric.debug`) installed with `install -r` (Success), both processes running after 15 s, `FATAL EXCEPTION` count 0. No user app uninstalled, no account touched.
+- **Cognito (store rule 0):** still absent from shipping source; guard tests stay.
+- **HRVST:** `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` still unset; no host invented; collection idle. Store rule 5 consent decision still open with William.
+- **Still open (unchanged, needs a larger pass or William):** fabric-enc-v2 for the client message DB and attachments; `e2e512` and sender keys in the live group path; double ratchet on SHA-256 (needs a version gate); web vault on AES-GCM only (design decision, see Round 33); X448 + ML-KEM-1024 on Android and iOS; Cumulus ID `provider=google|apple` hint (infinitum-nexus); production AdMob IDs; `NSPrivacyTracking`.

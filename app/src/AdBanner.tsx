@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import mobileAds, { AdsConsent, BannerAd, BannerAdSize } from "react-native-google-mobile-ads";
+import { PermissionStatus, getTrackingPermissionsAsync, requestTrackingPermissionsAsync } from "expo-tracking-transparency";
 import { adsAllowed, bannerUnit, personalizedAllowed } from "./core/ads";
 
 const UNIT = bannerUnit(Platform.OS, {
@@ -11,18 +12,36 @@ const ALLOWED = adsAllowed(process.env.EXPO_PUBLIC_EDITION);
 
 type Ready = { personalized: boolean } | null;
 
-/** Asks for consent (Google UMP) once, then starts the SDK. Null while waiting or when refused. */
+/** iOS only: asks for App Tracking Transparency once. Resolves true only when the user grants it. */
+async function attGranted(): Promise<boolean> {
+  if (Platform.OS !== "ios") return false;
+  try {
+    const current = await getTrackingPermissionsAsync();
+    if (current.status === PermissionStatus.GRANTED) return true;
+    if (current.status === PermissionStatus.UNDETERMINED) {
+      const asked = await requestTrackingPermissionsAsync();
+      return asked.status === PermissionStatus.GRANTED;
+    }
+    return false;
+  } catch {
+    return false; // ATT unavailable: non-personalized ads only
+  }
+}
+
+/** Asks for consent (Google UMP) and, on iOS, ATT once, then starts the SDK. Null while waiting or when refused. */
 function useAdsReady(): Ready {
   const [ready, setReady] = useState<Ready>(null);
   useEffect(() => {
     if (!UNIT || !ALLOWED) return;
     let live = true;
     (async () => {
-      // iOS: non-personalized until App Tracking Transparency is granted (not wired yet).
-      let personalized = personalizedAllowed(Platform.OS);
+      let personalized = false;
       try {
         const info = await AdsConsent.gatherConsent();
         if (!info.canRequestAds) return;
+        // Personalized ads need UMP consent (Android) or ATT (iOS). Otherwise non-personalized only.
+        const att = Platform.OS === "ios" ? await attGranted() : false;
+        personalized = personalizedAllowed(Platform.OS, att);
       } catch {
         // consent service unreachable: non-personalized ads only, as in the Android apps
         personalized = false;

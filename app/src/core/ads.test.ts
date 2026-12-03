@@ -50,7 +50,14 @@ test("app.json declares the same TEST app IDs for the AdMob config plugin", () =
   assert.equal(entry[1].iosAppId, TEST_APP_IDS.ios);
 });
 
-test("personalized ads: Android follows consent; iOS needs ATT, which is not wired yet", () => {
+test("app.json declares the ATT usage string for the expo-tracking-transparency plugin", () => {
+  const plugins = JSON.parse(readFileSync(appJson, "utf8")).expo.plugins as unknown[];
+  const entry = plugins.find((p) => Array.isArray(p) && p[0] === "expo-tracking-transparency") as [string, Record<string, unknown>];
+  assert.ok(entry, "expo-tracking-transparency plugin missing from app.json");
+  assert.match(String(entry[1].userTrackingPermission), /ads/);
+});
+
+test("personalized ads: Android follows UMP consent; iOS needs ATT granted", () => {
   assert.equal(personalizedAllowed("android"), true);
   assert.equal(personalizedAllowed("ios"), false);
   assert.equal(personalizedAllowed("ios", true), true);

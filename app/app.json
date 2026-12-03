@@ -7,6 +7,12 @@
       "expo-secure-store",
       "expo-web-browser",
       [
+        "expo-tracking-transparency",
+        {
+          "userTrackingPermission": "Allow FabriC++ to show ads that are more relevant to you. You can change this in Settings at any time."
+        }
+      ],
+      [
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-3940256099942544~3347511713",

@@ -434,3 +434,11 @@ pm run typecheck\: passes.
 - **Cognito (store rule 0):** tracked-file search still finds it only in `app/src/core/no-cognito.test.ts`, `app/src/core/cid.test.ts` (rejected-token case) and `app/src/core/privacy-manifest.test.ts` (guard).
 - **HRVST:** `FABRIC_HRVST_URL` and `EXPO_PUBLIC_HRVST_URL` still unset; collection stays idle. Android client already hooks `track()` and `enable()` paths in `FabricViewModel.kt`.
 - **Still open (needs William or another repo):** HRVST consent gate decision (store rule 5); production AdMob IDs; Cumulus ID `provider=google|apple` hint and ID server redeploy (infinitum-nexus); `NSPrivacyTracking`; fabric-enc-v2 for the client message DB and attachments; `e2e512` and sender keys in the live group path; double ratchet on SHA-256; X448 + ML-KEM-1024 on Android and iOS.
+
+## Round 37, 4 Dec 2026 (both Android gates and on-device smoke, no source changes)
+
+- **Gate (WebView shell, `android/`):** `./gradlew --no-daemon --offline :shell:assembleDebug :shell:testDebugUnitTest :shell:lintDebug` BUILD SUCCESSFUL (exit 0).
+- **Gate (android-native):** `./gradlew --no-daemon --offline :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` BUILD SUCCESSFUL (exit 0).
+- **On-device smoke, TECNO KM4 (14840705AJ005129):** `app-debug.apk` (`app.infinitumfabric.client.debug`) and `shell-debug.apk` (`com.infinitum.fabric.debug`) installed with `install -r` (Success), both launched, both processes alive after 15 s. `FATAL EXCEPTION` count 0 in the crash and main buffers. No user app uninstalled, no account touched.
+- **Store-rule check (read from code, unchanged):** Cognito absent from shipping source (guard tests only); account deletion present in the Android client, Expo app and landing page; UMP consent on Android (native and shell); ATT then non-personalized fallback on iOS in `app/src/AdBanner.tsx`.
+- **Still open (each needs a larger pass or William):** fabric-enc-v2 for the client message DB and attachments; `e2e512` and sender keys in the live group path; double ratchet on SHA-256; X448 + ML-KEM-1024 on Android and iOS; Cumulus ID `provider=google|apple` hint and ID server redeploy (infinitum-nexus); HRVST consent gate decision (store rule 5); production AdMob IDs; `NSPrivacyTracking`.

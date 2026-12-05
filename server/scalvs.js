@@ -12,6 +12,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeStateJson, readStateJson } from './inf512-sync.js';
+import { infoFile } from './keys.js';
 import WebSocket from 'ws';
 import { generateUserIdentity, generateSigningKey, ownershipProof, privateOf, newMessageId, keyId } from '../shared/crypto.js';
 import { signDeviceList, verifyDeviceList, newDeviceId, deviceAddr, findDevice } from '../shared/devices.js';
@@ -35,8 +37,9 @@ export function scalvsFromEnv(env = process.env, dataFile = null) {
 }
 
 /** Create Scalvs's account (account key + one device) on first start, or load it. */
-async function loadState(stateFile) {
-  if (stateFile && fs.existsSync(stateFile)) return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+async function loadState(stateFile, master = null) {
+  const saved = stateFile && readStateJson(stateFile, master, infoFile('scalvs.json'));
+  if (saved) return saved;
   const account = await generateSigningKey();
   const device = { id: newDeviceId(), keys: await generateUserIdentity() };
   const list = await signDeviceList(account.privateJwk, {
@@ -54,15 +57,12 @@ async function loadState(stateFile) {
  * @param {object|null} [o.ai]       { ask(handle, text), note, warm? } from scalvs-ai.js (Claude) or scalvs-local.js
  *                                   (open model), or null for built-in tasks only
  */
-export async function createScalvs({ stateFile = null, ai = null, log = console.log, now = Date.now, reconnectMs = 1000 } = {}) {
-  const state = await loadState(stateFile);
+export async function createScalvs({ master = null, stateFile = null, ai = null, log = console.log, now = Date.now, reconnectMs = 1000 } = {}) {
+  const state = await loadState(stateFile, master);
   const save = () => {
     if (!stateFile) return;
-    // write-then-rename, so a crash never leaves half a file (that would lose every session)
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    const tmp = `${stateFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-    fs.renameSync(tmp, stateFile);
+    // write-then-rename, so a crash never leaves half a file (that would lose every session); inf512-v1 when keyed
+    writeStateJson(stateFile, state, master, infoFile('scalvs.json'));
   };
   save();
 

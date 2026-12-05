@@ -2,18 +2,23 @@
 // this module copies a consistent snapshot of it to Supabase (through the fabric-store edge
 // function) whenever it has changed, and restores it on a fresh host before the relay opens it.
 //
-// Snapshots are sealed with AES-256-GCM under FABRIC_BACKUP_KEY before they leave this machine,
+// Snapshots are sealed (inf512-v1: AES-256-XTS with a 512-bit key derived by HKDF-SHA-512, then
+// HMAC-SHA-512 checked before decrypting) under FABRIC_BACKUP_KEY before they leave this machine,
 // so Supabase holds only ciphertext. Without that key a snapshot cannot be read or restored.
+// Snapshots made before inf512 (AES-256-GCM, "FBK1") are still restored with a 32-byte key and
+// are replaced by an INF5 snapshot on the next upload.
 //
 //   FABRIC_SUPABASE_STORE  https://<project>.supabase.co/functions/v1/fabric-store
 //   FABRIC_SUPABASE_KEY    gateway key; its SHA-256 is listed in fabric.gateway_keys
-//   FABRIC_BACKUP_KEY      32 bytes, base64url
+//   FABRIC_BACKUP_KEY      64 bytes (inf512-v1), or the older 32 bytes, base64url; FABRIC_MASTER_KEY is used if unset
 //   FABRIC_BACKUP_NAME     snapshot name (default "relay")
 //   FABRIC_BACKUP_MINUTES  how often to check for changes (default 2)
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createDecipheriv, hkdfSync } from 'node:crypto';
+import { sealFile, openFile } from './inf512-xts.js';
+import { infoBackup } from './keys.js';
 
 const MAGIC = Buffer.from('FBK1');
 const NAME = /^[a-z0-9-]{1,40}$/;
@@ -23,24 +28,28 @@ export function backupFromEnv(env = process.env) {
   const url = new URL(env.FABRIC_SUPABASE_STORE);
   if (url.protocol !== 'https:') throw new Error('FABRIC_SUPABASE_STORE must be https');
   if (!env.FABRIC_SUPABASE_KEY || env.FABRIC_SUPABASE_KEY.length < 32) throw new Error('FABRIC_SUPABASE_KEY missing or too short');
-  const key = Buffer.from(env.FABRIC_BACKUP_KEY || '', 'base64url');
-  if (key.length !== 32) throw new Error('FABRIC_BACKUP_KEY must be 32 bytes, base64url');
+  const key = Buffer.from(env.FABRIC_BACKUP_KEY || env.FABRIC_MASTER_KEY || '', 'base64url');
+  if (key.length !== 32 && key.length !== 64) throw new Error('FABRIC_BACKUP_KEY must be 64 bytes (or the older 32 bytes), base64url');
   const name = env.FABRIC_BACKUP_NAME || 'relay';
   if (!NAME.test(name)) throw new Error('FABRIC_BACKUP_NAME must match [a-z0-9-]{1,40}');
   const minutes = Number(env.FABRIC_BACKUP_MINUTES || 2);
   return { url: url.toString(), gatewayKey: env.FABRIC_SUPABASE_KEY, key, name, intervalMs: Math.max(0.1, minutes) * 60_000 };
 }
 
+// a 32-byte key (older deployments) becomes a 512-bit master with HKDF-SHA-512
+const masterOf = (key) => (key.length === 64 ? key : Buffer.from(hkdfSync('sha512', key, Buffer.alloc(64), 'inf512-v1|fabric|legacy-expand|', 64)));
+
 export function seal(key, plain, name) {
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key, iv);
-  c.setAAD(Buffer.from(name));
-  const body = Buffer.concat([c.update(plain), c.final()]);
-  return Buffer.concat([MAGIC, iv, c.getAuthTag(), body]);
+  return sealFile(masterOf(key), infoBackup(name), plain);
 }
 
 export function open(key, sealed, name) {
-  if (sealed.length < 32 || !sealed.subarray(0, 4).equals(MAGIC)) throw new Error('not a FABRIC snapshot');
+  if (sealed.length >= 32 && sealed.subarray(0, 4).equals(MAGIC)) return openLegacy(key, sealed, name);
+  return openFile(masterOf(key), infoBackup(name), sealed);
+}
+
+function openLegacy(key, sealed, name) {
+  if (key.length !== 32) throw new Error('this snapshot predates inf512; restore it with the 32-byte FABRIC_BACKUP_KEY');
   const d = createDecipheriv('aes-256-gcm', key, sealed.subarray(4, 16));
   d.setAAD(Buffer.from(name));
   d.setAuthTag(sealed.subarray(16, 32));

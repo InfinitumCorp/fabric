@@ -34,6 +34,7 @@ import { fetchPreview } from './linkpreview.js';
 import { createSocial } from './social.js';
 import { openStore } from './store.js';
 import { backupFromEnv, createBackup } from './backup.js';
+import { masterFromEnv } from './keys.js';
 import { defaultLimits, MAX_SOCKETS_PER_IP, DAILY_CAPS } from './limits.js';
 import { phoneFromEnv, createPhone, migratePlainPhone, E164_RE } from './phone.js';
 import { linksFromEnv, createLinks } from './links.js';
@@ -187,6 +188,7 @@ export async function createRelay({
   turn = turnFromEnv(),
   sfuNodes = clusterFromEnv(),
   models = modelsFromEnv(process.env, ROOT),
+  master = null, // inf512-v1 master key (64 bytes) for the state files; null keeps them as before
   scalvs = null, // { stateFile, ai }: run Scalvs next to this relay (see scalvsFromEnv)
   bots = null,   // { stateDir, allowLocalWebhooks }: the Bot API and +forgebot (see botsFromEnv)
   payments = paymentsFromEnv(process.env, log), // FabriC++ Plus checkout: off, test (Stripe test mode) or stub
@@ -243,8 +245,8 @@ export async function createRelay({
     : scalvs.ai.local ? createLocalAi({ ...scalvs.ai, log }) : createAi({ ...scalvs.ai, log }); // open model, or Claude
   // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
   const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
-  const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
-  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), log }) : null;
+  const bot = scalvs ? await createScalvs({ master, stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
+  const botHub = bots ? await createBots({ master, ...bots, isTaken: (h) => Boolean(store.getList(h)), log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
   const fromHub = (req) => Boolean(botHub) && LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for']
     && typeof req.headers['x-fabric-bot-hub'] === 'string' && sameSecret(req.headers['x-fabric-bot-hub'], botHub.hubSecret);
@@ -1240,7 +1242,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const scalvsAi = scalvs && (aiFromEnv() || localAiFromEnv(process.env, ROOT));
   const bots = botsFromEnv(process.env, dataFile);
   const google = scalvs ? createAiRegistry({ log: console.log }) : null; // Google (GEMINI_API_KEY) plus any AI_PROVIDERS_JSON entries; null when none
-  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
+  const master = await masterFromEnv();
+  const relay = await createRelay({ port, dataFile, master, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
   console.log(`FABRIC relay listening on ${relay.url}`);
   if (bots) console.log('[relay] Bot API on /bot<token>/<method>; text +forgebot.veil to make a bot');
   if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${google ? 'Google Gemini free tier first, then ' : ''}${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);

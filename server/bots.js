@@ -17,6 +17,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeStateJson, readStateJson } from './inf512-sync.js';
+import { infoFile } from './keys.js';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -68,16 +70,12 @@ export const isPrivateAddress = (ip) => !isPublicAddress(ip);
  * @param {Function} o.isTaken       (handle) => true when a FabriC++ account already has that handle
  * @param {boolean} [o.allowLocalWebhooks]  allow http://localhost webhooks (development, tests)
  */
-export async function createBots({ stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
+export async function createBots({ master = null, stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
   const hubSecret = rid(24); // lets the hub's own bot sockets past per-IP limits on loopback
   const files = stateDir ? { index: path.join(stateDir, 'index.json'), dev: (h) => path.join(stateDir, `${h.slice(1)}.json`) } : null;
-  const writeJson = (file, obj) => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(obj), { mode: 0o600 });
-    fs.renameSync(tmp, file); // never half a file: that would lose every session
-  };
-  const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
+  // inf512-v1 when a master key is set (FABRIC_MASTER_KEY): sealed on every write, plaintext files migrate on their next write
+  const writeJson = (file, obj) => writeStateJson(file, obj, master, infoFile(`bots/${path.basename(file)}`)); // atomic: never half a file
+  const readJson = (file) => readStateJson(file, master, infoFile(`bots/${path.basename(file)}`));
 
   // index: { v, bots: { [handle]: meta }, retired: [handles] }
   const index = (files && readJson(files.index)) || { v: 1, bots: {}, retired: [] };

@@ -1,4 +1,4 @@
-// inf512-v1 encryption for data the relay stores as plaintext today.
+﻿// inf512-v1 encryption for data the relay stores as plaintext today.
 //
 // "inf512-v1" means 512-bit key material (there is no AES-512): a 64-byte master key,
 // AES-256-GCM under HKDF-SHA-512 subkeys, frozen `INF5` envelope format. The reference
@@ -16,12 +16,12 @@
 //                                       people sent them.
 //
 // Master key: INF512_MASTER_KEY, 64 random bytes as hex (128 chars) or base64, one per relay
-// deployment. Without it everything behaves exactly as before — plaintext at rest — and one
+// deployment. Without it everything behaves exactly as before вЂ” plaintext at rest вЂ” and one
 // warning is logged on first use. Encryption must never be a silent behaviour change.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { sealGcm, openGcm } from '../third_party/inf512-v1/dist/src/node.js';
+import { sealGcm, openGcm } from '../third_party/inf512-v1/js/node.js';
 
 const PRODUCT = 'fabric';
 const MAGIC = [0x49, 0x4e, 0x46, 0x35]; // "INF5"
@@ -67,7 +67,7 @@ const infoOf = (purpose, id) => {
 
 /**
  * Seal UTF-8 `text` with `purpose` and record `id` (both bound into the HKDF info string).
- * Returns base64 (safe in TEXT columns and JSON files), or null when no master is configured —
+ * Returns base64 (safe in TEXT columns and JSON files), or null when no master is configured вЂ”
  * callers keep their existing plaintext then.
  */
 export function sealText(purpose, id, text) {
@@ -78,7 +78,7 @@ export function sealText(purpose, id, text) {
 
 /**
  * Open a value written by sealText. Returns null when there is no master, the value is not an
- * envelope (legacy plaintext — callers migrate by re-sealing on their next write), or the bytes
+ * envelope (legacy plaintext вЂ” callers migrate by re-sealing on their next write), or the bytes
  * are unparseable garbage. A real envelope that fails authentication (wrong key, tampered byte)
  * throws, so corruption is never mistaken for legacy data.
  */
@@ -142,3 +142,4 @@ const pathId = (file) => 'file-' + Buffer.from(String(file)).toString('base64url
 function encode(purpose, id, json) {
   return sealText(purpose, id, json) ?? json;
 }
+

@@ -606,6 +606,26 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
 | `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `INF512_MASTER_KEY` | inf512-v1 encryption at rest: 64 random bytes as hex (128 chars) or base64. Seals the relay-held copies of cloud backups, phone-call/text history, voicemail audio, and the Scalvs and bot state files (`data/scalvs.json`, `data/bots/*.json`). Unset (default) stores all of that as before, with one warning logged; encryption must never be a silent behaviour change. See *inf512-v1 at rest* below. |
+
+### inf512-v1 at rest
+
+There is no AES-512: **inf512-v1** means 512-bit key material — AES-256-GCM subkeys derived from a
+64-byte master key with HKDF-SHA-512, frozen `INF5` envelope format (spec and reference
+implementation: [third_party/inf512-v1](third_party/inf512-v1/SECURITY-ENCRYPTION.md)). End-to-end
+encryption between devices is unchanged and never touches this key; this layer only hides data the
+relay itself holds *in addition* to ciphertext: backup blobs, phone history boxes, relay-resident
+device state.
+
+- Every value is bound to its purpose and record id (`inf512-v1|fabric|<purpose>|<id>`), so a blob
+  cannot be replayed into another row or purpose.
+- Rows and files written before the key was set migrate on their next read or write; nothing is
+  rewritten in bulk on startup. A failed authentication throws (HTTP 503) rather than masquerading
+  as legacy plaintext.
+- Rotating: set the new key, then `reseal()` each file vault with the previous master (see
+  `server/atrest.js`); database rows re-seal themselves as they are touched.
+- Generate a key with `node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"`.
+  Keep it beside the database credentials, not inside them.
 
 ### Supabase backend
 

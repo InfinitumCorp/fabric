@@ -20,6 +20,7 @@ import { peekSealed, openSealed, isDeliveryKey } from '../shared/sealed.js';
 import { receiptPayload } from '../shared/chat.js';
 import { runTask } from './scalvs-tasks.js';
 import { solvePow } from '../shared/pow.js';
+import { fileVault } from './atrest.js';
 
 export const SCALVS_HANDLE = '@scalvs.veil';
 const SEEN_KEEP = 2000;
@@ -34,16 +35,13 @@ export function scalvsFromEnv(env = process.env, dataFile = null) {
   return { stateFile };
 }
 
-/** Create Scalvs's account (account key + one device) on first start, or load it. */
-async function loadState(stateFile) {
+/** Create Scalvs's account (account key + one device) on first start, or load it.
+ *  Through a vault when one is given, so an INF512 master turns data/scalvs.json into an
+ *  encrypted envelope at rest (legacy plaintext files migrate on first load). */
+async function loadState(stateFile, vault) {
+  if (vault) return vault.load();
   if (stateFile && fs.existsSync(stateFile)) return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  const account = await generateSigningKey();
-  const device = { id: newDeviceId(), keys: await generateUserIdentity() };
-  const list = await signDeviceList(account.privateJwk, {
-    handle: SCALVS_HANDLE, version: 1, account: account.publicJwk,
-    devices: [{ id: device.id, name: 'Scalvs', dh: device.keys.dh.publicJwk, sig: device.keys.sig.publicJwk, addedAt: Date.now() }],
-  });
-  return { v: 1, handle: SCALVS_HANDLE, account, device, list, sessions: emptyStore(), contacts: {}, seen: [], reminders: [] };
+  return null;
 }
 
 /**
@@ -55,14 +53,22 @@ async function loadState(stateFile) {
  *                                   (open model), or null for built-in tasks only
  */
 export async function createScalvs({ stateFile = null, ai = null, log = console.log, now = Date.now, reconnectMs = 1000 } = {}) {
-  const state = await loadState(stateFile);
+  const vault = stateFile ? fileVault(stateFile, { purpose: 'scalvs-state' }) : null;
+  let state = await loadState(stateFile, vault);
+  if (!state) {
+    const account = await generateSigningKey();
+    const device = { id: newDeviceId(), keys: await generateUserIdentity() };
+    const list = await signDeviceList(account.privateJwk, {
+      handle: SCALVS_HANDLE, version: 1, account: account.publicJwk,
+      devices: [{ id: device.id, name: 'Scalvs', dh: device.keys.dh.publicJwk, sig: device.keys.sig.publicJwk, addedAt: Date.now() }],
+    });
+    state = { v: 1, handle: SCALVS_HANDLE, account, device, list, sessions: emptyStore(), contacts: {}, seen: [], reminders: [] };
+  }
   const save = () => {
-    if (!stateFile) return;
-    // write-then-rename, so a crash never leaves half a file (that would lose every session)
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-    const tmp = `${stateFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-    fs.renameSync(tmp, stateFile);
+    if (!vault) return;
+    // the vault writes through tmp+rename (never half a file) and seals when INF512_MASTER_KEY
+    // is set; plaintext passthrough keeps the old behaviour otherwise
+    vault.save(state);
   };
   save();
 

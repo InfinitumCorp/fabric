@@ -1,4 +1,4 @@
-﻿// inf512-v1 encryption for data the relay stores as plaintext today.
+// inf512-v1 encryption for data the relay stores as plaintext today.
 //
 // "inf512-v1" means 512-bit key material (there is no AES-512): a 64-byte master key,
 // AES-256-GCM under HKDF-SHA-512 subkeys, frozen `INF5` envelope format. The reference
@@ -123,18 +123,43 @@ export function fileVault(file, { purpose }) {
     /** Serialise and seal. Overwrites only via tmp+rename, so a crash never halves a file. */
     save(obj) { write(encode(purpose, pathId(file), JSON.stringify(obj))); },
     /**
-     * Re-seal the file in place with the current master (key rotation): reads either format,
-     * writes back sealed. No-op when nothing is there or encryption is off.
+     * Re-seal the file in place under the current master:
+     * - no argument: migrates a legacy plaintext file (or one sealed under the current master)
+     *   into an INF5 envelope — the first-enable step of a rollout;
+     * - `previous` (a 64-byte Uint8Array): the master that sealed the file before a key rotation.
+     *
+     * Returns true when the file now sits on disk sealed under the current master, false when
+     * there was nothing to do (missing file, encryption off) or nothing could be opened.
      */
-    reseal() {
-      if (!fs.existsSync(file)) return false;
+    reseal(previous = null) {
+      const master = atRestMaster();
+      if (!fs.existsSync(file) || !master) return false;
       const raw = fs.readFileSync(file, 'utf8');
-      if (!atRestMaster()) return false;
-      write(encode(purpose, pathId(file), openText(purpose, pathId(file), raw) ?? raw));
+      const id = pathId(file);
+      let json = null;
+      try {
+        json = openText(purpose, id, raw); // current master; null for legacy plaintext
+      } catch {
+        json = null; // wrong or rotated-away master; fall through to `previous`
+      }
+      if (json == null && isPlainJson(raw)) json = raw;
+      if (json == null && previous) {
+        try {
+          json = Buffer.from(openGcm(previous, infoOf(purpose, id), new Uint8Array(Buffer.from(raw, 'base64')))).toString('utf8');
+        } catch {
+          return false; // neither key opens it: leave the file alone rather than destroy it
+        }
+      }
+      if (json == null) return false;
+      write(encode(purpose, id, json));
       return true;
     },
   };
 }
+
+const isPlainJson = (raw) => {
+  try { void JSON.parse(raw); return true; } catch { return false; }
+};
 
 /** Stable, non-secret short id so envelopes can move with their file (one info string per file). */
 const pathId = (file) => 'file-' + Buffer.from(String(file)).toString('base64url').replace(/[-_]/g, '').slice(-24).toLowerCase();

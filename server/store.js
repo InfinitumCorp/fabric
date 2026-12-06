@@ -432,7 +432,11 @@ export function openStore(file = null, { importJson = null } = {}) {
       return Number(r.lastInsertRowid);
     },
     finishPhoneEvent(handle, seq, box) {
-      const n = db.prepare('UPDATE phone_log SET event = ? WHERE handle = ? AND seq = ?').run(JSON.stringify(box), String(handle), Number(seq)).changes;
+      // Sealed at rest under INF512_MASTER_KEY (info bound to handle|seq); plain JSON otherwise.
+      // Rows written before encryption was switched on migrate when they are next read.
+      const json = JSON.stringify(box);
+      const sealed = sealText('phone-event', `${handle}/${seq}`, json);
+      const n = db.prepare('UPDATE phone_log SET event = ? WHERE handle = ? AND seq = ?').run(sealed ?? json, String(handle), Number(seq)).changes;
       if (!n) throw new Error('phone event missing');
     },
     deletePhoneEvent(handle, seq) {
@@ -440,21 +444,34 @@ export function openStore(file = null, { importJson = null } = {}) {
       db.prepare('DELETE FROM phone_log WHERE handle = ? AND seq = ?').run(String(handle), Number(seq));
     },
     putPhoneAudio(handle, seq, box) {
+      const json = JSON.stringify(box);
+      const sealed = sealText('phone-audio', `${handle}/${seq}`, json);
       db.prepare('INSERT INTO phone_audio (seq, handle, box) VALUES (?, ?, ?) ON CONFLICT (seq) DO UPDATE SET box = excluded.box, handle = excluded.handle')
-        .run(Number(seq), String(handle), JSON.stringify(box));
+        .run(Number(seq), String(handle), sealed ?? json);
     },
     phoneAudio: (handle, seq) => {
       const r = db.prepare('SELECT box FROM phone_audio WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
-      return r ? JSON.parse(r.box) : null;
+      if (!r) return null;
+      try {
+        return JSON.parse(openText('phone-audio', `${handle}/${seq}`, r.box) ?? r.box);
+      } catch (e) {
+        throw Object.assign(new Error(`stored voicemail for ${handle}/${seq} failed authentication (${e.message})`), { status: 503 });
+      }
     },
     phoneView(row) {
-      const box = JSON.parse(row.event);
+      let raw;
+      try {
+        raw = openText('phone-event', `${row.handle}/${row.seq}`, row.event) ?? row.event;
+      } catch (e) {
+        throw Object.assign(new Error(`stored phone event ${row.handle}/${row.seq} failed authentication (${e.message})`), { status: 503 });
+      }
+      const box = JSON.parse(raw);
       return { seq: row.seq, at: row.at, ...(row.via ? { via: row.via } : {}), box };
     },
-    phoneLog: (handle, limit = 100) => db.prepare('SELECT seq, at, event, via FROM phone_log WHERE handle = ? ORDER BY seq DESC LIMIT ?')
+    phoneLog: (handle, limit = 100) => db.prepare('SELECT seq, handle, at, event, via FROM phone_log WHERE handle = ? ORDER BY seq DESC LIMIT ?')
       .all(String(handle), limit).map((r) => store.phoneView(r)).reverse(),
     phoneEvent: (handle, seq) => {
-      const r = db.prepare('SELECT seq, at, event, via FROM phone_log WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
+      const r = db.prepare('SELECT seq, handle, at, event, via FROM phone_log WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
       return r ? store.phoneView(r) : null;
     },
     callOwner: (callSid) => db.prepare('SELECT handle FROM phone_log WHERE call_sid = ? ORDER BY seq LIMIT 1').get(String(callSid)) || null,

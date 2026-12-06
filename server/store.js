@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { sealText, openText } from './atrest.js';
 
 const SCHEMA_VERSION = 1;
 const GENESIS = '0'.repeat(64);
@@ -161,9 +162,24 @@ export function openStore(file = null, { importJson = null } = {}) {
       db.prepare('DELETE FROM cid_links WHERE handle = ?').run(String(handle));
       db.prepare('DELETE FROM cloud_backups WHERE handle = ?').run(String(handle));
     },
-    putBackup: (handle, blob, at = Date.now()) => db.prepare('INSERT INTO cloud_backups (handle, blob, updated_at) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at').run(String(handle), blob, at),
+    // cloud_backups.blob: the client's own encrypted backup JSON, relay-wrapped. Sealed again at
+    // rest under INF512_MASTER_KEY (info bound to the handle); legacy plaintext rows migrate when
+    // they are next read.
+    putBackup: (handle, blob, at = Date.now()) => {
+      const sealed = sealText('cid-backup', String(handle), String(blob));
+      return db.prepare('INSERT INTO cloud_backups (handle, blob, updated_at) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at')
+        .run(String(handle), sealed ?? String(blob), at);
+    },
     backupInfo: (handle) => db.prepare('SELECT length(blob) AS size, updated_at AS updatedAt FROM cloud_backups WHERE handle = ?').get(String(handle)) || null,
-    getBackup: (handle) => db.prepare('SELECT blob FROM cloud_backups WHERE handle = ?').get(String(handle))?.blob || null,
+    getBackup: (handle) => {
+      const stored = db.prepare('SELECT blob FROM cloud_backups WHERE handle = ?').get(String(handle))?.blob || null;
+      if (!stored) return null;
+      try {
+        return openText('cid-backup', String(handle), stored) ?? stored; // legacy rows: plain JSON
+      } catch (e) {
+        throw Object.assign(new Error(`stored backup for ${handle} failed authentication (${e.message})`), { status: 503 });
+      }
+    },
     getDeliveryKey: (handle) => db.prepare('SELECT key FROM delivery_keys WHERE handle = ?').get(String(handle))?.key || null,
     setDeliveryKey: (handle, key) => db.prepare('INSERT INTO delivery_keys (handle, key) VALUES (?, ?) ON CONFLICT (handle) DO UPDATE SET key = excluded.key').run(String(handle), key),
 

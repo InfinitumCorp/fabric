@@ -147,11 +147,11 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
 
 const styles = StyleSheet.create({
   card: { alignSelf: "stretch", borderTopWidth: 1, borderColor: theme.line, paddingTop: 16, gap: 12 },
-  heading: { fontSize: 18, color: theme.ink },
+  heading: { fontSize: 18, fontWeight: "400", letterSpacing: -0.36, color: theme.ink },
   sub: { fontSize: 13, color: theme.muted },
-  btn: { minHeight: 44, borderWidth: 1, borderColor: theme.ink, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  btn: { minHeight: 44, borderWidth: 1, borderColor: theme.ink, borderRadius: theme.radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, backgroundColor: theme.paper },
   primary: { backgroundColor: theme.accent, borderColor: theme.accent },
   primaryText: { color: theme.paper, fontSize: 15 },
   btnText: { color: theme.ink, fontSize: 15 },
-  error: { color: "#b3261e", fontSize: 13 },
+  error: { color: theme.ink, fontSize: 13, fontWeight: "700" },
 });

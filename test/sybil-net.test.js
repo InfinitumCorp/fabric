@@ -11,6 +11,8 @@ test('netblock: IPv4 /24, IPv6 /48, mapped and loopback', () => {
   assert.equal(netblock('203.0.113.7'), '203.0.113.0/24');
   assert.equal(netblock('::ffff:203.0.113.200'), '203.0.113.0/24');
   assert.equal(netblock('2001:db8:5:1::9'), '2001:db8:5::/48');
+  assert.equal(netblock('2001:db8:5::1.2.3.4'), '2001:db8:5::/48', 'trailing dotted IPv4 part');
+  assert.equal(netblock('2001:DB8:5:7::9%eth0'), '2001:db8:5::/48', 'case and zone id');
   assert.equal(netblock('2001:0DB8:0005:ffff:1:2:3:4'), '2001:db8:5::/48');
   assert.notEqual(netblock('2001:db8:6::1'), netblock('2001:db8:5::1'));
   assert.ok(isLoopback('127.0.0.1') && isLoopback('::1') && isLoopback('::ffff:127.0.0.1'));

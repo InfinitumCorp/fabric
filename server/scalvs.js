@@ -27,6 +27,11 @@ const TASKS_PER_WINDOW = 20;    // per account
 const TASK_WINDOW_MS = 10 * 60_000;
 const REMINDER_TICK_MS = 5_000;
 const LIST_TTL_MS = 10 * 60_000; // re-check a contact's device list this often
+// Envelopes name their sender before anything is verified, so a forced directory lookup for an
+// unknown sender is capped: once per handle a minute, and at most this many handles a minute
+// (the relay's lookup budget is shared with our own sends).
+const FORCE_GAP_MS = 60_000;
+const FORCE_MAX = 30;
 
 export function scalvsFromEnv(env = process.env, dataFile = null) {
   if (env.FABRIC_SCALVS === '0') return null;
@@ -119,7 +124,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
 
   // ---------- contacts: signed device lists, account key pinned on first contact ----------
   async function listOf(handle, { force = false } = {}) {
-    const c = state.contacts[handle];
+    const c = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : undefined;
     if (c && !force && now() - c.checkedAt < LIST_TTL_MS) return c.list.payload;
     const { list } = await request({ type: 'lookup', handle }, 'directory');
     const payload = await verifyDeviceList(list, { handle, account: c?.account ?? null, minVersion: c?.list.payload.version ?? 0 });
@@ -128,9 +133,19 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     return payload;
   }
 
+  const forced = new Map(); // handle → when its list was last fetched because a device was missing
+  function mayForce(handle) {
+    const t = now();
+    for (const [k, at] of forced) if (t - at >= FORCE_GAP_MS) forced.delete(k);
+    if (forced.has(handle) || forced.size >= FORCE_MAX) return false;
+    forced.set(handle, t);
+    return true;
+  }
+
   async function deviceOf(handle, deviceId) {
-    let dev = state.contacts[handle] && findDevice(state.contacts[handle].list.payload, deviceId);
-    if (!dev) dev = findDevice(await listOf(handle, { force: true }), deviceId);
+    const known = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : null;
+    let dev = known && findDevice(known.list.payload, deviceId);
+    if (!dev && mayForce(handle)) dev = findDevice(await listOf(handle, { force: true }), deviceId);
     return dev;
   }
 

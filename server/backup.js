@@ -28,6 +28,8 @@ export function backupFromEnv(env = process.env) {
   const name = env.FABRIC_BACKUP_NAME || 'relay';
   if (!NAME.test(name)) throw new Error('FABRIC_BACKUP_NAME must match [a-z0-9-]{1,40}');
   const minutes = Number(env.FABRIC_BACKUP_MINUTES || 2);
+  // NaN or Infinity would reach setInterval as a 1 ms timer
+  if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('FABRIC_BACKUP_MINUTES must be a positive number');
   return { url: url.toString(), gatewayKey: env.FABRIC_SUPABASE_KEY, key, name, intervalMs: Math.max(0.1, minutes) * 60_000 };
 }
 

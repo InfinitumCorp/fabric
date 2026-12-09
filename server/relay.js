@@ -722,6 +722,7 @@ export async function createRelay({
       for (const [id, m] of mailboxes) if (m.expires < now) mailboxes.delete(id);
       store.sweepTickets(now);
       cidSvc?.sweep();
+      linksSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
       phoneSvc?.sweep();
       newAddressNet?.sweep();

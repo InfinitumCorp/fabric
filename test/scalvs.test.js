@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
 import { runTask, calc, parseDuration, fmtDuration, MAX_REMINDERS } from '../server/scalvs-tasks.js';
 import Anthropic from '@anthropic-ai/sdk';
-import { createAi, aiFromEnv, DEFAULT_MODEL } from '../server/scalvs-ai.js';
+import { createAi, aiFromEnv, DEFAULT_MODEL, idleSweeper } from '../server/scalvs-ai.js';
 import { SCALVS_HANDLE } from '../server/scalvs.js';
 import { generateUserIdentity, generateSigningKey, ownershipProof } from '../shared/crypto.js';
 import { SessionManager, emptyStore } from '../shared/session.js';
@@ -427,4 +427,18 @@ test('open-model files are pinned: the pinned commit, and nothing kept or loaded
     if (qwen.files[f]) assert.equal(p.sha256, qwen.files[f].sha256, f);
   }
   assert.throws(() => localPins({ models: {} }), /no commit/);
+});
+
+test('AI chats idle past the limit and quota counters from earlier days are dropped', () => {
+  let t = Date.UTC(2026, 11, 10, 12);
+  const chats = new Map([['old', { at: t - 2 * 3600_000 }], ['fresh', { at: t - 60_000 }]]);
+  const used = new Map([['old', { day: '2026-12-09', n: 3 }], ['fresh', { day: '2026-12-10', n: 1 }]]);
+  const sweep = idleSweeper(chats, used, () => t, 3600_000);
+  sweep();
+  assert.deepEqual([...chats.keys()], ['fresh']);
+  assert.deepEqual([...used.keys()], ['fresh']);
+  chats.set('x', { at: 0 }); t += 1000; sweep();
+  assert.ok(chats.has('x'), 'at most one sweep a minute');
+  t += 60_000; sweep();
+  assert.ok(!chats.has('x'));
 });

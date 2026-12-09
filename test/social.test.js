@@ -49,3 +49,16 @@ test('presence: stored only for "everyone", removed when the choice narrows', ()
   // an unknown choice falls back to contacts, the private default
   assert.equal(social.setPresence('@bo.veil', { visibility: 'garbage' }).visibility, 'contacts');
 });
+
+test('reports: one row per reporter, target and category a day, and at most 50 a day', () => {
+  const { store, social, tick } = setup();
+  const a = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  const b = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  assert.equal(b.id, a.id, 'same report again is the same row');
+  for (let i = 0; i < 49; i++) social.report('@me_1.veil', { handle: `@target_${i}.veil`, category: 'abuse' });
+  assert.throws(() => social.report('@me_1.veil', { handle: '@one_more.veil', category: 'abuse' }), (e) => e.status === 429);
+  assert.ok(social.report('@me_2.veil', { handle: '@one_more.veil', category: 'abuse' }).id, 'others are not affected');
+  tick(24 * 3600_000 + 1);
+  assert.ok(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'abuse' }).id, 'the next day works again');
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter = '@me_1.veil'").get().n, 51);
+});

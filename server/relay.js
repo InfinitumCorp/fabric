@@ -24,7 +24,7 @@ import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64,
+  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64, keyId,
 } from '../shared/crypto.js';
 import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
@@ -920,7 +920,11 @@ export async function createRelay({
           if (wait) return fail('too many new addresses from this network today; try again later', { retryAfter: wait });
         }
 
-        if (!existing || payload.version > existing.payload.version) applyList(handle, list);
+        // the checks above awaited: another socket may have taken this address or moved its list on
+        const current = store.getList(handle);
+        if (current && !existing && keyId(current.payload.account) !== keyId(payload.account)) return fail('handle taken');
+        if (current && payload.version < current.payload.version && !findDevice(current.payload, deviceId)) return fail('device not on the account');
+        if (!current || payload.version > current.payload.version) applyList(handle, list);
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
         cidProof = null;
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };

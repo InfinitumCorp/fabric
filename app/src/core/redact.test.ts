@@ -10,3 +10,11 @@ test("redacts user ids, tokens and bodies", () => {
   assert.ok(!out.includes("meet at 9"));
   assert.match(out, /\[user\]/);
 });
+
+test("redacts FABRIC handles, phone numbers, Basic auth, secrets and quoted bodies with escapes", () => {
+  const out = redact('from @ana_b.veil to +1 555-765-4321 and +15557654321 Basic dXNlcjpwYXNz secret=s3cr3t sig=AbC code=123456 body="say \\"hi\\" ok"');
+  for (const leak of ["ana_b", "765-4321", "15557654321", "dXNlcjpwYXNz", "s3cr3t", "AbC", "123456", "say", "hi", " ok"]) {
+    assert.ok(!out.includes(leak), `${leak} leaked: ${out}`);
+  }
+  assert.equal(redact("took 120 ms, 3 + 4 items"), "took 120 ms, 3 + 4 items");
+});

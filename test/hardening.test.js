@@ -294,6 +294,11 @@ test('operator endpoints and metadata', async (t) => {
     assert.deepEqual((await ok.json()).allocations, { [a.handle]: 7000 });
     assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, '{bad')).status, 400);
     assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, 'x'.repeat(20_000))).status, 413);
+    for (const body of ['null', '[1]', '42']) {
+      assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, body)).status, 400, `${body} is not an object`);
+      const g = await fetch(`${base}/api/plus/grants`, { method: 'POST', headers: { authorization: `Bearer ${operatorToken}` }, body });
+      assert.equal(g.status, 400, `grants: ${body}`);
+    }
   });
 
   await t.test('public endpoints show totals, not who earns what', async () => {

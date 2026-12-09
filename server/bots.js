@@ -643,6 +643,8 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       }
     },
     newMessageId,
+    /** Drop refilled rate-limit buckets (the relay calls this every minute). */
+    sweep() { for (const b of Object.values(limits)) b.sweep(); },
   };
   return api;
 }

@@ -440,7 +440,11 @@ export async function createRelay({
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
-    try { return JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    let v;
+    try { v = JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    // every JSON route takes an object; null or a list would only fail later, as a 500
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('expected a JSON object'), { status: 400 });
+    return v;
   }
 
   async function handleHttp(req, res) {
@@ -586,7 +590,7 @@ export async function createRelay({
         if (!phoneSvc) return json(404, { error: 'phone not configured' });
         if (req.method === 'POST') {
           const { number, handle } = await readJson(req);
-          if (!E164_RE.test(String(number))) return json(400, { error: 'number must be E.164, like +15551234567' });
+          if (typeof number !== 'string' || !E164_RE.test(number)) return json(400, { error: 'number must be E.164, like +15551234567' });
           if (handle !== null && !(isValidHandle(handle) && store.getList(handle))) return json(400, { error: 'unknown handle' });
           if (store.ownerOfNumber(number)?.burner) return json(409, { error: 'that number is lent out as a burner' });
           store.removeFromPool(number);
@@ -602,7 +606,7 @@ export async function createRelay({
         if (req.method === 'POST') {
           const { add = [], remove = [] } = await readJson(req);
           if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > 500) return json(400, { error: 'add and remove are lists of numbers' });
-          const bad = [...add, ...remove].find((n) => !E164_RE.test(String(n)));
+          const bad = [...add, ...remove].find((n) => typeof n !== 'string' || !E164_RE.test(n));
           if (bad !== undefined) return json(400, { error: `not E.164: ${String(bad).slice(0, 20)}` });
           const skipped = add.filter((n) => !store.addToPool(n));
           for (const n of remove) store.removeFromPool(n); // a number already lent stays with its owner until burned
@@ -728,6 +732,7 @@ export async function createRelay({
       for (const [id, m] of mailboxes) if (m.expires < now) mailboxes.delete(id);
       store.sweepTickets(now);
       cidSvc?.sweep();
+      botHub?.sweep?.();
       linksSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
       phoneSvc?.sweep();

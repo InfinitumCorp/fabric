@@ -1028,6 +1028,8 @@ export async function createRelay({
             const over = tooManyDevices(me.handle, cur, next);
             if (over) return fail(over);
           } catch (e) { return fail(e.message); }
+          // checked while awaiting: a newer list may have landed meanwhile; never go back to an older one
+          if (msg.list.payload.version <= store.getList(me.handle).payload.version) return fail('the device list changed meanwhile; try again');
           applyList(me.handle, msg.list);
           notifyAccount(me.handle, { type: 'devices', list: msg.list });
           return send(ws, { type: 'devices_updated', ref: msg.ref });

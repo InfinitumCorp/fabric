@@ -182,7 +182,9 @@ in FabriC++ call history). Browsers and tablets without a SIM don't show the but
 
 Toll-fraud guards: only allowed calling codes, no US premium-rate numbers (900/976), outgoing calls capped at
 30 an hour and texts at 60 an hour per account, a 4-hour call limit, and caller ID is always the account's own number
-or one of its own burners.
+or one of its own burners. Incoming texts and calls are written to an account's history at up to 600 an hour (60 at
+once); past that, calls still ring but no history row is kept. Voicemail audio is deleted from Twilio as soon as it is
+recorded, whether or not it could be sealed to the account's devices.
 
 ### Burner numbers (add-on, paused)
 

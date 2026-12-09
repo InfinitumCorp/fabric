@@ -389,3 +389,15 @@ test('relay: a malformed WebSocket frame closes that socket and leaves the relay
   assert.equal(hello.type, 'hello');
   ok.close();
 });
+
+test('relay: malformed %-escapes in a path are a client error, not a logged server error', async (t) => {
+  const logs = [];
+  const relay = await createRelay({ port: 0, dataFile: null, log: (m) => logs.push(m), bots: { stateDir: null } });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  assert.equal((await fetch(`${base}/api/channels/%E0%A4`)).status, 400);
+  const bot = await fetch(`${base}/bot%E0%A4:x/getMe`);
+  assert.equal(bot.status, 401);
+  assert.equal((await bot.json()).ok, false);
+  assert.ok(!logs.some((m) => /URIError/.test(m)), logs.join('\n'));
+});

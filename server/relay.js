@@ -519,7 +519,9 @@ export async function createRelay({
       // ----- public channels: readable by anyone, which is why they are not end-to-end encrypted -----
       const chan = /^\/api\/channels\/([^/]{1,40})$/.exec(url.pathname);
       if (chan) {
-        const p = spaces.publicPreview(decodeURIComponent(chan[1]));
+        let name;
+        try { name = decodeURIComponent(chan[1]); } catch { return json(400, { error: 'bad address' }); }
+        const p = spaces.publicPreview(name);
         return p ? json(200, p) : json(404, { error: 'no public channel at that address' });
       }
       if (url.pathname === '/api/cid/backup') {

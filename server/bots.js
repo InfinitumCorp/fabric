@@ -54,6 +54,8 @@ class ApiError extends Error {
   constructor(code, description, parameters) { super(description); Object.assign(this, { code, parameters }); }
 }
 const bad = (d) => new ApiError(400, `Bad Request: ${d}`);
+/** A path piece with a malformed %-escape is no token at all, not a server error. */
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch { return ''; } };
 
 const sha = (s) => createHash('sha256').update(String(s)).digest();
 const rid = (n = 18) => randomBytes(n).toString('base64url');
@@ -565,7 +567,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
         e.parameters?.retry_after ? { 'retry-after': String(e.parameters.retry_after) } : {});
     };
     try {
-      const meta = botForToken(decodeURIComponent(m[1]));
+      const meta = botForToken(safeDecode(m[1]));
       if (!meta) throw new ApiError(401, 'Unauthorized: unknown or replaced token');
       const r = live.get(meta.handle);
       if (!r) throw new ApiError(503, 'Service Unavailable: the bot is starting');

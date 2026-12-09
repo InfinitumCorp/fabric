@@ -370,3 +370,22 @@ test('TLS with HSTS', { skip: !hasOpenssl && 'openssl not installed' }, async (t
   res.resume();
   assert.ok(relay.url.startsWith('https://'));
 });
+
+test('relay: a malformed WebSocket frame closes that socket and leaves the relay up', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const url = `ws://127.0.0.1:${relay.port}/ws`;
+  const headers = { origin: `http://127.0.0.1:${relay.port}` };
+  const bad = new WebSocket(url, { headers });
+  await new Promise((r, j) => { bad.once('open', r); bad.once('error', j); });
+  // a masked text frame (FIN, opcode 1) whose one byte is not UTF-8: the relay's parser rejects it
+  const closed = new Promise((r) => bad.once('close', (code) => r(code)));
+  bad.on('error', () => {});
+  bad._socket.write(Buffer.from([0x81, 0x81, 0, 0, 0, 0, 0xff]));
+  assert.equal(await closed, 1007);
+  // the process is still serving
+  const ok = new WebSocket(url, { headers });
+  const hello = await new Promise((r, j) => { ok.once('message', (m) => r(JSON.parse(m))); ok.once('error', j); });
+  assert.equal(hello.type, 'hello');
+  ok.close();
+});

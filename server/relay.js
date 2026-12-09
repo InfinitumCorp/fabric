@@ -739,6 +739,9 @@ export async function createRelay({
     socketsPerIp.set(ip, (socketsPerIp.get(ip) || 0) + 1);
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
+    // a malformed frame (bad UTF-8, reserved opcode, over maxPayload) emits 'error' and then closes
+    // the socket; without a listener that error would end the whole relay process
+    ws.on('error', () => {});
     const connKey = randomId();
     const nonce = b64(globalThis.crypto.getRandomValues(new Uint8Array(24)));
     let me = null; // { handle, deviceId, addr }

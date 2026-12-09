@@ -93,6 +93,24 @@ export function nodeFetch(url, { method = 'GET', headers = {} } = {}, hops = 0) 
   });
 }
 
+/** At most `limit` bytes of a body (web or node stream); the rest is never read. */
+export async function readUpTo(body, limit) {
+  if (!body) return Buffer.alloc(0);
+  const stream = body.getReader ? Readable.fromWeb(body) : body;
+  const parts = [];
+  let n = 0;
+  try {
+    for await (const c of stream) {
+      parts.push(c);
+      n += c.length;
+      if (n >= limit) break;
+    }
+  } finally {
+    if (n >= limit) stream.destroy();
+  }
+  return Buffer.concat(parts).subarray(0, limit);
+}
+
 const cancelBody = (body) => { try { if (body?.cancel) body.cancel().catch(() => {}); else body?.destroy?.(); } catch { /* gone */ } };
 
 export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFetch, log = () => {} }) {
@@ -167,7 +185,7 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
           cancelBody(up.body); // a source that ignores ranges: don't read the whole file for one byte
           res.writeHead(up.status === 404 ? 404 : up.ok ? 416 : 502); res.end(); return true;
         }
-        const buf = Buffer.from(await up.arrayBuffer()).subarray(0, want + 1);
+        const buf = await readUpTo(up.body, want + 1); // a source sending more than asked is cut off, not buffered
         const cr = up.headers.get('content-range');
         res.writeHead(206, { ...headers(buf.length), ...(cr ? { 'content-range': cr } : {}) });
         res.end(req.method === 'HEAD' ? undefined : buf);

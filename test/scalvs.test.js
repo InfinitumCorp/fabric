@@ -31,7 +31,7 @@ test('calc: arithmetic without eval, precedence, functions, nothing else', () =>
   assert.equal(calc('1,000 * 3'), 3000);
   assert.equal(calc('6 × 7 ÷ 2'), 21);
   assert.ok(Math.abs(calc('pi') - Math.PI) < 1e-12);
-  for (const bad of ['process.exit()', '2+', '(1', 'constructor', '1/0', 'alert(1)', '']) assert.throws(() => calc(bad), bad);
+  for (const bad of ['process.exit()', '2+', '(1', 'constructor', '1/0', 'alert(1)', '', 'constructor(5)+1', 'toString(1)', '__proto__']) assert.throws(() => calc(bad), bad);
   assert.throws(() => calc('('.repeat(150) + '1' + ')'.repeat(150)), 'deep nesting is refused');
 });
 

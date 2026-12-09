@@ -90,8 +90,8 @@ export function calc(src) {
       if (!tk) throw new Error('unexpected end');
       if (tk.t === 'num') return tk.v;
       if (tk.t === 'id') {
-        if (tk.v in CONSTS) return CONSTS[tk.v];
-        const f = FUNCS[tk.v];
+        if (Object.hasOwn(CONSTS, tk.v)) return CONSTS[tk.v];
+        const f = Object.hasOwn(FUNCS, tk.v) ? FUNCS[tk.v] : null;
         if (!f || !eat('(')) throw new Error(`unknown ${tk.v}`);
         const v = expr();
         if (!eat(')')) throw new Error('missing )');

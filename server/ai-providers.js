@@ -125,7 +125,7 @@ export function createHttpProvider(entry, { fetchImpl = globalThis.fetch, now = 
         last = new Error('empty reply'); cool(model, COOLDOWN_MS); continue;
       }
       const ra = Number(res.headers?.get?.('retry-after'));
-      cool(model, res.status === 429 && isZeroQuota(text) ? ZERO_QUOTA_MS : Number.isFinite(ra) && ra > 0 ? ra * 1000 : COOLDOWN_MS);
+      cool(model, res.status === 429 && isZeroQuota(text) ? ZERO_QUOTA_MS : Number.isFinite(ra) && ra > 0 ? Math.min(ra, 3600) * 1000 : COOLDOWN_MS);
       last = new Error(`${entry.name} ${res.status}`);
     }
     throw last || new Error(`${entry.name}: no models available`);

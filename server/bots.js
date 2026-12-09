@@ -32,6 +32,7 @@ import { isPublicAddress, pinnedRequest } from './linkpreview.js';
 const apiMarkup = (rm) => { try { return markupFromApi(rm); } catch (e) { throw new ApiError(400, `Bad Request: ${e.message}`); } };
 import { newBotState, createBotDevice } from './bot-device.js';
 import { createForge } from './bot-forge.js';
+import { readBody } from './body.js';
 
 export const MAX_BOTS_PER_OWNER = 20;
 const MAX_QUEUE = 1000;
@@ -541,11 +542,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
   async function bodyOf(req, url) {
     const q = Object.fromEntries(url.searchParams);
     if (req.method !== 'POST') return q;
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > MAX_BODY) throw new ApiError(413, 'Request Entity Too Large');
-    }
+    const body = await readBody(req, MAX_BODY, () => new ApiError(413, 'Request Entity Too Large'));
     if (!body) return q;
     const type = String(req.headers['content-type'] || '');
     if (type.includes('application/x-www-form-urlencoded')) return { ...q, ...Object.fromEntries(new URLSearchParams(body)) };

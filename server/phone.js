@@ -34,6 +34,7 @@ import { isPhoneBox, sealToDevices } from '../shared/sealbox.js';
 import { Buckets } from './limits.js';
 import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
+import { readBody } from './body.js';
 
 export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const PHONE_LOG_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -234,11 +235,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   }
 
   async function readForm(req, max = 20_000) {
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > max) throw Object.assign(new Error('body too large'), { status: 413 });
-    }
+    const body = await readBody(req, max);
     return Object.fromEntries(new URLSearchParams(body));
   }
 
@@ -273,10 +270,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     if (buckets.burnIp.take(req.socket?.remoteAddress || '?')) return out(429, { error: 'too many tries: wait an hour' });
     let body;
     try {
-      let raw = '';
-      for await (const chunk of req) { raw += chunk; if (raw.length > 2048) return out(413, { error: 'body too large' }); }
-      body = JSON.parse(raw);
-    } catch { return out(400, { error: 'send JSON: {"handle", "code"}' }); }
+      body = JSON.parse(await readBody(req, 2048));
+    } catch (e) { if (e.status === 413) return out(413, { error: 'body too large' }); return out(400, { error: 'send JSON: {"handle", "code"}' }); }
     const handle = String(body?.handle || '').trim().toLowerCase();
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';
     let hash;

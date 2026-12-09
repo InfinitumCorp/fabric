@@ -58,6 +58,7 @@ import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
+import { readBody } from './body.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -424,17 +425,9 @@ export async function createRelay({
     return LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
   }
 
-  // Bytes are joined before decoding: a UTF-8 character split across two chunks would otherwise
-  // decode as U+FFFD (and break signatures over the body, such as Stripe's). `max` counts bytes.
+  // byte-exact (signatures such as Stripe's are over the raw body); `max` counts bytes
   async function readRaw(req, max = 10_000) {
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > max) throw Object.assign(new Error('body too large'), { status: 413 });
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks).toString('utf8');
+    return readBody(req, max);
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);

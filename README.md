@@ -419,6 +419,7 @@ WebAssembly can use several threads. Try it in Chrome with the built-in models h
 | `FABRIC_MODELS=0` | Turn the model pass-through off (browsers with a built-in model still have AI). |
 | `FABRIC_MODEL_SOURCE` | Where model files come from (default `https://huggingface.co`; any mirror with the same `/<org>/<repo>/resolve/main/<file>` layout). |
 | `FABRIC_MODEL_DIR` | Cache folder (default `data/models`). Files placed here by hand are served without asking the source. |
+| `FABRIC_MODEL_MAX_FILLS` | Uncached model downloads running at once across all clients (default 12; each can take up to 1.5 GB of disk). Past it a device gets 503 and retries. |
 
 ## Desktop app (Windows, macOS)
 

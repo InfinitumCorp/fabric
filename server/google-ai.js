@@ -152,7 +152,7 @@ export function createGoogleAi({ apiKey, env = process.env, fetchImpl = globalTh
         if (!res.ok) text = await res.text().catch(() => '');
       } catch (e) { cool(model, DEFAULT_COOLDOWN_MS); last = e; continue; }
       if (res.ok) {
-        const j = await res.json();
+        const j = await res.json().catch(() => null); // a cut-off or non-JSON body: try the next model
         const out = j?.choices?.[0]?.message?.content;
         const clean = stripThought(out).trim();
         if (clean) return { text: clean, model };

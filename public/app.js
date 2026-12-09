@@ -159,6 +159,14 @@ function initSessions() {
       }
       return (await request({ type: 'bundle', addr })).bundle;
     },
+    // a bundle's identity must be the one on the signed device list we sent to (own or contact's)
+    identityOf: (addr) => {
+      const i = addr.lastIndexOf('#');
+      const h = addr.slice(0, i);
+      const list = h === db.handle ? db.self?.list : db.contacts[h]?.list;
+      const d = list && findDevice(list.payload, addr.slice(i + 1));
+      return d && { dh: d.dh, sig: d.sig };
+    },
     onChange: persist,
   });
   calls ??= createCalls({

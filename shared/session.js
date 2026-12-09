@@ -35,12 +35,25 @@ export class SessionManager {
    * @param {object} o.identity          my full identity key pairs { dh, sig }
    * @param {object} o.store             persisted JSON (see top of file)
    * @param {(peer) => Promise<object>} o.fetchBundle  relay bundle lookup
+   * @param {(peer) => Promise<object|null>|object|null} [o.identityOf]  the device's {dh, sig} from
+   *   its account's verified device list. A bundle is only the relay's word: without this check a
+   *   relay could hand out its own identity key and read the session it starts.
    * @param {() => void} [o.onChange]    called after the store changes; persist it there
    */
-  constructor({ handle, deviceId, identity, store, fetchBundle, onChange = () => {} }) {
-    Object.assign(this, { handle, deviceId, identity, store, fetchBundle, onChange });
+  constructor({ handle, deviceId, identity, store, fetchBundle, identityOf = null, onChange = () => {} }) {
+    Object.assign(this, { handle, deviceId, identity, store, fetchBundle, identityOf, onChange });
     this.addr = deviceAddr(handle, deviceId);
     this.queue = Promise.resolve();
+  }
+
+  /** The relay's prekey bundle for a device, refused unless its identity is the signed one. */
+  async bundleFor(peer) {
+    const bundle = await this.fetchBundle(peer);
+    if (this.identityOf) {
+      const want = await this.identityOf(peer);
+      if (!want || !sameIdentity(bundle?.identity, want)) throw new Error('prekey bundle does not match the signed device list');
+    }
+    return bundle;
   }
 
   /** Run fn after every earlier operation has finished. */
@@ -102,7 +115,7 @@ export class SessionManager {
     if (Date.now() - (checked[peer] || 0) < PQ_RECHECK_MS) return null;
     checked[peer] = Date.now();
     try {
-      const bundle = await this.fetchBundle(peer);
+      const bundle = await this.bundleFor(peer);
       if (!bundle?.spk?.pq) return null;
       return await initiateSession({ myHandle: this.addr, myIdentity: this.identity, peerHandle: peer, bundle, requirePq: true });
     } catch {
@@ -138,7 +151,7 @@ export class SessionManager {
       let idx = list.findIndex((s) => s.CKs);
       let state;
       if (idx < 0) {
-        const bundle = await this.fetchBundle(peer);
+        const bundle = await this.bundleFor(peer);
         state = await initiateSession({ myHandle: this.addr, myIdentity: this.identity, peerHandle: peer, bundle, requirePq: this.pqPinned(peer) });
       } else {
         state = list[idx];

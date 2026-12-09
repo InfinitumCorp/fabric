@@ -65,6 +65,11 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
   const sm = new SessionManager({
     handle: me.handle, deviceId: me.deviceId, identity: state.device.keys, store: state.sessions,
     fetchBundle: async (addr) => (await request({ type: 'bundle', addr }, 'bundle')).bundle,
+    identityOf: async (addr) => {
+      const i = addr.lastIndexOf('#');
+      const d = findDevice(await listOf(addr.slice(0, i)), addr.slice(i + 1));
+      return d && { dh: d.dh, sig: d.sig };
+    },
     onChange: save,
   });
 

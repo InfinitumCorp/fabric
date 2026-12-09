@@ -26,7 +26,8 @@ export function slowAllows(lastAt, now, seconds, staff) {
 }
 
 export function cleanSlow(n) {
-  const s = Number(n);
+  // a number or digits only: Number(null), Number('') and Number([]) are 0, which would switch slow mode off
+  const s = typeof n === 'number' ? n : typeof n === 'string' && /^[0-9]{1,5}$/.test(n) ? Number(n) : NaN;
   if (!Number.isInteger(s) || s < 0 || s > SLOW_MAX) return null;
   return s;
 }

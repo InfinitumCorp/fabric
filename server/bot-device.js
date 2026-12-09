@@ -228,7 +228,7 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
       // queue behind incoming envelopes so a reply never overtakes the message it answers
       const run = async () => {
         if (typeof chat === 'string' && chat.startsWith('#')) {
-          const g = state.groups[chat.slice(1)];
+          const g = Object.hasOwn(state.groups, chat.slice(1)) ? state.groups[chat.slice(1)] : undefined;
           if (!g || !g.members.includes(me.handle)) throw new Error('the bot is not in that group');
           const body = payload.kind === 'text' ? { ...payload, group: { id: g.id, name: g.name, members: g.members } } : { ...payload, gid: g.id };
           return sendToMany(g.members, withDk(body), opts);

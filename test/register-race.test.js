@@ -42,3 +42,40 @@ test('update_devices: an older list that finishes checking last does not replace
   const dir = await relist.ask({ type: 'lookup', handle }, 'directory');
   assert.equal(dir.list.payload.version, 3, 'the removed device stays removed');
 });
+
+test('a socket that signs in again as another device gives up the first; consent repeats add no ledger rows', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const acct = await generateSigningKey();
+  const devs = await Promise.all([0, 1].map(async () => ({ id: newDeviceId(), keys: await generateUserIdentity() })));
+  const entry = (d) => ({ id: d.id, name: 'test', dh: d.keys.dh.publicJwk, sig: d.keys.sig.publicJwk, addedAt: 1 });
+  const handle = '@twodev.veil';
+  const v1 = await signDeviceList(acct.privateJwk, { handle, version: 1, account: acct.publicJwk, devices: devs.map(entry) });
+  const register = async (c, d) => {
+    const hello = c.hello ??= await c.next((m) => m.type === 'hello');
+    c.send({ type: 'register', handle, deviceId: d.id, list: v1, proof: await ownershipProof(d.keys.dh.privateJwk, hello.relayKey, hello.nonce) });
+    assert.equal((await c.next((m) => m.type === 'registered' || m.type === 'error')).type, 'registered');
+  };
+  const a = client(relay.port);
+  t.after(() => a.ws.terminate());
+  await register(a, devs[0]);
+  await register(a, devs[1]); // the same socket, now as the second device
+  let closed = null;
+  a.ws.on('close', (code) => { closed = code; });
+  const b = client(relay.port);
+  t.after(() => b.ws.terminate());
+  await register(b, devs[0]); // the first device signs in for real elsewhere
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(closed, null, 'the socket that moved on to the second device is not kicked');
+
+  const ledger = async () => (await (await fetch(`http://127.0.0.1:${relay.port}/api/ledger`)).json()).length;
+  b.send({ type: 'consent', consent: { usage: true } });
+  await new Promise((r) => setTimeout(r, 100));
+  const n = await ledger();
+  for (let i = 0; i < 5; i++) b.send({ type: 'consent', consent: { usage: true } });
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(await ledger(), n, 'an unchanged choice is not written again');
+  b.send({ type: 'consent', consent: { usage: false } });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await ledger(), n + 1);
+});

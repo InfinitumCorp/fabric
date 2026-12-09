@@ -332,6 +332,8 @@ export async function createRelay({
     return entry;
   }
 
+  let ledgerCheck = null; // { hash, at, valid }: the last full ledger check (GET /api/ledger)
+
   // ---------- device lists ----------
   /** Store a verified list; drop queues, prekeys and connections of devices no longer on it. */
   function applyList(handle, list) {
@@ -563,7 +565,11 @@ export async function createRelay({
       }
       if (url.pathname === '/api/ledger') {
         const head = store.ledgerHead();
-        const out = { valid: store.verifyLedger(), length: head.seq + 1, head: head.hash };
+        // a full check reads and hashes every row: once per head, and again at most once a minute
+        if (!ledgerCheck || ledgerCheck.hash !== head.hash || Date.now() - ledgerCheck.at > 60_000) {
+          ledgerCheck = { hash: head.hash, at: Date.now(), valid: store.verifyLedger() };
+        }
+        const out = { valid: ledgerCheck.valid, length: head.seq + 1, head: head.hash };
         if (isOperator(req)) out.entries = store.ledgerRecent(50); // entries name users: operator only
         return json(200, out);
       }
@@ -927,8 +933,11 @@ export async function createRelay({
         if (!current || payload.version > current.payload.version) applyList(handle, list);
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
         cidProof = null;
+        // a socket that signs in again (as another device or address) gives up the one it had
+        if (me && online.get(me.addr) === ws) { online.delete(me.addr); sfuSvc?.gone(me.addr); }
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };
-        online.get(me.addr)?.close(4000, 'signed in elsewhere');
+        const before = online.get(me.addr);
+        if (before && before !== ws) before.close(4000, 'signed in elsewhere');
         online.set(me.addr, ws);
         peerSvc?.close(me.addr, 4000, 'signed in elsewhere');
         send(ws, { type: 'registered', handle, deviceId, list: store.getList(handle), deliveryKey: deliveryKeyOf(handle) });
@@ -1038,6 +1047,9 @@ export async function createRelay({
           if (limited(limits.misc, me.addr)) return;
           const next = { ...defaultConsent() };
           for (const k of Object.keys(PURPOSES)) next[k] = Boolean(msg.consent?.[k]);
+          // the ledger is permanent: only a change is written to it
+          const cur = store.getConsent(me.handle);
+          if (cur && Object.keys(PURPOSES).every((k) => Boolean(cur[k]) === next[k])) return notifyAccount(me.handle, accountFor(me.handle));
           store.tx(() => {
             store.setConsent(me.handle, next);
             store.appendLedger({ kind: 'consent', handle: me.handle, consent: next });
@@ -1176,6 +1188,8 @@ export async function createRelay({
     }
 
     ws.on('message', (raw) => {
+      // only a signed-in device may send more than an envelope: refuse before parsing megabytes
+      if (raw.length > MAX_ENVELOPE_BYTES && !me) return ws.close(1009, 'message too big');
       let msg;
       try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });

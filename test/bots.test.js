@@ -215,6 +215,13 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     await api(token, 'getUpdates', { offset: ups.at(-1).update_id + 1 });
   });
 
+  await t.test('chat ids named like Object methods are not chats', async () => {
+    for (const chat_id of ['#hasOwnProperty', '#isPrototypeOf', 'constructor', '__proto__', 'toString']) {
+      const r = await api(token, 'sendMessage', { chat_id, text: 'x' });
+      assert.equal(r.error_code, 403, `${chat_id}: ${JSON.stringify(r)}`);
+    }
+  });
+
   await t.test('commands are public on the profile', async () => {
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'echo', description: 'Say it back' }] })).ok, true);
     await api(token, 'setMyDescription', { description: 'Echoes what you send.' });

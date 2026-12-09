@@ -34,6 +34,9 @@ import { newBotState, createBotDevice } from './bot-device.js';
 import { createForge } from './bot-forge.js';
 import { readBody } from './body.js';
 
+/** obj[key] only when it is the object's own entry: a chat id like 'constructor' is not a group. */
+const own = (obj, key) => (obj && Object.hasOwn(obj, key) ? obj[key] : undefined);
+
 export const MAX_BOTS_PER_OWNER = 20;
 const MAX_QUEUE = 1000;
 const UPDATE_TTL_MS = 24 * 3600_000;
@@ -231,7 +234,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     if (payload.kind === 'group') {
       const inc = groupOf(payload);
       if (!inc) return;
-      const mine = st.groups[inc.id];
+      const mine = own(st.groups, inc.id);
       const op = ['create', 'rename', 'add', 'leave'].includes(payload.op) ? payload.op : null;
       const next = op && mergeGroup(mine, inc, from, meta.handle, op === 'create' ? 'msg' : op);
       if (!next) return;
@@ -242,8 +245,8 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
 
     const cb = callbackOf(payload);
     if (cb) {
-      const chat = payload.gid !== undefined && st.groups[String(payload.gid)]
-        ? { id: `#${payload.gid}`, type: 'group', title: st.groups[String(payload.gid)].name } : { id: from, type: 'private' };
+      const cbGroup = payload.gid !== undefined ? own(st.groups, String(payload.gid)) : undefined;
+      const chat = cbGroup ? { id: `#${payload.gid}`, type: 'group', title: cbGroup.name } : { id: from, type: 'private' };
       r.cbs.set(cb.qid, { from, at: now() });
       for (const [q, c] of r.cbs) if (now() - c.at > CB_TTL_MS) r.cbs.delete(q);
       return push(r, 'callback_query', { id: cb.qid, from: who, message: { message_id: cb.target, chat }, data: cb.data });
@@ -257,7 +260,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     const reply = replyOf(payload);
     if (chat.type === 'group') {
       const g = groupOf(payload);
-      const mine = st.groups[g.id];
+      const mine = own(st.groups, g.id);
       const next = mergeGroup(mine, g, from, meta.handle, 'msg');
       if (!next || !next.members.includes(meta.handle)) return;
       if (!mine) {
@@ -268,8 +271,12 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       if (meta.privacy && !concernsBot(text, meta.handle, reply?.from)) return;
       delete chat.members;
     } else {
-      meta.users[from] = now(); // they wrote first: the bot may write back
-      saveIndex();
+      // they wrote first: the bot may write back. The index is rewritten whole, so only for someone
+      // new (or a day on), not on every message
+      if (!own(meta.users, from) || now() - meta.users[from] > 86_400_000) {
+        meta.users[from] = now();
+        saveIndex();
+      }
     }
     const msg = { message_id: id, date: Math.floor(ts / 1000), from: who, chat };
     if (text) msg.text = text;
@@ -391,11 +398,11 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     const st = devStates.get(r.meta.handle);
     if (typeof chat !== 'string' || !chat) throw bad('chat_id is required');
     if (chat.startsWith('#')) {
-      if (!st.groups[chat.slice(1)]?.members.includes(r.meta.handle)) throw new ApiError(403, 'Forbidden: the bot is not a member of that group');
+      if (!own(st.groups, chat.slice(1))?.members?.includes(r.meta.handle)) throw new ApiError(403, 'Forbidden: the bot is not a member of that group');
       return chat;
     }
     const h = chat.startsWith('+') ? `@${chat.slice(1)}` : chat;
-    if (!r.meta.users[h]) throw new ApiError(403, "Forbidden: the bot can't start a chat; that person has to write to it first");
+    if (!own(r.meta.users, h)) throw new ApiError(403, "Forbidden: the bot can't start a chat; that person has to write to it first");
     return h;
   }
 
@@ -523,7 +530,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       const chat = canWrite(r, q.chat_id);
       if (!chat.startsWith('#')) throw bad('only groups can be left');
       const st = devStates.get(r.meta.handle);
-      const g = st.groups[chat.slice(1)];
+      const g = own(st.groups, chat.slice(1));
       await r.device.send(chat, { kind: 'group', op: 'leave', group: { id: g.id, name: g.name, members: g.members } });
       r.device.forgetGroup(g.id);
       return true;
@@ -543,7 +550,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     getChat(r, q) {
       const chat = canWrite(r, q.chat_id);
       if (!chat.startsWith('#')) return { id: chat, type: 'private' };
-      const g = devStates.get(r.meta.handle).groups[chat.slice(1)];
+      const g = own(devStates.get(r.meta.handle).groups, chat.slice(1));
       return { id: chat, type: 'group', title: g.name, members: g.members };
     },
   };

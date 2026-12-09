@@ -25,7 +25,19 @@ import { TIERS, tierOf } from '../shared/tiers.js';
 const DAY = 24 * 3600 * 1000;
 const CHECKOUT_TTL = DAY;
 const STRIPE_TOLERANCE_S = 300;
+// Stripe retries a webhook for up to 3 days; event ids are kept a while longer, then dropped.
+const EVENT_TTL = 30 * DAY;
 const TEST_CHECKOUT_RE = /^https:\/\/(buy\.stripe\.com\/test_[A-Za-z0-9]+|checkout\.stripe\.com\/c\/pay\/cs_test_[A-Za-z0-9_#%-]+)$/;
+
+/**
+ * The subscription an invoice belongs to. API versions from 2025-03-31 ("basil") moved it from
+ * `invoice.subscription` to `invoice.parent.subscription_details.subscription`.
+ */
+export function invoiceSubscription(o) {
+  const s = o?.subscription ?? o?.parent?.subscription_details?.subscription;
+  if (typeof s === 'string') return s;
+  return typeof s?.id === 'string' ? s.id : null;
+}
 
 export const BUNDLE_KEY_RE = /^([0-9]+):(month|year)$/;
 
@@ -169,6 +181,7 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
     try { ev = JSON.parse(rawBody); } catch { return [400, { error: 'bad json' }]; }
     if (ev.livemode !== false) return [400, { error: 'live-mode events are refused: this relay only takes test payments' }];
     if (typeof ev.id !== 'string' || db.prepare('SELECT 1 FROM plus_events WHERE id = ?').get(ev.id)) return [200, { duplicate: true }];
+    db.prepare('DELETE FROM plus_events WHERE at < ?').run(now() - EVENT_TTL);
     db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
     const o = ev.data?.object || {};
     if (ev.type === 'checkout.session.completed') {
@@ -185,17 +198,18 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
       grant(c.handle, 'plus', now() + 31 * DAY, { source: 'stripe-test', ref: String(o.id || '').slice(0, 80), subId: typeof o.subscription === 'string' ? o.subscription : null });
       return [200, { granted: true }];
     }
-    if (ev.type === 'invoice.paid' && typeof o.subscription === 'string') {
+    const invoiceSub = ev.type === 'invoice.paid' ? invoiceSubscription(o) : null;
+    if (invoiceSub) {
       const end = Number(o.lines?.data?.[0]?.period?.end) * 1000;
-      const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(o.subscription);
+      const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(invoiceSub);
       if (bs) {
         const until = Number.isFinite(end) && end > now() ? end + DAY : now() + periodMs(bs.period);
-        bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: o.subscription, until });
+        bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: invoiceSub, until });
         return [200, { renewed: 'bundle' }];
       }
-      const r = db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(o.subscription);
+      const r = db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(invoiceSub);
       if (!r) return [200, { ignored: 'unknown subscription' }];
-      grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: o.subscription });
+      grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: invoiceSub });
       return [200, { renewed: true }];
     }
     if (ev.type === 'customer.subscription.deleted' && typeof o.id === 'string') {

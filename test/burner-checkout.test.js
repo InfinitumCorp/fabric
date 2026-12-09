@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { createRelay } from '../server/relay.js';
-import { bundleLinksFromEnv, paymentsFromEnv } from '../server/plus.js';
+import { bundleLinksFromEnv, invoiceSubscription, paymentsFromEnv } from '../server/plus.js';
 import { CFG, signIn } from './phone-helpers.js';
 
 const SECRET = 'whsec_burnertest';
@@ -79,8 +79,24 @@ test('relay: checkout link, paid webhook adds the bundle, invoice extends it, th
   assert.equal(after.burners.slots, 1);
   assert.equal(after.burners.bundles.length, 1);
 
+  // Stripe API 2025-03-31+ ("basil") puts the subscription under parent.subscription_details
+  const end2 = end + 40 * 86400;
+  const basil = await hook({ id: 'evt_b3', type: 'invoice.paid', livemode: false, data: { object: { parent: { type: 'subscription_details', subscription_details: { subscription: 'sub_b1' } }, lines: { data: [{ period: { end: end2 } }] } } } });
+  assert.equal((await basil.json()).renewed, 'bundle');
+  const later = await ana.next((m) => m.type === 'phone_status' && m.burners?.bundles?.[0]?.expiresAt > after.burners.bundles[0].expiresAt);
+  assert.equal(later.burners.slots, 1);
+
   const line = await ana.ask({ type: 'burner_create' }, 'burner_created');
   assert.ok(pool.includes(line.line));
+});
+
+test('invoice subscription: old and new Stripe API shapes', () => {
+  assert.equal(invoiceSubscription({ subscription: 'sub_1' }), 'sub_1');
+  assert.equal(invoiceSubscription({ subscription: { id: 'sub_2' } }), 'sub_2');
+  assert.equal(invoiceSubscription({ parent: { subscription_details: { subscription: 'sub_3' } } }), 'sub_3');
+  assert.equal(invoiceSubscription({ subscription: null, parent: null }), null);
+  assert.equal(invoiceSubscription({}), null);
+  assert.equal(invoiceSubscription(undefined), null);
 });
 
 test('relay: with burner numbers off, bundle checkout is not offered', async (t) => {

@@ -204,7 +204,7 @@ In the Phone tab, each one-tap action does one thing:
 - **Emergency burn code** (primary device only) is for a lost or taken phone. It is 32 letters and digits, shown once. With your handle, it burns every burner number from any browser at `/burn.html`, without signing in.
   - The relay keeps only a hash of the code. It accepts that hash only in a message signed by the account key, so a linked device or a stolen session can't set a code of its own.
   - The code works once. A wrong handle and a wrong code get the same answer.
-  - Tries are limited to 5 an hour per address and 10 a day per account.
+  - Tries are limited to 5 an hour per client address. There is no per-account cap: the code has 160 random bits, and a cap would let anyone lock the owner out.
 
 When a bundle runs out, the relay burns the lines it no longer covers.
 

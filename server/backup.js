@@ -47,7 +47,7 @@ export function open(key, sealed, name) {
   return Buffer.concat([d.update(sealed.subarray(32)), d.final()]);
 }
 
-export function createBackup({ url, gatewayKey, key, name, intervalMs = 120_000, fetchImpl = globalThis.fetch, log = console.log }) {
+export function createBackup({ url, gatewayKey, key, name, intervalMs = 120_000, uploadTimeoutMs = 300_000, fetchImpl = globalThis.fetch, log = console.log }) {
   const endpoint = `${url}${url.includes('?') ? '&' : '?'}name=${encodeURIComponent(name)}`;
   const headers = { 'x-fabric-key': gatewayKey };
   let timer = null;
@@ -81,7 +81,8 @@ export function createBackup({ url, gatewayKey, key, name, intervalMs = 120_000,
       try {
         store.db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
         const body = seal(key, fs.readFileSync(tmp), name);
-        const res = await fetchImpl(endpoint, { method: 'PUT', headers: { ...headers, 'content-type': 'application/octet-stream' }, body });
+        // bounded: a hung upload would otherwise hold `running` and stop every later backup
+        const res = await fetchImpl(endpoint, { method: 'PUT', headers: { ...headers, 'content-type': 'application/octet-stream' }, body, signal: AbortSignal.timeout(uploadTimeoutMs) });
         if (!res.ok) throw new Error(`upload ${res.status}`);
         lastChanges = changes;
         return true;

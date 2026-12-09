@@ -72,3 +72,21 @@ test('backup: push only when changed, restore on a fresh host', async () => {
   await assert.rejects(bad.restoreIfMissing(path.join(dir, 'c.db')), /401/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('backup: a hung upload is abandoned, so later backups still run', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-backup-'));
+  let hang = true;
+  const logs = [];
+  const fetchImpl = (url, init = {}) => (hang
+    ? new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)))
+    : Promise.resolve(new Response('{"ok":true}')));
+  const b = createBackup({ url: 'https://x.supabase.co/functions/v1/fabric-store', gatewayKey: 'g'.repeat(40), key: randomBytes(32), name: 'relay', fetchImpl, uploadTimeoutMs: 50, log: (m) => logs.push(m) });
+  const store = openStore(path.join(dir, 'h.db'));
+  store.db.exec('CREATE TABLE IF NOT EXISTS probe (v TEXT)');
+  assert.equal(await b.push(store, { force: true }), false, 'the stalled upload gives up');
+  assert.ok(logs.some((m) => /backup/.test(m)));
+  hang = false;
+  assert.equal(await b.push(store, { force: true }), true, 'the next push is not stuck behind it');
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -36,6 +36,9 @@ import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
 import { readBody } from './body.js';
 
+// Calls to Twilio's REST API give up after this long instead of hanging a request.
+const TWILIO_TIMEOUT_MS = 20_000;
+
 export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const PHONE_LOG_TTL_MS = 30 * 24 * 3600 * 1000;
 const RING_SECONDS = 25;
@@ -344,7 +347,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (view) {
           try {
             const rec = p.RecordingSid;
-            const audio = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.mp3`, { headers: { authorization: auth } });
+            const audio = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
             if (audio.ok) {
               const buf = Buffer.from(await audio.arrayBuffer());
               if (buf.length && buf.length <= MAX_RECORDING_BYTES) {
@@ -354,7 +357,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
                   aad: `phone-audio|${handle}|${view.seq}`,
                 });
                 store.putPhoneAudio(handle, view.seq, box);
-                await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.json`, { method: 'DELETE', headers: { authorization: auth } }).catch(() => {});
+                await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.json`, { method: 'DELETE', headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) }).catch(() => {});
               }
             }
           } catch (e) {
@@ -394,11 +397,18 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!dialable(to, cfg.countries)) return fail('that number cannot be texted from FABRIC');
         if (!text.trim() || text.length > MAX_SMS) return fail(`texts are 1–${MAX_SMS} characters`);
         if (buckets.sms.take(me.handle)) return fail('rate limited');
-        const r = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Messages.json`, {
-          method: 'POST',
-          headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ From: number, To: to, Body: text }),
-        });
+        let r;
+        try {
+          r = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Messages.json`, {
+            method: 'POST',
+            headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ From: number, To: to, Body: text }),
+            signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS),
+          });
+        } catch (e) {
+          log(`[phone] text not sent: ${e.message}`);
+          return fail('the carrier did not answer; try again');
+        }
         const out = await r.json().catch(() => ({}));
         if (!r.ok) return fail(`carrier refused the text: ${String(out.message || r.status).slice(0, 200)}`);
         const e = await record(me.handle, { kind: 'sms', dir: 'out', peer: to, text, sid: out.sid, ...(via ? { via } : {}) });

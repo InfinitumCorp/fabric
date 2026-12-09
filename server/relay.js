@@ -1200,6 +1200,9 @@ export async function createRelay({
       if (me && online.get(me.addr) === ws) {
         online.delete(me.addr);
         sfuSvc?.gone(me.addr);
+      } else if (me && !online.has(me.addr)) {
+        // removed from the account (or closed by another relay) before this close: it leaves large calls too
+        sfuSvc?.gone(me.addr);
       }
       if (mailbox) mailboxes.delete(mailbox);
       cidSvc?.forget(ws);

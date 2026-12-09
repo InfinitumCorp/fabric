@@ -82,7 +82,7 @@ export function applyRsvp(m, actor, going) {
 
 // every line break (a lone CR too: some parsers start a new property there) becomes \n; other controls go
 const icsText = (s) => String(s).replace(/\\/g, '\\\\').replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, '\\n')
-  .replace(/[\u0000-\u001f\u007f]/g, '').replace(/([,;])/g, '\\$1');
+  .replace(/\t/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').replace(/([,;])/g, '\\$1');
 const icsTime = (t) => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 /** Fold long lines at 74 octets-ish (RFC 5545 says 75 octets; characters are close enough here). */
 const fold = (line) => line.length <= 74 ? line : line.match(/.{1,73}/gu).join('\r\n ');

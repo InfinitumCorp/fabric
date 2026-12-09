@@ -41,7 +41,8 @@ const MAX_SDP = 64_000;
 
 function mediaKey(p) {
   let key;
-  try { key = unb64(String(p.key)); } catch { throw new Error('bad media key'); }
+  if (typeof p.key !== 'string') throw new Error('bad media key');
+  try { key = unb64(p.key); } catch { throw new Error('bad media key'); }
   if (key.length !== MEDIA_KEY_BYTES) throw new Error('bad media key');
   const kid = p.kid === undefined ? 0 : p.kid;
   if (!Number.isInteger(kid) || kid < 0 || kid > 255) throw new Error('bad key id');
@@ -57,12 +58,12 @@ export function isDeviceAddr(a) {
 /** Validate and normalize a decrypted call payload. Throws on anything malformed. */
 export function parseCallSignal(p) {
   if (!p || p.kind !== 'call') throw new Error('not a call signal');
-  if (!ID_RE.test(String(p.id))) throw new Error('bad call id');
+  if (typeof p.id !== 'string' || !ID_RE.test(p.id)) throw new Error('bad call id');
   if (!OPS.includes(p.op)) throw new Error('bad call op');
   const out = { op: p.op, id: p.id };
   const viaSfu = (p.op === 'invite' || p.op === 'answer') && p.sfu !== undefined;
   if (viaSfu) {
-    if (!ROOM_RE.test(String(p.sfu))) throw new Error('bad room');
+    if (typeof p.sfu !== 'string' || !ROOM_RE.test(p.sfu)) throw new Error('bad room');
     out.sfu = p.sfu;
   }
   if (['invite', 'answer', 'offer', 'accept'].includes(p.op)) {
@@ -79,7 +80,7 @@ export function parseCallSignal(p) {
   if (p.op === 'key') Object.assign(out, mediaKey(p));
   if (p.op === 'roster') {
     if (p.sfu !== undefined) {
-      if (!ROOM_RE.test(String(p.sfu))) throw new Error('bad room');
+      if (typeof p.sfu !== 'string' || !ROOM_RE.test(p.sfu)) throw new Error('bad room');
       out.sfu = p.sfu;
     }
     if (!Array.isArray(p.members) || p.members.length > (out.sfu ? MAX_SFU_DEVICES : MAX_CALL_DEVICES)) throw new Error('bad roster');

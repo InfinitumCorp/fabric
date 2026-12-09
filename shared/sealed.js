@@ -108,7 +108,7 @@ export async function peekSealed({ sealed, me, myDh, myDhPub }) {
   const to = typeof me === 'string' ? me : deviceAddr(me.handle, me.deviceId);
   const key = await aesKey(await ecdh(myDh, sealed.ek), outerInfo(to, publicOnly(sealed.ek), myDhPub));
   const outer = JSON.parse(dec.decode(unpad(await unbox(key, LABEL, sealed))));
-  if (!isValidHandle(outer.from) || !DEVICE_ID_RE.test(String(outer.fromDevice)) || !outer.box) throw new Error('bad sealed envelope');
+  if (!isValidHandle(outer.from) || typeof outer.fromDevice !== 'string' || !DEVICE_ID_RE.test(outer.fromDevice) || !outer.box) throw new Error('bad sealed envelope');
   return { from: outer.from, fromDevice: outer.fromDevice, box: outer.box, ek: publicOnly(sealed.ek), to };
 }
 

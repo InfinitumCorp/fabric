@@ -122,7 +122,7 @@ const clipName = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '').tr
 /** A group description from a payload, checked; null when malformed. */
 export function groupOf(payload) {
   const g = payload?.group;
-  if (!g || typeof g !== 'object' || !GROUP_ID_RE.test(g.id)) return null;
+  if (!g || typeof g !== 'object' || typeof g.id !== 'string' || !GROUP_ID_RE.test(g.id)) return null; // an array id would stick and block every later update
   if (!Array.isArray(g.members)) return null;
   const members = [...new Set(g.members)].filter(isValidHandle);
   if (members.length < 2 || members.length > MAX_GROUP || members.length !== g.members.length) return null;

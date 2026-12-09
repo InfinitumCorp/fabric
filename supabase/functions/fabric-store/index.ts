@@ -40,11 +40,12 @@ async function authorized(key: string | null) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (!(await authorized(req.headers.get("x-fabric-key")))) return json({ error: "unauthorized" }, 401);
-  const name = new URL(req.url).searchParams.get("name") ?? "";
-  if (!NAME.test(name)) return json({ error: "bad name" }, 400);
-  const object = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${name}.bin`;
   try {
+    // a database error while checking the key answers like any other store error, not an unhandled throw
+    if (!(await authorized(req.headers.get("x-fabric-key")))) return json({ error: "unauthorized" }, 401);
+    const name = new URL(req.url).searchParams.get("name") ?? "";
+    if (!NAME.test(name)) return json({ error: "bad name" }, 400);
+    const object = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${name}.bin`;
     if (req.method === "GET") {
       const res = await fetch(object, { headers: auth });
       if (res.status === 400 || res.status === 404) return json({ error: "not found" }, 404);
@@ -52,6 +53,8 @@ Deno.serve(async (req: Request) => {
       return new Response(res.body, { headers: { "content-type": "application/octet-stream" } });
     }
     if (req.method === "PUT") {
+      // refuse a declared oversize body before buffering it
+      if (Number(req.headers.get("content-length") ?? "0") > MAX_BYTES) return json({ error: "bad size" }, 413);
       const body = new Uint8Array(await req.arrayBuffer());
       if (body.length < 32 || body.length > MAX_BYTES) return json({ error: "bad size" }, 413);
       if (new TextDecoder().decode(body.subarray(0, 4)) !== "FBK1") return json({ error: "not a sealed snapshot" }, 400);

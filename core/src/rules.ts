@@ -4,9 +4,10 @@ export type MessageView = { kind: "text"; body: string } | { kind: "undecryptabl
 export type SendStatus = "sending" | "sent" | "failed";
 
 export function canSend(r: RoomSecurity): SendCheck {
-  if (r.encryption === "off") return { ok: false, reason: "not_encrypted" };
-  if (r.encryption === "unknown") return { ok: false, reason: "encryption_unknown" };
-  if (r.pendingIdentityChange) return { ok: false, reason: "identity_changed" };
+  if (r?.encryption === "off") return { ok: false, reason: "not_encrypted" };
+  // fail closed: anything but an explicit "on" (missing, misspelled, from a malformed bridge payload) is unknown
+  if (r?.encryption !== "on") return { ok: false, reason: "encryption_unknown" };
+  if (r.pendingIdentityChange !== false) return { ok: false, reason: "identity_changed" };
   return { ok: true };
 }
 

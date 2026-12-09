@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS plus_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT
 CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bundle_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, bundle_id TEXT NOT NULL);
+-- every Stripe subscription that pays for an account's plan (plus_subs.sub_id keeps only the latest)
+CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NOT NULL);
 `);
   const bundleLinks = payments.bundleLinks || {};
   /** Which bundles can be bought here, as "size:period" keys. */
@@ -111,7 +113,7 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
   /** The plan in force for `handle` right now, with its limits. */
   function entitlements(handle) {
     const r = row(handle);
-    const active = r && r.expires_at > now() && TIERS[r.tier];
+    const active = r && r.expires_at > now() && Object.hasOwn(TIERS, r.tier);
     const t = tierOf(active ? r.tier : 'free');
     return { ...t, tier: t.id, expiresAt: active ? r.expires_at : null, source: active ? r.source : null, showBadge: active ? Boolean(r.badge) : false };
   }
@@ -119,13 +121,14 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
   /** Give `handle` the plan until `until` (extends, never shortens, unless `replace`). */
   function grant(handle, tier, until, { source, ref = null, subId = null, replace = false } = {}) {
     if (!isValidHandle(handle) || !store.getList(handle)) throw Object.assign(new Error('unknown handle'), { status: 400 });
-    if (!TIERS[tier]) throw Object.assign(new Error('unknown plan'), { status: 400 });
+    if (typeof tier !== 'string' || !Object.hasOwn(TIERS, tier)) throw Object.assign(new Error('unknown plan'), { status: 400 });
     const cur = row(handle);
     const expires = replace || !cur || cur.tier !== tier ? until : Math.max(until, cur.expires_at);
     db.prepare(`INSERT INTO plus_subs (handle, tier, source, ref, sub_id, started_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (handle) DO UPDATE SET tier = excluded.tier, source = excluded.source, ref = excluded.ref,
       sub_id = COALESCE(excluded.sub_id, plus_subs.sub_id), expires_at = excluded.expires_at`)
       .run(handle, tier, source, ref, subId, now(), expires);
+    if (subId) db.prepare('INSERT INTO plus_sub_ids (sub_id, handle) VALUES (?, ?) ON CONFLICT (sub_id) DO NOTHING').run(subId, handle);
     log(`[plus] ${tier} for ${handle} until ${new Date(expires).toISOString()} (${source})`);
     onChange(handle);
     return entitlements(handle);
@@ -181,10 +184,23 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
     try { ev = JSON.parse(rawBody); } catch { return [400, { error: 'bad json' }]; }
     if (ev.livemode !== false) return [400, { error: 'live-mode events are refused: this relay only takes test payments' }];
     if (typeof ev.id !== 'string' || db.prepare('SELECT 1 FROM plus_events WHERE id = ?').get(ev.id)) return [200, { duplicate: true }];
-    db.prepare('DELETE FROM plus_events WHERE at < ?').run(now() - EVENT_TTL);
-    db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
+    // one transaction: if granting throws, the event id and the checkout row come back, Stripe gets
+    // an error and retries, and the retry is not taken for a duplicate
+    return store.tx(() => {
+      db.prepare('DELETE FROM plus_events WHERE at < ?').run(now() - EVENT_TTL);
+      db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
+      return stripeEvent(ev);
+    });
+  }
+
+  function stripeEvent(ev) {
     const o = ev.data?.object || {};
-    if (ev.type === 'checkout.session.completed') {
+    // "completed" also comes for delayed methods (bank debits) before the money is in; those are
+    // granted on checkout.session.async_payment_succeeded instead
+    if (ev.type === 'checkout.session.completed' && o.payment_status !== 'paid' && o.payment_status !== 'no_payment_required') {
+      return [200, { ignored: 'payment not complete yet' }];
+    }
+    if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') {
       const ref = typeof o.client_reference_id === 'string' ? o.client_reference_id : null;
       const b = ref && db.prepare('SELECT handle, size, period FROM bundle_checkouts WHERE ref = ?').get(ref);
       if (b) {
@@ -207,7 +223,8 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
         bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: invoiceSub, until });
         return [200, { renewed: 'bundle' }];
       }
-      const r = db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(invoiceSub);
+      const r = db.prepare('SELECT handle FROM plus_sub_ids WHERE sub_id = ?').get(invoiceSub)
+        || db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(invoiceSub);
       if (!r) return [200, { ignored: 'unknown subscription' }];
       grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: invoiceSub });
       return [200, { renewed: true }];

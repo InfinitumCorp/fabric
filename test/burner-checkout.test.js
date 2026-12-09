@@ -59,7 +59,7 @@ test('relay: checkout link, paid webhook adds the bundle, invoice extends it, th
     const sig = createHmac('sha256', SECRET).update(`${ts}.${body}`).digest('hex');
     return fetch(`${base}/api/plus/stripe`, { method: 'POST', body, headers: { 'stripe-signature': `t=${ts},v1=${sig}` } });
   };
-  const paid = { id: 'evt_b1', type: 'checkout.session.completed', livemode: false, data: { object: { id: 'cs_test_b1', client_reference_id: ref, subscription: 'sub_b1' } } };
+  const paid = { id: 'evt_b1', type: 'checkout.session.completed', livemode: false, data: { object: { payment_status: 'paid', id: 'cs_test_b1', client_reference_id: ref, subscription: 'sub_b1' } } };
   const r = await hook(paid);
   assert.equal(r.status, 200);
   assert.equal((await r.json()).bundle, true);

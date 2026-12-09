@@ -254,10 +254,13 @@ test('payments: only Stripe test mode, signed webhooks, no live events', async (
     const sig = createHmac('sha256', sign).update(`${ts}.${body}`).digest('hex');
     return fetch(`${relay.url}/api/plus/stripe`, { method: 'POST', body, headers: { 'stripe-signature': `t=${ts},v1=${sig}` } });
   };
-  const done = { id: 'evt_1', type: 'checkout.session.completed', livemode: false, data: { object: { id: 'cs_test_1', client_reference_id: ref, subscription: 'sub_1' } } };
+  const done = { id: 'evt_1', type: 'checkout.session.completed', livemode: false, data: { object: { payment_status: 'paid', id: 'cs_test_1', client_reference_id: ref, subscription: 'sub_1' } } };
   assert.equal((await hook(done, { sign: 'whsec_wrong' })).status, 400, 'bad signature');
   assert.equal((await hook(done, { ts: Math.floor(Date.now() / 1000) - 3600 })).status, 400, 'too old');
   assert.equal((await hook({ ...done, id: 'evt_live', livemode: true })).status, 400, 'live events are refused');
+  const unpaid = await hook({ ...done, id: 'evt_0', data: { object: { ...done.data.object, payment_status: 'unpaid' } } });
+  assert.equal((await unpaid.json()).ignored, 'payment not complete yet', 'a bank debit still on its way grants nothing');
+  assert.equal(relay.plus.entitlements(A.handle).tier, 'free');
   const ok = await hook(done);
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).granted, true);
@@ -267,6 +270,13 @@ test('payments: only Stripe test mode, signed webhooks, no live events', async (
   const renew = await hook({ id: 'evt_2', type: 'invoice.paid', livemode: false, data: { object: { subscription: 'sub_1', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 90 * 86400 } }] } } } });
   assert.equal((await renew.json()).renewed, true);
   assert.ok(relay.plus.entitlements(A.handle).expiresAt > Date.now() + 89 * 86400_000);
+  // a second subscription (paid again from another device): renewals of the first still count
+  const ref2 = new URL((await a.ask({ type: 'plus_checkout' })).url).searchParams.get('client_reference_id');
+  const second = await hook({ id: 'evt_3', type: 'checkout.session.async_payment_succeeded', livemode: false, data: { object: { payment_status: 'paid', id: 'cs_test_2', client_reference_id: ref2, subscription: 'sub_2' } } });
+  assert.equal((await second.json()).granted, true);
+  const renew1 = await hook({ id: 'evt_4', type: 'invoice.paid', livemode: false, data: { object: { subscription: 'sub_1', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 200 * 86400 } }] } } } });
+  assert.equal((await renew1.json()).renewed, true);
+  assert.throws(() => relay.plus.grant(A.handle, 'constructor', Date.now() + 1000, { source: 'x' }), /unknown plan/);
   assert.ok(!verifyStripeSignature('t=1,v1=00', '{}', secret));
 });
 

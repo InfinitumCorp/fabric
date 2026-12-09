@@ -296,6 +296,13 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
   function getUpdates(r, q) {
     if (r.meta.webhook) throw conflict("can't use getUpdates while a webhook is set; call deleteWebhook first");
     const offset = Number(q.offset) || 0;
+    // Update ids start at 1 again when the relay restarts, but a poller keeps its offset. Move what is
+    // queued (and the counter) up to that offset, or every new update would look already confirmed.
+    if (Number.isSafeInteger(offset) && offset > r.nextId) {
+      const shift = offset - (r.queue.length ? r.queue[0].update_id : r.nextId);
+      for (const u of r.queue) u.update_id += shift;
+      r.nextId += shift;
+    }
     if (offset) r.queue = r.queue.filter((u) => u.update_id >= offset);
     if (q.allowed_updates !== undefined) r.allowed = allowedFrom(q.allowed_updates);
     const limit = Math.min(100, Math.max(1, Number(q.limit) || 100));

@@ -51,3 +51,19 @@ test("app code reads Expo public env vars only as literal process.env.EXPO_PUBLI
     .flatMap((f) => [...readFileSync(f, "utf8").matchAll(/process\.env(?!\.EXPO_PUBLIC_[A-Z0-9_]+)/g)].map(() => f));
   assert.deepEqual(offenders, []);
 });
+
+test("an offline or hung HRVST host neither rejects nor hangs", async () => {
+  const orig = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => { throw new TypeError("Network request failed"); }) as typeof fetch;
+    await enableHrvst("cid-token", { EXPO_PUBLIC_HRVST_URL: "https://hrvst.example" });
+    globalThis.fetch = ((_u: string, init?: RequestInit) => new Promise((_r, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    })) as typeof fetch;
+    const t0 = Date.now();
+    await enableHrvst("cid-token", { EXPO_PUBLIC_HRVST_URL: "https://hrvst.example" }, 50);
+    assert.ok(Date.now() - t0 < 5_000);
+  } finally {
+    globalThis.fetch = orig;
+  }
+});

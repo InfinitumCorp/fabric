@@ -635,7 +635,7 @@ export async function createRelay({
           return json(e.status || 500, { error: e.message });
         }
       }
-      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url)) return;
+      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url, { ip: clientIp(req) })) return;
       return json(404, { error: 'not found' });
     }
 
@@ -723,6 +723,7 @@ export async function createRelay({
       store.sweepTickets(now);
       cidSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
+      phoneSvc?.sweep();
       newAddressNet?.sweep();
     }, 60_000),
     setInterval(() => {

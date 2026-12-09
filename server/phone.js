@@ -171,8 +171,10 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     sms: new Buckets(20, 60 / 3600),        // texts per account
     fetchVm: new Buckets(10, 30 / 60),
     burner: new Buckets(6, 12 / 86400),      // new burner numbers per account: 6 at once, 12 a day
-    burnIp: new Buckets(5, 5 / 3600),         // emergency burn attempts per address: 5 at once, 5 an hour
-    burnHandle: new Buckets(10, 10 / 86400), // and per account: 10 a day, so the code can't be guessed online
+    // Emergency burn attempts per client address: 5 at once, 5 an hour. There is no per-account cap:
+    // the code has 160 random bits, so it can't be guessed online anyway, and a per-account cap would
+    // let anyone who knows a handle lock its owner out of the emergency burn.
+    burnIp: new Buckets(5, 5 / 3600),
   };
 
   /** What a device needs to show: main number, burner lines and bundles, and what's on offer. */
@@ -246,8 +248,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   const ROUTES = new Set(['/api/phone/voice', '/api/phone/incoming', '/api/phone/missed', '/api/phone/recording', '/api/phone/sms']);
 
   /** Returns true if it handled the request. */
-  async function http(req, res, url) {
-    if (url.pathname === '/api/phone/burn-all') { await burnAllHttp(req, res); return true; }
+  /** @param {{ ip?: string }} [o] ip: the client address as the relay sees it (behind a proxy, not the proxy's) */
+  async function http(req, res, url, { ip } = {}) {
+    if (url.pathname === '/api/phone/burn-all') { await burnAllHttp(req, res, ip || req.socket?.remoteAddress || '?'); return true; }
     if (!ROUTES.has(url.pathname)) return false;
     const xml = (body, code = 200) => { res.writeHead(code, { 'content-type': 'text/xml', 'cache-control': 'no-store' }); res.end(body); };
     if (req.method !== 'POST') { xml(twiml(), 405); return true; }
@@ -266,11 +269,11 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
    * Emergency burn from /burn.html: { handle, code }. No sign-in, so the answers say as little as
    * they can: a wrong handle and a wrong code look the same.
    */
-  async function burnAllHttp(req, res) {
+  async function burnAllHttp(req, res, ip) {
     const out = (code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     if (req.method !== 'POST') return out(405, { error: 'POST only' });
     if (!burnerCfg.enabled) return out(404, { error: 'burner numbers are off' });
-    if (buckets.burnIp.take(req.socket?.remoteAddress || '?')) return out(429, { error: 'too many tries: wait an hour' });
+    if (buckets.burnIp.take(ip)) return out(429, { error: 'too many tries: wait an hour' });
     let body;
     try {
       body = JSON.parse(await readBody(req, 2048));
@@ -279,7 +282,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';
     let hash;
     try { hash = await burnCodeHash(String(body?.code || '')); } catch (e) { return out(400, { error: e.message }); }
-    if (!isValidHandle(h) || buckets.burnHandle.take(h)) return out(403, { error: 'that handle and code do not match' });
+    if (!isValidHandle(h)) return out(403, { error: 'that handle and code do not match' });
     const saved = store.burnCode(h);
     const a = Buffer.from(saved?.hash || ''); const b = Buffer.from(hash);
     if (!saved?.hash || a.length !== b.length || !timingSafeEqual(a, b)) return out(403, { error: 'that handle and code do not match' });
@@ -515,7 +518,10 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     return { id, handle, size, period, expiresAt: until };
   }
 
-  return { http, ws, expire, grant, status, pushStatus, poolState, checkPool, burnersEnabled: burnerCfg.enabled };
+  /** Drop rate-limit entries that have refilled (the relay calls this every minute). */
+  const sweep = () => { for (const b of Object.values(buckets)) b.sweep(); };
+
+  return { http, ws, expire, sweep, grant, status, pushStatus, poolState, checkPool, burnersEnabled: burnerCfg.enabled };
 }
 
 /**

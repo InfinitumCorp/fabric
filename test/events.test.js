@@ -82,3 +82,11 @@ test('Favourites folder holds chats marked favourite', () => {
   assert.equal(inFolder({ id: 'favourites' }, '@a.veil', { fav: true }), true);
   assert.equal(inFolder({ id: 'favourites' }, '@a.veil', {}), false);
 });
+
+test('iCalendar: a lone CR or Unicode line break cannot start a new property', () => {
+  const ics = eventIcs({ title: 'a\rATTENDEE:mailto:x@example.com', start: START, place: 'p\u2028URL:https://evil.example', note: 'n\u0085X\u0007' }, 'e1', Date.UTC(2026, 0, 1));
+  const lines = ics.split('\r\n');
+  assert.ok(!lines.some((l) => /^(ATTENDEE|URL)[:;]/.test(l)), 'no injected property');
+  assert.ok(!/[\r\u2028\u0085\u0007]/.test(ics.replace(/\r\n/g, '')), 'no stray line breaks or controls');
+  assert.ok(lines.includes('SUMMARY:a\\nATTENDEE:mailto:x@example.com'));
+});

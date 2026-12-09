@@ -170,6 +170,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     call: new Buckets(10, 30 / 3600),       // outgoing calls per account: 10 at once, 30 an hour
     sms: new Buckets(20, 60 / 3600),        // texts per account
     fetchVm: new Buckets(10, 30 / 60),
+    // incoming texts and calls written to an account's history: anyone can text a number, so a
+    // flood must not grow the history (and the sealing work) without bound
+    inbound: new Buckets(60, 600 / 3600),
     burner: new Buckets(6, 12 / 86400),      // new burner numbers per account: 6 at once, 12 a day
     // Emergency burn attempts per client address: 5 at once, 5 an hour. There is no per-account cap:
     // the code has 160 random bits, so it can't be guessed online anyway, and a per-account cap would
@@ -314,7 +317,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const { handle } = owner;
         const via = owner.burner ? p.To : null;
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';
-        await record(handle, { kind: 'call', dir: 'in', peer: from, callSid: p.CallSid, status: 'ringing', ...(via ? { via } : {}) });
+        // past the cap the call still rings; only its history row is skipped
+        if (!buckets.inbound.take(handle)) await record(handle, { kind: 'call', dir: 'in', peer: from, callSid: p.CallSid, status: 'ringing', ...(via ? { via } : {}) });
         return twiml(
           `<Dial timeout="${RING_SECONDS}" action="${at('/api/phone/missed', { n: p.To })}">`
           + `<Client><Identity>${esc(identityOf(handle))}</Identity><Parameter name="from" value="${esc(from)}"/>${via ? `<Parameter name="via" value="${esc(via)}"/>` : ''}</Client></Dial>`,
@@ -378,7 +382,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
       }
       case '/api/phone/sms': {
         const owner = store.ownerOfNumber(p.To);
-        if (owner) await record(owner.handle, { kind: 'sms', dir: 'in', peer: E164_RE.test(p.From || '') ? p.From : 'unknown', text: String(p.Body || '').slice(0, MAX_SMS), ...(owner.burner ? { via: p.To } : {}) });
+        if (owner && !buckets.inbound.take(owner.handle)) await record(owner.handle, { kind: 'sms', dir: 'in', peer: E164_RE.test(p.From || '') ? p.From : 'unknown', text: String(p.Body || '').slice(0, MAX_SMS), ...(owner.burner ? { via: p.To } : {}) });
         return twiml();
       }
     }

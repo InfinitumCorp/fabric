@@ -262,3 +262,20 @@ test('relay: a voicemail that cannot be sealed is still deleted from Twilio', as
     assert.ok(sent.some((s) => s.init?.method === 'DELETE' && s.url.endsWith(`/Recordings/${sid}.json`)), `${m}: deleted from Twilio`);
   }
 });
+
+test('relay: a flood of incoming texts does not grow an account history without bound', async (t) => {
+  const fetchImpl = async () => new Response('{}', { status: 404 });
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (let i = 0; i < 70; i++) {
+    const r = await webhook(port, '/api/phone/sms', { To: '+15550001111', From: '+15557654321', Body: `spam ${i}` });
+    assert.equal(r.status, 200, 'Twilio still gets an answer');
+  }
+  const { events } = await ana.ask({ type: 'phone_log' }, 'phone_log');
+  assert.equal(events.length, 60);
+});

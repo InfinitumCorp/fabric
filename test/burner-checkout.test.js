@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import http from 'node:http';
 import { createRelay } from '../server/relay.js';
 import { bundleLinksFromEnv, invoiceSubscription, paymentsFromEnv } from '../server/plus.js';
 import { CFG, signIn } from './phone-helpers.js';
@@ -107,4 +108,27 @@ test('relay: with burner numbers off, bundle checkout is not offered', async (t)
   t.after(() => ana.ws.close());
   await assert.rejects(ana.ask({ type: 'burner_checkout', size: 1, period: 'month' }, 'burner_checkout'), /not available/);
   assert.deepEqual(relay.plus.bundleOffers(), []);
+});
+
+test('relay: a webhook body is checked byte for byte, even when a UTF-8 character is split across chunks', async (t) => {
+  const payments = { mode: 'test', checkoutUrl: null, webhookSecret: SECRET, bundleLinks: {} };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, payments });
+  t.after(() => relay.close());
+  const body = Buffer.from(JSON.stringify({ id: 'evt_utf8', type: 'customer.updated', livemode: false, data: { object: { name: 'Анна Müller 東京' } } }));
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = createHmac('sha256', SECRET).update(`${ts}.`).update(body).digest('hex');
+  const cut = body.indexOf(Buffer.from('н')) + 1; // inside a two-byte character
+  const { status, json } = await new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: relay.port, path: '/api/plus/stripe', method: 'POST', headers: { 'stripe-signature': `t=${ts},v1=${sig}`, 'transfer-encoding': 'chunked' } }, (res) => {
+      let out = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { out += c; });
+      res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(out) }));
+    });
+    req.on('error', reject);
+    req.write(body.subarray(0, cut));
+    setTimeout(() => req.end(body.subarray(cut)), 50);
+  });
+  assert.equal(status, 200, JSON.stringify(json));
+  assert.equal(json.ignored, 'customer.updated');
 });

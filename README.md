@@ -540,8 +540,11 @@ Accounts already over the device limit keep their devices; they just can't add m
   (`https://buy.stripe.com/test_…`); anything else is ignored. The app opens it with an opaque
   `client_reference_id` (Stripe never sees the `+name`). Point a test-mode webhook at
   `POST /api/plus/stripe` with `FABRIC_STRIPE_WEBHOOK_SECRET` (`whsec_…`):
-  `checkout.session.completed` grants 31 days, `invoice.paid` renews. Signatures are checked
-  (5-minute tolerance), events are processed once, and **any event with `livemode: true` is refused**.
+  `checkout.session.completed` grants 31 days once `payment_status` is `paid` (delayed methods
+  such as bank debits grant on `checkout.session.async_payment_succeeded`), `invoice.paid` renews
+  (every subscription on the account counts). Subscribe the webhook to those three events.
+  Signatures are checked (5-minute tolerance), events are processed once (a grant that fails is
+  rolled back, so Stripe's retry goes through), and **any event with `livemode: true` is refused**.
 - `live` is refused on purpose. Going live (live keys, tax, refunds, receipts, terms) is a decision
   for Infinitum, not a config flag.
 

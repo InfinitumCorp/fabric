@@ -43,6 +43,7 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
   });
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {}); // a client resetting a refused upgrade must not crash the node
     const url = new URL(req.url, 'http://node');
     const token = url.searchParams.get('token');
     const room = url.searchParams.get('room') || '';
@@ -59,6 +60,7 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
     ws.on('message', async (data) => {
       let m;
       try { m = JSON.parse(data); } catch { return; }
+      if (!m || typeof m !== 'object') return; // a bare null, number or string is not a message
       const reply = (r) => { if (m.id != null && ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, r })); };
       try {
         if (m.t === 'ws' && typeof m.addr === 'string' && m.msg && typeof m.msg === 'object') {

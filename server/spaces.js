@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   const q = (sql) => db.prepare(sql);
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
-  const space = (sid) => (SPACE_ID_RE.test(String(sid)) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
+  const space = (sid) => (typeof sid === 'string' && SPACE_ID_RE.test(sid) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
   const roleOf = (sid, h) => q('SELECT role FROM space_members WHERE sid = ? AND handle = ?').get(sid, h)?.role || null;
   const count = (sid) => q('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(sid).n;
   // a view is counted once per reader, under a hash that differs per space (not linkable across spaces)

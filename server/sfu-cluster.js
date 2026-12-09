@@ -119,6 +119,7 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     ws.on('message', (data) => {
       let m;
       try { m = JSON.parse(data); } catch { return; }
+      if (!m || typeof m !== 'object') return; // a bare null, number or string is not a message
       if (m.id != null) { const w = n.waiting.get(m.id); if (w) { n.waiting.delete(m.id); clearTimeout(w.t); w.resolve(m.r); } return; }
       if (m.t === 'send' && typeof m.addr === 'string' && memberNode.get(m.addr) === n) return send(m.addr, m.msg);
       if (m.t === 'room' && ROOM_RE.test(m.room) && Number.isInteger(m.members)) setCount(m.room, n, m.members);

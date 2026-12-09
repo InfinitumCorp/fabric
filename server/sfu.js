@@ -50,7 +50,8 @@ const LAYER_IDLE_MS = 1200;         // a layer with no packet for this long is n
 const TICK_MS = 300;                // layer choice, link reports
 const MAX_SDP = 200_000;
 const ADDR_RE = /^@[a-z0-9_]{2,24}\.veil#[A-Za-z0-9_-]{8,64}$/;
-const RID_CODE = { '': 0, l: 1, m: 2, h: 3 };
+// no prototype: 'constructor' or 'toString' from an SDP or a peer node is not a layer
+const RID_CODE = Object.assign(Object.create(null), { '': 0, l: 1, m: 2, h: 3 });
 const CODE_RID = ['', 'l', 'm', 'h'];
 
 function gathered(pc) {

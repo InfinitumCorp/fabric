@@ -12,9 +12,19 @@ test("redacts user ids, tokens and bodies", () => {
 });
 
 test("redacts FABRIC handles, phone numbers, Basic auth, secrets and quoted bodies with escapes", () => {
-  const out = redact('from @ana_b.veil to +1 555-765-4321 and +15557654321 Basic dXNlcjpwYXNz secret=s3cr3t sig=AbC code=123456 body="say \\"hi\\" ok"');
+  const out = redact('from @ana_b.veil to +1 555-765-4321 and +15557654321 Basic dXNlcjpwYXNz secret=s3cr3t sig=AbC otp=123456 body="say \\"hi\\" ok"');
   for (const leak of ["ana_b", "765-4321", "15557654321", "dXNlcjpwYXNz", "s3cr3t", "AbC", "123456", "say", "hi", " ok"]) {
     assert.ok(!out.includes(leak), `${leak} leaked: ${out}`);
   }
-  assert.equal(redact("took 120 ms, 3 + 4 items"), "took 120 ms, 3 + 4 items");
+  // ordinary log text stays readable
+  for (const plain of [
+    "took 120 ms, 3 + 4 items",
+    "basic auth failed",
+    "Basic mode on",
+    "exit code=1 status code=500",
+    "diff +120 -45 (3)",
+    "at 2026-12-10T02:51:00+03:00 v1.37.1 from 10.0.0.1 +120 ms",
+  ]) {
+    assert.equal(redact(plain), plain);
+  }
 });

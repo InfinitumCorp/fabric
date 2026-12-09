@@ -237,7 +237,7 @@ test('relay without phone config says so and serves no SDK', async (t) => {
   await assert.rejects(c.ask({ type: 'phone_token' }, 'phone_token'), /not configured/);
 });
 
-test('relay: a voicemail that cannot be sealed is still deleted from Twilio', async (t) => {
+test('relay: a voicemail too big to seal is deleted from Twilio; one whose fetch failed is kept there', async (t) => {
   const sent = [];
   let mode = 'fail';
   const fetchImpl = async (url, init) => {
@@ -259,7 +259,8 @@ test('relay: a voicemail that cannot be sealed is still deleted from Twilio', as
   for (const [m, sid] of [['fail', 'RE' + 'a'.repeat(32)], ['huge', 'RE' + 'b'.repeat(32)]]) {
     mode = m;
     await webhook(port, '/api/phone/recording?n=%2B15550001111&peer=%2B15557654321', { RecordingStatus: 'completed', RecordingSid: sid, RecordingDuration: '5' });
-    assert.ok(sent.some((s) => s.init?.method === 'DELETE' && s.url.endsWith(`/Recordings/${sid}.json`)), `${m}: deleted from Twilio`);
+    const deleted = sent.some((s) => s.init?.method === 'DELETE' && s.url.endsWith(`/Recordings/${sid}.json`));
+    assert.equal(deleted, m === 'huge', `${m}: deleted from Twilio only when it can never be sealed`);
   }
 });
 

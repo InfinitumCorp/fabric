@@ -349,33 +349,39 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const peer = E164_RE.test(url.searchParams.get('peer') || '') ? url.searchParams.get('peer')
           : (E164_RE.test(p.From || '') ? p.From : 'unknown');
         const recording = `${API}/Accounts/${cfg.accountSid}/Recordings/${p.RecordingSid}`;
-        try {
-          const view = await record(handle, {
-            kind: 'voicemail', dir: 'in', peer, seconds: Number(p.RecordingDuration) || 0, ...(owner.burner ? { via: n } : {}),
-          }, { notifyNow: false });
-          if (view) {
-            try {
-              const audio = await fetchImpl(`${recording}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
-              const declared = Number(audio.headers?.get?.('content-length'));
-              if (audio.ok && !(declared > MAX_RECORDING_BYTES)) {
-                const buf = Buffer.from(await audio.arrayBuffer());
-                if (buf.length && buf.length <= MAX_RECORDING_BYTES) {
-                  const box = await sealToDevices({
-                    payload: { mime: 'audio/mpeg', audio: buf.toString('base64') },
-                    handle, seq: view.seq, devices: deviceKeys(handle),
-                    aad: `phone-audio|${handle}|${view.seq}`,
-                  });
-                  store.putPhoneAudio(handle, view.seq, box);
-                }
+        // Twilio's copy is deleted once it is sealed for the devices or never can be (no device keys,
+        // too big). A failed fetch or seal may be passing, so that copy is kept: it is the only one.
+        let purge = false;
+        const view = await record(handle, {
+          kind: 'voicemail', dir: 'in', peer, seconds: Number(p.RecordingDuration) || 0, ...(owner.burner ? { via: n } : {}),
+        }, { notifyNow: false });
+        if (!view) purge = !deviceKeys(handle).length;
+        else {
+          try {
+            const audio = await fetchImpl(`${recording}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
+            const declared = Number(audio.headers?.get?.('content-length'));
+            if (audio.ok && declared > MAX_RECORDING_BYTES) purge = true;
+            else if (audio.ok) {
+              const buf = Buffer.from(await audio.arrayBuffer());
+              if (!buf.length || buf.length > MAX_RECORDING_BYTES) purge = true;
+              else {
+                const box = await sealToDevices({
+                  payload: { mime: 'audio/mpeg', audio: buf.toString('base64') },
+                  handle, seq: view.seq, devices: deviceKeys(handle),
+                  aad: `phone-audio|${handle}|${view.seq}`,
+                });
+                store.putPhoneAudio(handle, view.seq, box);
+                purge = true;
               }
-            } catch (e) {
-              log(`[phone] voicemail audio not sealed: ${e.message}`);
+            } else {
+              log(`[phone] voicemail audio not fetched: ${audio.status}; left on Twilio`);
             }
-            notify(handle, { type: 'phone_event', event: view });
+          } catch (e) {
+            log(`[phone] voicemail audio not sealed: ${e.message}; left on Twilio`);
           }
-        } finally {
-          // sealed for the devices or never can be (no keys, too big, fetch failed; nothing retries):
-          // either way the plaintext must not stay on Twilio
+          notify(handle, { type: 'phone_event', event: view });
+        }
+        if (purge) {
           await fetchImpl(`${recording}.json`, { method: 'DELETE', headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) }).catch(() => {});
         }
         return twiml();

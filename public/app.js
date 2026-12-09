@@ -597,9 +597,10 @@ async function addContact(raw) {
 
 // ---------- chats: one-to-one and groups ----------
 const groupsOf = () => (db.groups ??= {});
+const groupGet = (id) => (Object.hasOwn(groupsOf(), id) ? groupsOf()[id] : null); // ids like "hasOwnProperty" are not inherited functions
 const prefsOf = () => (db.chatPrefs ??= {});
 const userPrefs = () => (db.prefs ??= { receipts: true, typing: true, notify: false });
-const groupFor = (key) => (isGroupKey(key) ? groupsOf()[groupIdOf(key)] || null : null);
+const groupFor = (key) => (isGroupKey(key) ? groupGet(groupIdOf(key)) : null);
 const chatName = (key) => (key === SAVED ? 'Saved messages' : groupFor(key)?.name || key);
 const inGroup = (g) => Boolean(g && !g.left && g.members.includes(db.handle));
 /** Handles a message in this chat goes to (never me). */
@@ -1047,7 +1048,7 @@ async function processEnvelope(env) {
     const inc = groupOf(payload);
     const op = ['create', 'rename', 'add', 'leave'].includes(payload.op) ? payload.op : null;
     if (!inc || !op) return;
-    const mine = groupsOf()[inc.id];
+    const mine = groupGet(inc.id);
     const next = mergeGroup(mine, inc, env.from, db.handle, op === 'create' ? 'msg' : op);
     if (!next) return;
     const k = groupKey(inc.id);
@@ -1096,7 +1097,7 @@ async function processEnvelope(env) {
     if (payload.kind !== 'sync') return;
     const g = groupOf(payload);
     if (g) {
-      if (!groupsOf()[g.id]) groupsOf()[g.id] = { ...g, created: env.ts };
+      if (!groupGet(g.id)) groupsOf()[g.id] = { ...g, created: env.ts };
       peer = groupKey(g.id);
     } else {
       if (!isValidHandle(payload.peer)) return;
@@ -1110,7 +1111,7 @@ async function processEnvelope(env) {
     if (payload.kind !== 'text') return;
     const g = groupOf(payload);
     if (g) {
-      const mine = groupsOf()[g.id];
+      const mine = groupGet(g.id);
       if (mine && !inGroup(mine)) return; // I left
       const next = mergeGroup(mine, g, env.from, db.handle, 'msg');
       if (!next) return;

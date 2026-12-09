@@ -2181,7 +2181,7 @@ const blobUrls = new Map();
 function b64ToBytes(b64) { const bin = atob(b64); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
 function blobUrl(m) {
   let u = blobUrls.get(m.id);
-  if (!u) { u = URL.createObjectURL(new Blob([b64ToBytes(m.media.data)], { type: m.media.mime })); blobUrls.set(m.id, u); }
+  if (!u) { u = URL.createObjectURL(new Blob([b64ToBytes(m.media.data)], { type: m.media.type === 'file' ? 'application/octet-stream' : m.media.mime }) /* a peer's file never renders as a page here */); blobUrls.set(m.id, u); }
   return u;
 }
 function mediaEl(m) {

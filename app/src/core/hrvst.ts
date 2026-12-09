@@ -5,7 +5,14 @@
 
 const APP = "fabric";
 
-export async function enableHrvst(token: string, env: Record<string, string | undefined> = process.env): Promise<void> {
+// Expo inlines EXPO_PUBLIC_* only where each one is read by its literal name (below);
+// at run time the env object itself is empty, so defaulting to the whole object never saw the URL.
+const expoEnv = (): Record<string, string | undefined> => ({
+  EXPO_PUBLIC_EDITION: process.env.EXPO_PUBLIC_EDITION,
+  EXPO_PUBLIC_HRVST_URL: process.env.EXPO_PUBLIC_HRVST_URL,
+});
+
+export async function enableHrvst(token: string, env: Record<string, string | undefined> = expoEnv()): Promise<void> {
   const edition = String(env.EXPO_PUBLIC_EDITION || "").trim().toLowerCase();
   if (/^(mil|defense|veil)($|[-_])/.test(edition)) return;
   const raw = String(env.EXPO_PUBLIC_HRVST_URL || "").trim();

@@ -37,3 +37,17 @@ test("a signed-in token posts consent and then an event", async () => {
     globalThis.fetch = orig;
   }
 });
+
+test("app code reads Expo public env vars only as literal process.env.EXPO_PUBLIC_* members", async () => {
+  // Expo replaces process.env.EXPO_PUBLIC_X at build time; any other read sees an empty object.
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+      d.name === "node_modules" ? [] : d.isDirectory() ? files(join(dir, d.name)) : /\.(ts|tsx)$/.test(d.name) && !d.name.endsWith(".test.ts") ? [join(dir, d.name)] : []);
+  const root = join(import.meta.dirname, "..", "..");
+  const offenders = [...files(join(root, "src")), join(root, "App.tsx")]
+    .filter((f) => !/geo-cli|fetchGeo|geoDat|geoSettings/.test(f)) // node-only CLI helpers
+    .flatMap((f) => [...readFileSync(f, "utf8").matchAll(/process\.env(?!\.EXPO_PUBLIC_[A-Z0-9_]+)/g)].map(() => f));
+  assert.deepEqual(offenders, []);
+});

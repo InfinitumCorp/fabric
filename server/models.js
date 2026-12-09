@@ -149,12 +149,12 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
         if (start >= size || end < start) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return true; }
         res.writeHead(206, { ...headers(end - start + 1), 'content-range': `bytes ${start}-${end}/${size}` });
         if (req.method === 'HEAD') { res.end(); return true; }
-        fs.createReadStream(local, { start, end }).pipe(res);
+        fs.createReadStream(local, { start, end }).on('error', () => res.destroy()).pipe(res);
         return true;
       }
       res.writeHead(200, headers(size));
       if (req.method === 'HEAD') { res.end(); return true; }
-      fs.createReadStream(local).pipe(res);
+      fs.createReadStream(local).on('error', () => res.destroy()).pipe(res);
       return true;
     }
     if (range) {

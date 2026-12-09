@@ -92,3 +92,23 @@ test('plaintext phone rows are sealed on startup, or deleted when the account ha
   assert.equal((await openSeal({ box, handle: '@ana.veil', seq: 1, deviceId: dev.id, privateKey: dev.keys.dh.privateJwk })).text, 'old plaintext');
   assert.equal(await migratePlainPhone(store), 0, 'a second start does not reseal');
 });
+
+test('a legacy phone row that cannot be sealed is deleted and does not stop the start', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-phone-'));
+  const store = openStore(path.join(dir, 'fabric.db'));
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  // a device key that looks like a P-256 JWK but cannot be imported
+  store.putList('@bob.veil', { payload: { handle: '@bob.veil', version: 1, devices: [{ id: newDeviceId(), dh: { kty: 'EC', crv: 'P-256', x: 'bad', y: 'bad' } }] } });
+  store.db.prepare('INSERT INTO phone_log (handle, at, event, call_sid) VALUES (?, ?, ?, ?)')
+    .run('@bob.veil', 10, JSON.stringify({ kind: 'sms', dir: 'in', peer: '+15557654321', text: 'old plaintext' }), null);
+  const errs = [];
+  const orig = console.error;
+  console.error = (m) => errs.push(String(m));
+  try {
+    assert.equal(await migratePlainPhone(store), 1);
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM phone_log').get().n, 0, 'the plaintext row is gone');
+  assert.equal(errs.some((m) => m.includes('old plaintext')), false);
+});

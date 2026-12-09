@@ -421,8 +421,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const out = await r.json().catch(() => ({}));
         if (!r.ok) return fail(`carrier refused the text: ${String(out.message || r.status).slice(0, 200)}`);
         const e = await record(me.handle, { kind: 'sms', dir: 'out', peer: to, text, sid: out.sid, ...(via ? { via } : {}) });
-        if (!e) return fail('could not store the text on this account');
-        return reply({ type: 'sms_sent', event: e });
+        // the carrier took it: saying it failed would make the person send it again; only the
+        // history row is missing (no device keys, or sealing failed)
+        return reply({ type: 'sms_sent', event: e || null });
       }
       case 'phone_voicemail': {
         const seq = Number(msg.seq);
@@ -555,7 +556,16 @@ export async function migratePlainPhone(store) {
       n++;
       continue;
     }
-    const box = await sealToDevices({ payload: parsed, handle: row.handle, seq: row.seq, devices });
+    let box;
+    try {
+      box = await sealToDevices({ payload: parsed, handle: row.handle, seq: row.seq, devices });
+    } catch (e) {
+      // one bad row must not stop the relay from starting, and the plaintext must not stay
+      console.error(`[phone] legacy row ${row.seq} could not be sealed; deleted: ${e.message}`);
+      store.deletePhoneEvent(row.handle, row.seq);
+      n++;
+      continue;
+    }
     store.finishPhoneEvent(row.handle, row.seq, box);
     if (!row.via && typeof parsed.via === 'string' && parsed.via) {
       store.db.prepare('UPDATE phone_log SET via = ? WHERE seq = ?').run(parsed.via, row.seq);

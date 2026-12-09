@@ -110,3 +110,21 @@ test('relay: behind a proxy, wrong codes from others neither lock the owner out 
   assert.equal(ok.status, 200, 'the owner can still burn');
   assert.deepEqual(await ok.json(), { burned: 1 });
 });
+
+test('relay: an older emergency code verified alongside a newer one never replaces it', async (t) => {
+  const phone = { ...CFG, burner: { enabled: true, pool: ['+15550009001'], cooldownMs: 60_000 } };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone, fetchImpl: async () => new Response('{}'), operatorToken: 'op' });
+  t.after(() => relay.close());
+  const ana = await signIn(relay.port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const now = Date.now();
+  const newer = await signBurnCode(ana.account.privateJwk, { handle: '@ana.veil', hash: await burnCodeHash(newBurnCode()), at: now });
+  const older = await signBurnCode(ana.account.privateJwk, { handle: '@ana.veil', hash: await burnCodeHash(newBurnCode()), at: now - 1000 });
+  // both arrive before either signature check finishes
+  await Promise.allSettled([
+    ana.ask({ type: 'burner_code_set', ...newer }, 'burner_code_saved'),
+    ana.ask({ type: 'burner_code_set', ...older }, 'burner_code_saved'),
+  ]);
+  assert.equal(relay.store.burnCode('@ana.veil').at, now);
+  assert.equal(relay.store.burnCode('@ana.veil').hash, newer.hash);
+});

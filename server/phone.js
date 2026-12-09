@@ -481,6 +481,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!account) return fail('no device list');
         const why = await checkBurnCode(account, msg, { handle: me.handle, lastAt: store.burnCode(me.handle)?.at || 0 });
         if (why) return fail(why);
+        // another code may have been saved while the signature was checked: never step back to an older one
+        if ((store.burnCode(me.handle)?.at || 0) >= msg.at) return fail('a newer code is already saved');
         store.setBurnCode(me.handle, msg.hash, msg.at);
         pushStatus(me.handle);
         return reply({ ...status(me.handle), type: 'burner_code_saved' });

@@ -107,6 +107,7 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     : [];
   const memberNode = new Map(); // addr → node
   const memberRoom = new Map(); // addr → room
+  const joining = new Map(); // addr → the join still linking nodes for it
   const rooms = new Map();      // room → Map(node → members there)
   let closed = false;
 
@@ -200,16 +201,26 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     const where = place(room, region);
     if (!where) return 'large calls are not available right now';
     const { node, linkTo } = where;
+    // linking awaits: if the socket closes or the same device joins again meanwhile, this join is over
+    const ticket = {};
+    joining.set(addr, ticket);
     for (const other of linkTo) {
       const r = await request(node, { t: 'link', room, url: `${other.url}/link`, token: nodeToken(secret, 'link', room) });
       if (r !== 'ok') log(`[sfu-cluster] linking ${node.url} to ${other.url} failed: ${r}`);
     }
+    if (joining.get(addr) !== ticket) return 'left';
+    joining.delete(addr);
     memberNode.set(addr, node);
     memberRoom.set(addr, room);
     setCount(room, node, count(room, node) + 1);
     const { tz, rtt, ...forNode } = msg; // the time zone and timings only pick the node; the node never sees them
     const r = await request(node, { t: 'ws', addr, msg: forNode });
-    if (typeof r === 'string' && memberNode.get(addr) === node) forget(addr);
+    if (typeof r === 'string' && memberNode.get(addr) === node) {
+      if (r === 'media node timed out') tell(node, { t: 'gone', addr }); // it may have joined after all
+      forget(addr);
+    } else if (!memberNode.has(addr)) {
+      tell(node, { t: 'gone', addr }); // the device went away while the node was adding it
+    }
     return r;
   }
 
@@ -219,7 +230,10 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
     async ws(addr, msg) {
       if (msg.type === 'sfu_join') return join(addr, msg);
       const n = memberNode.get(addr);
-      if (!n) return msg.type === 'sfu_leave' ? null : 'join first';
+      if (!n) {
+        if (msg.type === 'sfu_leave') { joining.delete(addr); return null; }
+        return 'join first';
+      }
       if (msg.type === 'sfu_leave') {
         if (memberRoom.get(addr) !== msg.room) return null;
         tell(n, { t: 'gone', addr });
@@ -229,6 +243,7 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
       return request(n, { t: 'ws', addr, msg });
     },
     gone(addr) {
+      joining.delete(addr);
       const n = memberNode.get(addr);
       if (!n) return;
       tell(n, { t: 'gone', addr });

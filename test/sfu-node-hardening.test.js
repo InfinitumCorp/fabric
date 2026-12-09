@@ -92,3 +92,27 @@ test('sfu node: a control token opens one control connection only', async (t) =>
   assert.equal(err, 403, 'the replayed token is refused');
   assert.equal(first.readyState, WebSocket.OPEN, 'and the real control connection stays');
 });
+
+test('cluster: a device that goes away while its join is linking nodes is not left on the node', { timeout: 30_000 }, async () => {
+  const { createSfuCluster } = await import('../server/sfu-cluster.js');
+  const n1 = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: () => {} });
+  const n2 = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: () => {} });
+  const cluster = createSfuCluster({ urls: [`ws://127.0.0.1:${n1.port}`, `ws://127.0.0.1:${n2.port}`], secret: SECRET, cap: 1, send: () => {}, log: () => {} });
+  const room = 'room_' + 'k'.repeat(20);
+  try {
+    const t0 = Date.now();
+    while (!cluster.stats().nodes.every((n) => n.up)) { if (Date.now() - t0 > 5000) throw new Error('nodes down'); await new Promise((r) => setTimeout(r, 25)); }
+    await cluster.ws('@a.veil#dev1abcd', { type: 'sfu_join', room });
+    // cap 1: the second member goes to the other node, which first links to the first
+    const pending = cluster.ws('@b.veil#dev1abcd', { type: 'sfu_join', room });
+    cluster.gone('@b.veil#dev1abcd');
+    await pending;
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(cluster.nodeOf('@b.veil#dev1abcd'), null);
+    assert.equal(n1.sfu.stats().members + n2.sfu.stats().members, 1, 'only the member still connected');
+    assert.equal(cluster.stats().members, 1);
+  } finally {
+    cluster.close();
+    await Promise.all([n1.close(), n2.close()]);
+  }
+});

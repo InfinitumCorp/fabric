@@ -61,6 +61,16 @@ test('relay: new addresses per network per day', async (t) => {
   assert.equal((await register(relay.port, '@v1.veil', '2001:db8:5:1::1')).res.type, 'registered');
   assert.equal((await register(relay.port, '@v2.veil', '2001:db8:5:2::1')).res.type, 'registered');
   assert.equal((await register(relay.port, '@v3.veil', '2001:db8:5:3::1')).res.type, 'error');
+  // what the client put in front of the proxy's entry is not believed: nginx appends to it
+  const forged = await register(relay.port, '@f1.veil', '192.0.2.77, 203.0.113.50');
+  assert.equal(forged.res.type, 'error', 'the /24 of the entry the proxy wrote is used, not the forged one');
+});
+
+test('relay: with two trusted proxies, the second entry from the right is the client', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, trustProxy: 2, newAddressesPerDay: 1 });
+  t.after(() => relay.close());
+  assert.equal((await register(relay.port, '@h1.veil', '192.0.2.1, 203.0.113.5, 10.0.0.2')).res.type, 'registered');
+  assert.equal((await register(relay.port, '@h2.veil', '198.51.100.9, 203.0.113.6, 10.0.0.2')).res.type, 'error', 'same /24 behind the CDN');
 });
 
 test('relay: loopback is exempt, and 0 turns the cap off', async (t) => {

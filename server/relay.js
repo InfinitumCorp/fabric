@@ -165,7 +165,8 @@ export async function createRelay({
   operatorToken = process.env.FABRIC_OPERATOR_TOKEN || null,
   tls = tlsFromEnv(),
   origins = listEnv(process.env.FABRIC_ORIGINS),
-  trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
+  // FABRIC_TRUST_PROXY=1: one proxy of yours in front (nginx); =2: two (a CDN, then nginx), …
+  trustProxy = /^[1-9]$/.test(process.env.FABRIC_TRUST_PROXY || '') ? Number(process.env.FABRIC_TRUST_PROXY) : false,
   // FABRIC_HOST=127.0.0.1 behind a proxy on the same machine: nobody reaches the relay around it
   // (so a forged X-Forwarded-For can't be sent straight to the port). Default: every interface.
   host = process.env.FABRIC_HOST || undefined,
@@ -275,9 +276,15 @@ export async function createRelay({
   const sfuSvc = sfuNodes ? createSfuCluster({ ...sfuNodes, log, send: toMember })
     : sfu ? createSfu({ pcConfig: sfu, log, send: toMember }) : null;
   const modelProxy = models ? createModelProxy({ ...models, log, ...(modelFetch ? { fetchImpl: modelFetch } : {}) }) : null;
+  // Each proxy appends the address it got the request from, so only the last `hops` entries were
+  // written by proxies we trust; anything to their left came from the client and may be forged
+  // (nginx's $proxy_add_x_forwarded_for keeps what the client sent).
+  const proxyHops = trustProxy === true ? 1 : Number(trustProxy) || 0;
   const clientIp = (req) => {
-    const fwd = trustProxy && req.headers['x-forwarded-for'];
-    return (fwd ? String(fwd).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
+    const fwd = proxyHops && req.headers['x-forwarded-for'];
+    if (!fwd) return req.socket.remoteAddress || 'unknown';
+    const list = String(fwd).split(',').map((a) => a.trim()).filter(Boolean);
+    return list[Math.max(0, list.length - proxyHops)] || req.socket.remoteAddress || 'unknown';
   };
 
   // ---------- economy ----------

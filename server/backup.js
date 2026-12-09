@@ -57,13 +57,14 @@ export function createBackup({ url, gatewayKey, key, name, intervalMs = 120_000,
   /** Writes the stored snapshot to `file` if `file` does not exist yet. Returns true if restored. */
   async function restoreIfMissing(file) {
     if (fs.existsSync(file)) return false;
-    const res = await fetchImpl(endpoint, { headers });
+    // bounded: a stalled storage gateway must not hold the relay's start forever
+    const res = await fetchImpl(endpoint, { headers, signal: AbortSignal.timeout(120_000) });
     if (res.status === 404) { log('[backup] no snapshot in Supabase yet; starting empty'); return false; }
     if (!res.ok) throw new Error(`[backup] restore failed: ${res.status}`);
     const plain = open(key, Buffer.from(await res.arrayBuffer()), name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.restore-${process.pid}`;
-    fs.writeFileSync(tmp, plain);
+    fs.writeFileSync(tmp, plain, { mode: 0o600 }); // the whole database: owner only, as with UMask=0077
     fs.renameSync(tmp, file);
     log(`[backup] restored ${plain.length} bytes from Supabase`);
     return true;

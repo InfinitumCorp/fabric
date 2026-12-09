@@ -180,7 +180,17 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
     return answer();
   }
 
+  // Forge has no timer of its own: stale steps and refilled buckets are dropped as messages come in
+  let swept = now();
+  function sweep() {
+    if (now() - swept < 60_000) return;
+    swept = now();
+    limit.sweep();
+    for (const [k, s] of steps) if (now() - s.at >= STEP_TTL_MS) steps.delete(k);
+  }
+
   async function onMessage({ from, payload }) {
+    sweep();
     if (payload?.group || payload?.gid !== undefined) return; // Forge works in direct chats only
     const cb = callbackOf(payload);
     if (!cb && payload?.kind !== 'text') return;

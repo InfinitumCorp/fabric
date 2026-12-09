@@ -344,29 +344,35 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!handle || p.RecordingStatus !== 'completed' || !/^RE[0-9a-f]{32}$/i.test(p.RecordingSid || '')) return twiml();
         const peer = E164_RE.test(url.searchParams.get('peer') || '') ? url.searchParams.get('peer')
           : (E164_RE.test(p.From || '') ? p.From : 'unknown');
-        const view = await record(handle, {
-          kind: 'voicemail', dir: 'in', peer, seconds: Number(p.RecordingDuration) || 0, ...(owner.burner ? { via: n } : {}),
-        }, { notifyNow: false });
-        if (view) {
-          try {
-            const rec = p.RecordingSid;
-            const audio = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
-            if (audio.ok) {
-              const buf = Buffer.from(await audio.arrayBuffer());
-              if (buf.length && buf.length <= MAX_RECORDING_BYTES) {
-                const box = await sealToDevices({
-                  payload: { mime: 'audio/mpeg', audio: buf.toString('base64') },
-                  handle, seq: view.seq, devices: deviceKeys(handle),
-                  aad: `phone-audio|${handle}|${view.seq}`,
-                });
-                store.putPhoneAudio(handle, view.seq, box);
-                await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.json`, { method: 'DELETE', headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) }).catch(() => {});
+        const recording = `${API}/Accounts/${cfg.accountSid}/Recordings/${p.RecordingSid}`;
+        try {
+          const view = await record(handle, {
+            kind: 'voicemail', dir: 'in', peer, seconds: Number(p.RecordingDuration) || 0, ...(owner.burner ? { via: n } : {}),
+          }, { notifyNow: false });
+          if (view) {
+            try {
+              const audio = await fetchImpl(`${recording}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
+              const declared = Number(audio.headers?.get?.('content-length'));
+              if (audio.ok && !(declared > MAX_RECORDING_BYTES)) {
+                const buf = Buffer.from(await audio.arrayBuffer());
+                if (buf.length && buf.length <= MAX_RECORDING_BYTES) {
+                  const box = await sealToDevices({
+                    payload: { mime: 'audio/mpeg', audio: buf.toString('base64') },
+                    handle, seq: view.seq, devices: deviceKeys(handle),
+                    aad: `phone-audio|${handle}|${view.seq}`,
+                  });
+                  store.putPhoneAudio(handle, view.seq, box);
+                }
               }
+            } catch (e) {
+              log(`[phone] voicemail audio not sealed: ${e.message}`);
             }
-          } catch (e) {
-            log(`[phone] voicemail audio not sealed: ${e.message}`);
+            notify(handle, { type: 'phone_event', event: view });
           }
-          notify(handle, { type: 'phone_event', event: view });
+        } finally {
+          // sealed for the devices or never can be (no keys, too big, fetch failed; nothing retries):
+          // either way the plaintext must not stay on Twilio
+          await fetchImpl(`${recording}.json`, { method: 'DELETE', headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) }).catch(() => {});
         }
         return twiml();
       }

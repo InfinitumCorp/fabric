@@ -19,7 +19,7 @@ export function normalizeHandle(input) {
 }
 
 export function isValidHandle(h) {
-  return HANDLE_RE.test(h);
+  return typeof h === 'string' && HANDLE_RE.test(h); // RegExp#test would stringify ['@a.veil']
 }
 
 export function b64(bytes) {

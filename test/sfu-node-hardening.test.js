@@ -78,3 +78,17 @@ test('relay: a device removed from its account leaves the large call it was in',
   while (node.sfu.stats().members && Date.now() - t1 < 3000) await new Promise((r) => setTimeout(r, 25));
   assert.equal(node.sfu.stats().members, 0, 'the removed device is out of the call');
 });
+
+test('sfu node: a control token opens one control connection only', async (t) => {
+  const node = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: () => {} });
+  t.after(() => node.close());
+  const url = `ws://127.0.0.1:${node.port}/ctl?token=${encodeURIComponent(nodeToken(SECRET, 'ctl'))}`;
+  const first = new WebSocket(url);
+  t.after(() => first.terminate());
+  await new Promise((r, j) => { first.once('open', r); first.once('error', j); });
+  const replay = new WebSocket(url);
+  t.after(() => replay.terminate());
+  const err = await new Promise((r) => { replay.once('open', () => r(null)); replay.once('error', r); replay.once('unexpected-response', (_q, res) => r(res.statusCode)); });
+  assert.equal(err, 403, 'the replayed token is refused');
+  assert.equal(first.readyState, WebSocket.OPEN, 'and the real control connection stays');
+});

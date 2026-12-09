@@ -79,7 +79,7 @@ need. If a node goes down, its members get `sfu_closed` and their clients rejoin
 | Variable | Where | Meaning |
 |---|---|---|
 | `FABRIC_SFU_NODES` | relay | Comma-separated node origins, such as `wss://sfu1.example.com:8800`. When set, the relay forwards no media itself. |
-| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket and the node↔node links, each link token bound to one room. |
+| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket (each opens one control connection; a replayed copy is refused) and the node↔node links, each link token bound to one room. |
 | `FABRIC_SFU_NODE_CAP` | relay | Members of one room per node before the room spills onto another node (default 25). |
 | `FABRIC_SFU_NODES` regions | relay | A node may carry a region: `eu=wss://sfu1.example.com:8800,us=wss://sfu2.example.com:8800`. Then a device joining a large call sends its time zone (`Europe/Berlin`; only then, only to its own relay, never stored or passed to the node) and goes to a node in its region: one already in the room if it has room, else a fresh one there linked to the others. People far apart each talk to a node near them; only the node-to-node link crosses the distance. |
 | `FABRIC_SFU_REGION_ZONES` | relay | Which time zones belong to which region, longest prefix first: `eu:Europe/,Africa/;ru:Europe/Moscow,Asia/Yekaterinburg;us:America/`. Default: `eu` = Europe/ and Africa/, `us` = America/, `asia` = Asia/, Australia/ and Pacific/. |

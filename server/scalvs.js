@@ -81,6 +81,21 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
   const pending = new Map(); // ref -> { resolve, reject, timer }
   const windows = new Map(); // handle -> [timestamps]
   let work = Promise.resolve(); // envelopes are handled one at a time, in order
+  /** Run `fn` on the serial chain (decrypt, ratchet, send); a failure is logged and the chain goes on. */
+  const serial = (fn) => {
+    const p = work.then(fn);
+    work = p.catch((e) => log(`[scalvs] ${e.message}`));
+    return p;
+  };
+  // tasks (AI calls take seconds or minutes) run one at a time per person, beside the serial chain,
+  // so one slow answer doesn't hold up everyone else's messages and reminders
+  const userWork = new Map(); // handle -> the last task queued for them
+  const perUser = (handle, fn) => {
+    const p = (userWork.get(handle) || Promise.resolve()).then(fn).catch((e) => log(`[scalvs] ${e.message}`));
+    userWork.set(handle, p);
+    p.then(() => { if (userWork.get(handle) === p) userWork.delete(handle); });
+    return p;
+  };
   const readyWaiters = [];
 
   const sm = new SessionManager({
@@ -164,15 +179,19 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     await sendTo(msg.from, receiptPayload([msg.id])).catch(() => {});
     if (!allowTask(msg.from)) return reply(msg.from, 'You\'re sending tasks faster than I can take them. Try again in a few minutes.');
     await sendTo(msg.from, { kind: 'typing' }).catch(() => {});
-    const result = await runTask(text, {
-      handle: msg.from,
-      now: now(),
-      ai: ai ? (t) => ai.ask(msg.from, t) : null,
-      aiNote: ai?.note,
-      reminders: remindersFor(msg.from),
+    const from = msg.from;
+    const at = now();
+    perUser(from, async () => {
+      const result = await runTask(text, {
+        handle: from,
+        now: at,
+        ai: ai ? (t) => ai.ask(from, t) : null,
+        aiNote: ai?.note,
+        reminders: remindersFor(from),
+      });
+      log(`[scalvs] task ${result.kind}`); // never the text or who asked
+      await serial(() => reply(from, result.reply));
     });
-    log(`[scalvs] task ${result.kind}`); // never the text or who asked
-    await reply(msg.from, result.reply);
   }
 
   function allowTask(handle) {
@@ -222,7 +241,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     if (!due.length) return;
     state.reminders = state.reminders.filter((r) => r.at > now());
     save();
-    for (const r of due) work = work.then(() => reply(r.handle, `⏰ Reminder: ${r.text}`));
+    for (const r of due) serial(() => reply(r.handle, `⏰ Reminder: ${r.text}`));
   }, REMINDER_TICK_MS);
   reminderTimer.unref();
 
@@ -254,7 +273,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
         deliveryKey = m.key;
         return;
       case 'deliver':
-        work = work.then(() => onDeliver(m.envelope)).catch((e) => log(`[scalvs] ${e.message}`));
+        serial(() => onDeliver(m.envelope));
         return;
       case 'error':
         // a new address costs a little work (shared/pow.js): once per connection
@@ -301,7 +320,15 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
       return new Promise((r) => readyWaiters.push(r));
     },
     /** Wait for the envelopes received so far to be handled (tests). */
-    idle: () => work,
+    /** Settles once envelopes, tasks and their replies are all done (tests). */
+    idle: async () => {
+      for (;;) {
+        const w = work;
+        const tasks = [...userWork.values()];
+        await Promise.all([w, ...tasks]);
+        if (w === work && !userWork.size) return;
+      }
+    },
     stop() {
       stopped = true;
       clearInterval(reminderTimer);

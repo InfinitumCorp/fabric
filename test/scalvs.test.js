@@ -299,6 +299,27 @@ test('Scalvs end to end: text +scalvs, it runs the task and replies, end-to-end 
   });
 });
 
+test('Scalvs: one slow AI answer does not hold up other people', { timeout: 30_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-'));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ai = { ask: async (_handle, text) => { await gate; return `AI did: ${text}`; } };
+  const relay = await createRelay({ port: 0, dataFile: path.join(dir, 'fabric.db'), log: () => {}, scalvs: { stateFile: path.join(dir, 'scalvs.json'), ai } });
+  t.after(async () => { release(); await relay.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await relay.scalvsReady;
+  const amy = await newAccount('@amyslow.veil');
+  amy.session = await signIn(relay.port, amy);
+  const ben = await newAccount('@benfast.veil');
+  ben.session = await signIn(relay.port, ben);
+  t.after(() => { amy.session.c.close(); ben.session.c.close(); });
+  const slow = textScalvs(relay.port, amy, 'write me a long poem');
+  await new Promise((r) => setTimeout(r, 300)); // amy's task is now waiting on the AI
+  const fast = await textScalvs(relay.port, ben, 'calc 6*7');
+  assert.equal(fast.text, '6*7 = 42', 'ben is answered while amy waits');
+  release();
+  assert.equal((await slow).text, 'AI did: write me a long poem');
+});
+
 test('Scalvs off: the handle stays reserved and the API says so', async (t) => {
   const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
   t.after(() => relay.close());

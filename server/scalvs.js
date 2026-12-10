@@ -261,9 +261,12 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
 
   const reminderTimer = setInterval(() => {
     if (!registered) return;
-    const due = state.reminders.filter((r) => r.at <= now());
+    // one reading of the clock: with two, a reminder falling due between them was neither sent
+    // nor kept
+    const t = now();
+    const due = state.reminders.filter((r) => r.at <= t);
     if (!due.length) return;
-    state.reminders = state.reminders.filter((r) => r.at > now());
+    state.reminders = state.reminders.filter((r) => r.at > t);
     save();
     for (const r of due) serial(() => reply(r.handle, `⏰ Reminder: ${r.text}`));
   }, REMINDER_TICK_MS);

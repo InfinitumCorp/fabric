@@ -96,8 +96,16 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     return (await request({ type: 'phone_token' })).token;
   }
 
-  async function ensureDevice() {
-    if (device) return device;
+  // one setup at a time: a status push while the first is still registering must not make (and
+  // register) a second Twilio Device, which would be dropped here but keep ringing for calls
+  let deviceSetup = null;
+  function ensureDevice() {
+    if (device) return Promise.resolve(device);
+    deviceSetup ??= setupDevice().finally(() => { deviceSetup = null; });
+    return deviceSetup;
+  }
+
+  async function setupDevice() {
     await loadSdk();
     const token = await fetchToken();
     device = new globalThis.Twilio.Device(token, { closeProtection: true, codecPreferences: ['opus', 'pcmu'] });

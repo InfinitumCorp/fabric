@@ -68,11 +68,15 @@ export class SessionManager {
   maintainPreKeys(serverOpkCount, { forceSpk = false } = {}) {
     return this.serial(async () => {
       const pk = this.store.prekeys;
-      const spks = Object.values(pk.spks).sort((a, b) => b.createdAt - a.createdAt);
+      // newest by id (ids only go up): ordering by createdAt let a key made while the clock was
+      // ahead stay "newest", and its age was negative, so it was never rotated
+      const spks = Object.values(pk.spks).sort((a, b) => b.id - a.id);
       let current = spks[0];
       let changed = false;
-      // a signed prekey from before v3 has no post-quantum half: replace it now rather than in a week
-      if (!current || !current.pq || Date.now() - current.createdAt > SPK_ROTATE_MS) {
+      const age = Date.now() - Number(current?.createdAt);
+      // a signed prekey from before v3 has no post-quantum half: replace it now rather than in a week.
+      // One dated more than a day ahead (or not at all) is replaced too.
+      if (!current || !current.pq || !(age <= SPK_ROTATE_MS && age > -864e5)) {
         current = await generateSignedPreKey(privateOf(this.identity.sig), pk.nextSpkId++);
         pk.spks[current.id] = current;
         for (const old of spks.slice(SPK_KEEP - 1)) delete pk.spks[old.id];
@@ -112,7 +116,9 @@ export class SessionManager {
    */
   async upgradeToPq(peer) {
     const checked = (this.store.pqChecked ??= {});
-    if (Date.now() - (checked[peer] || 0) < PQ_RECHECK_MS) return null;
+    const since = Date.now() - (checked[peer] || 0);
+    // a check stamped ahead of the clock (it was wrong, then fixed) must not put the upgrade off until then
+    if (since >= 0 && since < PQ_RECHECK_MS) return null;
     checked[peer] = Date.now();
     try {
       const bundle = await this.bundleFor(peer);

@@ -159,6 +159,16 @@ test('SessionManager: v3 end to end, pins the peer, refreshes a pre-v3 signed pr
   assert.equal(refreshed.spk.id, 2);
   assert.ok(refreshed.spk.pq);
   assert.ok(legacy.store.prekeys.spks[1], 'the old prekey stays for setups already in flight');
+
+  // a signed prekey made while the clock was a year ahead is still rotated once the clock is right
+  const skewed = mk(B, 'dddddddddddddddd', ids.b);
+  const ahead = await generateSignedPreKey(ids.b.sig.privateJwk, 1);
+  ahead.createdAt = Date.now() + 365 * 864e5;
+  skewed.store.prekeys.spks[1] = ahead;
+  skewed.store.prekeys.nextSpkId = 2;
+  const rotated = await skewed.maintainPreKeys(50);
+  assert.equal(rotated.spk.id, 2);
+  assert.equal(await skewed.maintainPreKeys(50), null, 'the new key is current now, not the one dated ahead');
 });
 
 test('upgrade: a classical chat moves to post-quantum once the peer has a PQ key, at most one lookup a day', async () => {
@@ -185,6 +195,10 @@ test('upgrade: a classical chat moves to post-quantum once the peer has a PQ key
   await alice.encrypt(bobM.addr, { text: 'and again' });
   assert.equal(lookups, 1);
   assert.equal(alice.sessionKind(bobM.addr), 'classic');
+  // a check stamped while the clock was a year ahead does not put the next one off for a year
+  alice.store.pqChecked[bobM.addr] = Date.now() + 365 * 864e5;
+  await alice.encrypt(bobM.addr, { text: 'clock fixed' });
+  assert.equal(lookups, 2);
 
   // Bob updates his app; a day later Alice's next message starts a v3 session that Bob accepts
   bundles[bobM.addr] = { identity: publicIdentity(ids.b), spk: up.spk };

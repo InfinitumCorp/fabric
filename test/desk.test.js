@@ -227,4 +227,8 @@ test('disappearing messages: only the listed timers, removed when due', () => {
   ];
   assert.equal(expireThread(t, 3600e3), 1);
   assert.deepEqual(t.map((m) => m.id), ['b', 'c', 'd']);
+  // a sender stamped a day ahead: the timer runs from when this device got it, not the sender's stamp
+  const ahead = [{ id: 'e', ts: 90_000e3, got: 0, ttl: 3600 }, { id: 'f', ts: 3000e3, got: 3100e3, ttl: 3600 }];
+  assert.equal(expireThread(ahead, 3600e3), 1);
+  assert.deepEqual(ahead.map((m) => m.id), ['f']);
 });

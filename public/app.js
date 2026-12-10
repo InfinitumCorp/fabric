@@ -1137,6 +1137,7 @@ async function processEnvelope(env) {
   const markup = !fromSelf && bots?.markupFor(env.from, payload);
   if (markup) entry.markup = markup;
   if (!entry.text && !entry.media) return;
+  if (entry.ttl) entry.got = Date.now(); // a disappearing message's timer starts no later than now
   const thread = (db.threads[peer] ??= []);
   if (thread.some((m) => m.id === env.id)) return;
   thread.push(entry);

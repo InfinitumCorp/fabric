@@ -123,7 +123,12 @@ export function expireThread(thread, now = Date.now()) {
   let n = 0;
   for (let i = thread.length - 1; i >= 0; i--) {
     const m = thread[i];
-    if (isTtl(m.ttl) && m.ts + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
+    if (!isTtl(m.ttl)) continue;
+    // the timer runs from the sender's stamp, but never from later than this device got the message
+    // (`got`): a sender whose clock is ahead must not keep a disappearing message here longer
+    const ts = Number(m.ts);
+    const start = Number.isFinite(m.got) ? (Number.isFinite(ts) ? Math.min(ts, m.got) : m.got) : ts;
+    if (!Number.isFinite(start) || start + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
   }
   return n;
 }

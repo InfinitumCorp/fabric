@@ -9,6 +9,9 @@
 import { markupOf, answerOf, isBotHandle, parseBotLink, FORGE_HANDLE } from '/shared/bots.js';
 
 const INFO_TTL_MS = 10 * 60_000;
+// a failed lookup (offline, rate limited) is retried soon: cached as "not a bot" for the full TTL,
+// a real bot's chat would go without its "the operator can read this" notice for 10 minutes
+const FAILED_TTL_MS = 30_000;
 const rid = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(12)))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]);
 
 export function installBots(x) {
@@ -21,19 +24,22 @@ export function installBots(x) {
   // ---------- profiles ----------
   function cached(h) {
     const c = infos.get(h);
-    return c && Date.now() - c.at < INFO_TTL_MS ? c.info : null;
+    return c && Date.now() - c.at < (c.failed ? FAILED_TTL_MS : INFO_TTL_MS) ? c.info : null;
   }
   async function infoOf(h) {
     const c = cached(h);
     if (c) return c;
     if (!isBotHandle(h) && h !== '@scalvs.veil') return { bot: false };
     try {
-      const info = await (await fetch(`/api/bots/info?handle=${encodeURIComponent(h)}`)).json();
+      const r = await fetch(`/api/bots/info?handle=${encodeURIComponent(h)}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const info = await r.json();
+      if (!info || typeof info !== 'object') throw new Error('bad answer');
       infos.set(h, { at: Date.now(), info });
       return info;
     } catch {
       const info = { bot: false };
-      infos.set(h, { at: Date.now(), info }); // don't ask again on every render
+      infos.set(h, { at: Date.now(), info, failed: true }); // don't ask again on every render
       return info;
     }
   }

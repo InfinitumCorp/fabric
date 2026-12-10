@@ -26,3 +26,9 @@ test('plus: a signed webhook body of null / a number is a 400, not a crash', () 
   const plus = createPlus({ store, log: () => {}, payments: { mode: 'test', checkoutUrl: null, webhookSecret: SECRET } });
   for (const body of ['null', '42', '"x"']) assert.deepEqual(plus.stripeWebhook(body, sign(body)), [400, { error: 'bad json' }]);
 });
+
+test('tierOf: only a real plan id picks a plan; prototype names and non-strings are the free plan', async () => {
+  const { tierOf, TIERS } = await import('../shared/tiers.js');
+  assert.equal(tierOf('plus'), TIERS.plus);
+  for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty', undefined, null, ['plus'], 'nope']) assert.equal(tierOf(id), TIERS.free, String(id));
+});

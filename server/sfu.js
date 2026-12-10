@@ -354,7 +354,7 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
 
   // ---------- membership ----------
   function join(addr, roomId) {
-    if (!ROOM_RE.test(String(roomId))) return 'bad room';
+    if (typeof roomId !== 'string' || !ROOM_RE.test(roomId)) return 'bad room';
     if (roomOf.get(addr) === roomId) leave(addr, 'rejoined'); // a reconnect starts clean
     else if (roomOf.has(addr)) leave(addr, 'joined another room');
     if (!rooms.has(roomId) && rooms.size >= MAX_ROOMS) return 'relay busy';
@@ -417,7 +417,7 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
    * channel: { send(obj), sendBinary(buf), close() }. Returns the handlers for what arrives on it.
    */
   function attachLink(roomId, transport, { peer = 'node' } = {}) {
-    if (!ROOM_RE.test(String(roomId))) throw new Error('bad room');
+    if (typeof roomId !== 'string' || !ROOM_RE.test(roomId)) throw new Error('bad room');
     const room = getRoom(roomId);
     const link = {
       room, peer, closed: false,

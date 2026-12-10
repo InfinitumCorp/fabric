@@ -283,3 +283,26 @@ test('relay v3 end to end', async (t) => {
 
   dp.c.close(); dd.c.close();
 });
+
+test('a message whose type or room is not text costs that message, not the relay', async (t) => {
+  // {"type": {"toString": 1}} threw where the type was printed, also inside the error handler:
+  // an unhandled rejection, which ends a node process
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => { process.off('unhandledRejection', onUnhandled); return relay.close(); });
+  const acct = await newAccount('@oddtype.veil', ['Phone']);
+  const { c } = await online(relay.port, acct, acct.devices[0]);
+  const hostile = { toString: 1 };
+  for (const type of [hostile, ['sfu_join'], 7, null]) {
+    c.send({ type, ref: 'odd' });
+    const r = await c.next((m) => m.ref === 'odd');
+    assert.deepEqual([r.type, r.error], ['error', 'unknown type'], JSON.stringify(type));
+  }
+  await assert.rejects(c.ask({ type: 'sfu_join', room: hostile }, 'sfu_joined'), /^Error: bad room$/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(unhandled.map(String), []);
+  assert.equal((await c.ask({ type: 'presence_get', handle: '@oddtype.veil' }, 'presence_get')).type, 'presence_get', 'still serving');
+  c.close();
+});

@@ -193,7 +193,7 @@ export function createSfuCluster({ urls, regions = [], zones = DEFAULT_ZONES, se
 
   async function join(addr, msg) {
     const room = msg.room;
-    if (!ROOM_RE.test(String(room))) return 'bad room';
+    if (typeof room !== 'string' || !ROOM_RE.test(room)) return 'bad room';
     const prev = memberNode.get(addr);
     if (prev) { tell(prev, { t: 'gone', addr }); forget(addr); } // a rejoin starts clean, maybe elsewhere
     if (total(room) >= maxRoom) return 'room full';

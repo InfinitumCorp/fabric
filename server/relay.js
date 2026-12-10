@@ -1211,9 +1211,13 @@ export async function createRelay({
         if (++strikes >= ABUSE_CLOSE_AFTER) ws.close(1008, 'rate limited');
         return;
       }
+      // every message names its type as a string. Anything else ({"type": {"toString": 1}}) throws
+      // wherever it is turned into text, and did so in the error handler below too: an unhandled
+      // rejection, which ends the relay process for everyone
+      if (typeof msg.type !== 'string') return send(ws, { type: 'error', error: 'unknown type', ref: msg.ref });
       onMessage(msg).catch((e) => {
         // a bug or hostile input must cost one request, not the whole relay
-        log(`[relay] error handling ${String(msg.type).slice(0, 32)}: ${e.stack || e}`);
+        log(`[relay] error handling ${msg.type.slice(0, 32)}: ${e?.stack || e}`);
         send(ws, { type: 'error', error: 'internal error', ref: msg.ref });
       });
     });

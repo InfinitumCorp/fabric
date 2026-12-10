@@ -857,6 +857,7 @@ async function saveNote(text, extra) {
 async function sendAction(to, act, target, fields = {}) {
   const payload = actionPayload(act, target, fields);
   if (!applyAction(db.threads[to] || [], db.handle, payload)) return;
+  if (act === 'delete') dropBlob(target);
   if (to === active) renderMessages();
   renderContacts();
   if (to === SAVED) { await persist(); return; }
@@ -1083,6 +1084,7 @@ async function processEnvelope(env) {
     if (!peer || !db.threads[peer]) return;
     const m = applyAction(db.threads[peer], fromSelf ? db.handle : env.from, payload, env.ts);
     if (!m) return;
+    if (payload.act === 'delete') dropBlob(m.id);
     if (payload.act === 'edit') bots?.applyEditMarkup(m, payload);
     persist();
     renderContacts();
@@ -2183,6 +2185,11 @@ function blobUrl(m) {
   let u = blobUrls.get(m.id);
   if (!u) { u = URL.createObjectURL(new Blob([b64ToBytes(m.media.data)], { type: m.media.type === 'file' ? 'application/octet-stream' : m.media.mime }) /* a peer's file never renders as a page here */); blobUrls.set(m.id, u); }
   return u;
+}
+/** A deleted message's picture or file is let go of here too, not kept in memory until the page closes. */
+function dropBlob(id) {
+  const u = blobUrls.get(id);
+  if (u) { URL.revokeObjectURL(u); blobUrls.delete(id); }
 }
 function mediaEl(m) {
   const md = m.media;
@@ -3807,6 +3814,7 @@ $('msg-delete-me').onclick = () => {
   const m = menuMsg; closeMsgMenu();
   if (!m || !active || !confirm('Delete this message from this device? Others keep their copy.')) return;
   db.threads[active] = db.threads[active].filter((x) => x !== m);
+  dropBlob(m.id);
   persist(); renderMessages(); renderContacts();
 };
 $('compose-ctx-close').onclick = clearComposeCtx;

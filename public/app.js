@@ -1027,7 +1027,10 @@ async function processEnvelope(env) {
   if (payload.kind === 'presence' && !fromSelf && isValidHandle(env.from)) {
     const at = Number(payload.at);
     if (payload.state === 'online' || payload.state === 'offline') {
-      db.presence = { ...(db.presence || {}), [env.from]: { state: payload.state, at: Number.isFinite(at) ? at : env.ts } };
+      // their clock, not mine: a stamp ahead of now (their clock runs fast) would show them online
+      // for as long as it is ahead; they were here no later than now
+      const seen = Math.min(Number.isFinite(at) ? at : Number(env.ts) || Date.now(), Date.now());
+      db.presence = { ...(db.presence || {}), [env.from]: { state: payload.state, at: seen } };
       if (active === env.from) parity?.showPresence();
     }
     return;

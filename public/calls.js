@@ -801,7 +801,9 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     try {
       takeKey(c, L, m);
       const sdp = await makeAnswer(c, L, m.sdp);
-      if (call !== c || c.links.get(from) !== L) return;
+      // the call ended or a newer offer replaced this link meanwhile: its connection was made after
+      // the cleanup ran, so close it here (each link has its own tag: the newer one is untouched)
+      if (call !== c || c.links.get(from) !== L) { closeLink(c, L); return; }
       await send(from, { kind: 'call', op: 'accept', id: c.id, sdp, ...keyFields(c) });
       greet(c, from);
     } catch (e) {

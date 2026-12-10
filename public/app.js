@@ -209,7 +209,8 @@ let anon = null; // { ws, ready, born, pending }
 
 function anonSocket() {
   if (anon && anon.ws.readyState <= 1) {
-    if (Date.now() - anon.born < ANON_ROTATE_MS || anon.pending.size) return anon;
+    const age = Date.now() - anon.born; // negative after the clock is set back: rotate then too
+    if ((age >= 0 && age < ANON_ROTATE_MS) || anon.pending.size) return anon;
     anon.ws.close();
   }
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
@@ -545,7 +546,9 @@ function describeDeviceChanges(peer, before, after) {
 async function refreshContact(handle, { force = false } = {}) {
   db.threads[handle] ??= [];
   let c = db.contacts[handle];
-  if (c && !force && c.checkedAt && Date.now() - c.checkedAt < REFRESH_MS) return c;
+  // a check stamped ahead of the clock (it was wrong, then fixed) must not skip device-list checks until then
+  const checkedAgo = Date.now() - Number(c?.checkedAt);
+  if (c && !force && c.checkedAt && checkedAgo >= 0 && checkedAgo < REFRESH_MS) return c;
   const list = await lookupList(handle);
   if (!c) {
     const payload = await verifyDeviceList(list, { handle });

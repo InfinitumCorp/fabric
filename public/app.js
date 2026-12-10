@@ -289,7 +289,10 @@ function countLater() {
   db.tallyAt ??= Date.now() + TALLY_MIN_MS + Math.random() * 2 * TALLY_MIN_MS;
 }
 setInterval(() => {
-  if (!registered || !db.tally || Date.now() < (db.tallyAt || 0)) return;
+  // tallyAt is at most 3 x TALLY_MIN_MS ahead when set; further ahead, it was set while the clock ran
+  // ahead (then corrected) and would hold the counts back until the clock caught up: send them now
+  const wait = (db?.tallyAt || 0) - Date.now();
+  if (!registered || !db.tally || (wait > 0 && wait <= 3 * TALLY_MIN_MS)) return;
   wsSend({ type: 'tally', n: db.tally });
   db.tally = 0;
   db.tallyAt = null;
@@ -2042,7 +2045,7 @@ function svgIcon(d) {
 let storageAskedAt = 0;
 function renderSettings() {
   if (!db?.handle) return;
-  if (Date.now() - storageAskedAt > 30_000) { storageAskedAt = Date.now(); wsSend({ type: 'storage' }); }
+  if (Math.abs(Date.now() - storageAskedAt) > 30_000) { storageAskedAt = Date.now(); wsSend({ type: 'storage' }); } // abs: a clock set back still asks
   $('settings-avatar').replaceWith(Object.assign(avatarEl(db.handle, 'avatar big'), { id: 'settings-avatar' }));
   const hasPhoto = Boolean(db.profile?.data);
   $('photo-pick').textContent = hasPhoto ? 'Change photo' : 'Add photo';

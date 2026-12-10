@@ -992,6 +992,10 @@ async function processEnvelope(env) {
     return;
   }
   markSeen(env);
+  // the time is the sender's own (sealed inside, checked as part of the message): a clock running
+  // ahead would pin the chat to the top of the list and stamp pins, edits and receipts in the future.
+  // It was sent no later than now. (Changed only after decrypting: it is bound to the ciphertext.)
+  { const now = Date.now(); if (!Number.isFinite(env.ts) || env.ts > now) env.ts = now; }
   if (!fromSelf && c && isDeliveryKey(payload.dk) && c.dk !== payload.dk) c.dk = payload.dk; // they accept sealed sends from us
   if (!fromSelf && dropFromBlocked(db, env.from, payload)) return; // blocked: decrypted (keeps the session in step), then dropped
   if (payload.kind === 'call') {

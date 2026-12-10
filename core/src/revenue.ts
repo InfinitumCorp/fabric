@@ -38,8 +38,14 @@ export function createRevenueClient(o: Opts) {
     async fabricPlan(): Promise<Plan> {
       const e = await call<{ products: Array<Plan & { product: string }> }>("GET", "/v1/me/entitlements");
       const f = Array.isArray(e?.products) ? e.products.find((p) => p?.product === "fabric") : undefined;
-      if (!f) throw new Error("no_fabric_entitlement");
-      return { plan: f.plan, status: f.status, seats: f.seats, features: f.features };
+      // only the two FABRIC plans; other fields shown as text are cleaned rather than passed through
+      if (!f || (f.plan !== "fabric_personal" && f.plan !== "fabric_business")) throw new Error("no_fabric_entitlement");
+      return {
+        plan: f.plan,
+        status: typeof f.status === "string" ? f.status : "",
+        seats: Number.isInteger(f.seats) && f.seats > 0 ? f.seats : 1,
+        features: Array.isArray(f.features) ? f.features.filter((x): x is string => typeof x === "string") : [],
+      };
     },
     async grantDataConsent(): Promise<void> {
       await call("POST", "/v1/consents", { product: "fabric", purpose: "data_licensing" });

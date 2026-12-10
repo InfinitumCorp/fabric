@@ -60,3 +60,15 @@ test("a hung billing host times out; a body without products is no entitlement, 
   });
   await assert.rejects(empty.fabricPlan(), /no_fabric_entitlement/);
 });
+
+test("fabric plan: an unknown plan id is no entitlement; malformed fields are cleaned", async () => {
+  const rc = (products: unknown) => createRevenueClient({
+    baseUrl: "http://rev.test", token: async () => "t1", paymentsEnabled: false,
+    fetch: (async () => new Response(JSON.stringify({ products }), { status: 200 })) as typeof fetch,
+  });
+  await assert.rejects(rc([{ product: "fabric", plan: { id: 1 } }]).fabricPlan(), /no_fabric_entitlement/);
+  assert.deepEqual(
+    await rc([{ product: "fabric", plan: "fabric_business", status: 7, seats: 2.5, features: ["a", 1] }]).fabricPlan(),
+    { plan: "fabric_business", status: "", seats: 1, features: ["a"] },
+  );
+});

@@ -44,6 +44,9 @@ test('scheduled messages: due ones come out oldest first', () => {
   const { due, later } = dueScheduled([{ id: 'b', at: now - 5 }, { id: 'c', at: now + 5 }, { id: 'a', at: now - 50 }], now);
   assert.deepEqual(due.map((s) => s.id), ['a', 'b']);
   assert.deepEqual(later.map((s) => s.id), ['c']);
+  const odd = dueScheduled([{ id: 'x', at: 'soon' }, { id: 'a', at: now - 1 }, { id: 'y', at: NaN }, { id: 'c', at: now + 5 }], now);
+  assert.deepEqual(odd.due.map((s) => s.id), ['a']);
+  assert.deepEqual(odd.later.map((s) => s.id), ['c', 'x', 'y'], 'a scheduled message with a bad time is kept, not dropped');
   assert.equal(validScheduleTime(now + 60e3, now), true);
   assert.equal(validScheduleTime(now + 10e3, now), false);
   assert.equal(validScheduleTime(now + 400 * 864e5, now), false);

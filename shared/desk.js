@@ -79,8 +79,11 @@ export function muteLabel(p, now = Date.now()) {
 export const MAX_SCHEDULED = 100;
 /** Split the schedule into what is due now and what waits, both oldest first. */
 export function dueScheduled(list, now = Date.now()) {
-  const sorted = [...(list || [])].sort((a, b) => a.at - b.at);
-  return { due: sorted.filter((s) => s.at <= now), later: sorted.filter((s) => s.at > now) };
+  // a time that isn't a number (a damaged or hand-edited record) waits, last: it was in neither list
+  // before, so it vanished the next time anything else came due. The list still offers Send now.
+  const at = (s) => (Number.isFinite(s?.at) ? s.at : Infinity);
+  const sorted = [...(list || [])].sort((a, b) => at(a) - at(b));
+  return { due: sorted.filter((s) => at(s) <= now), later: sorted.filter((s) => !(at(s) <= now)) };
 }
 export function validScheduleTime(at, now = Date.now()) {
   return Number.isFinite(at) && at > now + 30e3 && at < now + 366 * 864e5;

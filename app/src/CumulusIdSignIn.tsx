@@ -105,12 +105,17 @@ async function runSignIn(create: boolean): Promise<CidSession | null> {
 
 async function endSession(session: CidSession) {
   await SecureStore.deleteItemAsync(KEY).catch(() => undefined);
-  // Revoke at Cumulus://ID so this app session leaves the person's session list.
-  fetch(cidEndpoints(ISSUER).revoke, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token: session.token, client_id: CID_CLIENT }).toString(),
-  }).catch(() => undefined);
+  // Revoke at Cumulus://ID so this app session leaves the person's session list. On every host:
+  // where the main one is throttled (Russia, Belarus) only the mirror gets through, and an empty
+  // revoke answer can't be told from a block page, so each is asked (revoking twice is harmless).
+  const body = new URLSearchParams({ token: session.token, client_id: CID_CLIENT }).toString();
+  for (const host of signInHosts()) {
+    fetch(onHost(cidEndpoints(ISSUER).revoke, host), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    }).catch(() => undefined);
+  }
 }
 
 /** Restores the saved session. `ready` is false until the secure store has been read. */

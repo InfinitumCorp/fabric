@@ -237,3 +237,12 @@ test("addresses parse strictly: IPv4, IPv6 with :: and an IPv4 tail, nothing els
     assert.equal(parseIp(bad), null, bad);
   }
 });
+
+test("an unknown 64-bit varint field (negative int64) is skipped, not treated as a broken list", () => {
+  const big = [(9 << 3) | 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+  const cidr = lenField(1, [1, 2, 3, 0]).concat(varintField(2, 24));
+  const geoip = lenField(1, [0x55, 0x53]).concat(big, lenField(2, cidr));
+  const lists = loadGeoLists(Uint8Array.from(lenField(1, geoip)), Uint8Array.from([]));
+  assert.equal(lists.countryOf("1.2.3.4"), "US");
+  assert.throws(() => decodeGeoIp(Uint8Array.from([(9 << 3) | 0, 0xff, 0xff])), /truncated/);
+});

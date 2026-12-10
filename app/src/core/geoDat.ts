@@ -144,8 +144,18 @@ function readVarint(buf: Uint8Array, offset: number, end: number): { value: numb
   throw new Error("truncated geo list");
 }
 
+// An unknown varint field may be a full 64-bit value (up to 10 bytes, e.g. a
+// negative int64); it is skipped without decoding so it does not reject the list.
+function skipVarint(buf: Uint8Array, offset: number, end: number): number {
+  let pos = offset;
+  while (pos < end && pos - offset < 10) {
+    if ((buf[pos++] & 0x80) === 0) return pos;
+  }
+  throw new Error("truncated geo list");
+}
+
 function skipValue(buf: Uint8Array, offset: number, end: number, wire: number): number {
-  if (wire === 0) return readVarint(buf, offset, end).next;
+  if (wire === 0) return skipVarint(buf, offset, end);
   if (wire === 1) {
     if (offset + 8 > end) throw new Error("truncated geo list");
     return offset + 8;

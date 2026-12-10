@@ -191,6 +191,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- one space ----------
   async function openSpace(sid) {
     openSid = sid;
+    posts = []; // the last space's posts are not this one's (posts pushed while loading collect here)
     const opened = cur();
     setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
@@ -198,8 +199,16 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     view.classList.add('sp-open');
     renderList(); renderHead();
     $('sp-posts').replaceChildren(el('li', 'muted small sp-loading', 'Loading…'));
-    try { posts = (await request({ type: 'space_posts', sid })).posts; } catch (e) { toast(e.message); return; }
-    await decryptAll(posts);
+    // another space opened (or this one closed) while these loaded: drop them, or the other one's
+    // feed would show this one's posts under its own name
+    let got;
+    try { got = (await request({ type: 'space_posts', sid })).posts; } catch (e) { if (openSid === sid) toast(e.message); return; }
+    if (openSid !== sid) return;
+    if (!Array.isArray(got)) got = [];
+    await decryptAll(got);
+    if (openSid !== sid) return;
+    // keep posts that were pushed while the list loaded and are not in it
+    posts = [...got, ...posts.filter((p) => p.sid === sid && !got.some((g) => g.seq === p.seq))];
     renderPosts();
     markViewed();
     loadChannelAd();

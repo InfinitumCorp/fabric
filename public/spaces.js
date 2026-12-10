@@ -478,8 +478,12 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const s = cur();
     channelAd = null;
     if (!s || s.visibility !== 'public' || !plan?.plan?.ads) return;
-    try { channelAd = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { channelAd = null; }
-    if (channelAd && cur()?.id === s.id) renderPosts();
+    let ad = null;
+    try { ad = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { ad = null; }
+    // another space opened meanwhile: this ad is not for it (it may be a private group, which shows none)
+    if (cur()?.id !== s.id) return;
+    channelAd = ad || null;
+    if (channelAd) renderPosts();
   }
 
   async function markViewed() {

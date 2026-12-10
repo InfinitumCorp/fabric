@@ -171,7 +171,10 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
   async function keyFor(kid) {
     const find = () => jwks.keys.find((k) => (kid ? k.kid === kid : true));
     if (find()) return find();
-    if (now() - jwks.at < 60_000) return null;
+    // (a key set fetched "in the future", before the clock was set back, is refetched: waiting for the
+    // clock to pass it would refuse every sign-in with a rotated key for as long as the clock was off)
+    const age = now() - jwks.at;
+    if (age >= 0 && age < 60_000) return null;
     const { jwks_uri: uri } = await discover();
     const set = await getJsonAnyHost(uri);
     jwks = { at: now(), keys: Array.isArray(set.keys) ? set.keys : [] };

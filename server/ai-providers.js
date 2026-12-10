@@ -96,7 +96,8 @@ export function createHttpProvider(entry, { fetchImpl = globalThis.fetch, now = 
   const cool = (m, ms) => cooled.set(m, now() + ms);
 
   async function discover() {
-    if (found && now() - found.at < LIST_TTL_MS) return found.ids;
+    // (a list stamped ahead of the clock, before it was set back, counts as stale)
+    if (found && now() - found.at >= 0 && now() - found.at < LIST_TTL_MS) return found.ids;
     let ids = [];
     try {
       const res = await fetchImpl(`${entry.baseUrl}/models`, { headers: headers(), signal: AbortSignal.timeout(timeoutMs) });

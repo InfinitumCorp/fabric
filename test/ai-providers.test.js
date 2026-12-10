@@ -89,3 +89,18 @@ test('openai adapter: content as a list of parts is joined; parts that are not t
   assert.deepEqual(await reg.chat([{ role: 'user', content: 'hi' }]), { text: 'Hello', model: 'a', provider: 'mistral' });
   await assert.rejects(reg.chat([{ role: 'user', content: 'hi' }]), (e) => e.failover === true && /empty reply/.test(e.message));
 });
+
+test('auto model list stamped ahead of a clock that was set back is fetched again', async () => {
+  let t = 10_000_000;
+  let lists = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/models')) { lists++; return res(200, { data: [{ id: `chat-${lists}` }] }); }
+    return res(200, { choices: [{ message: { content: 'ok' } }] });
+  };
+  const r = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: JSON.stringify([{ ...MISTRAL, smart: 'auto' }]) }), google: null, fetchImpl, now: () => t });
+  assert.equal((await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' })).model, 'chat-1');
+  await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' });
+  assert.equal(lists, 1); // cached
+  t -= 2 * 3600e3; // clock set back two hours
+  assert.equal((await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' })).model, 'chat-2');
+});

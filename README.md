@@ -613,7 +613,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
 | `FABRIC_HRVST_URL`, `FABRIC_EDITION` | HRVST usage sharing (`server/hrvst.js`): the https origin of the operator's HRVST server; unset = off. Refused (off) when `FABRIC_EDITION` (or `EXPO_PUBLIC_EDITION`) starts with `mil`, `defense` or `veil`. |
-| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes, at most 10080: a week). |
 
 ### Supabase backend
 

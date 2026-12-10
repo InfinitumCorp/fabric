@@ -99,3 +99,31 @@ test('links made before private lookup are still found, the old way, until re-ve
   assert.deepEqual((await privateLookup(asker(who.ben), [OLD])).results, { [OLD]: '@cat.veil' });
   assert.equal(sent.some((m) => m.includes('"number_lookup"')), false);
 });
+
+test('private lookup: malformed relay replies are "not found", never thrown on or passed through', async () => {
+  const N = '+15557770009';
+  const fake = (r2, r3) => async (m) => {
+    if (m.type === 'number_oprf') return { evaluated: m.blinded.map(() => 'AAAA') };
+    return m.type === 'number_bucket' ? r2(m) : r3;
+  };
+  // evaluated points are invalid -> finalize throws: keep that a thrown error (relay answered wrongly)
+  await assert.rejects(privateLookup(fake(() => ({})), [N]));
+  // a real OPRF so the bucket step is reached
+  const { oprfKey, evaluate } = await import('../shared/numberlookup.js');
+  const key = oprfKey(new Uint8Array(32).fill(7));
+  const real = (r2, r3) => async (m) => {
+    if (m.type === 'number_oprf') return { evaluated: m.blinded.map((b) => evaluate(key, b)) };
+    return m.type === 'number_bucket' ? r2(m) : r3;
+  };
+  const bucketsOf = (v) => (m) => ({ buckets: Object.fromEntries(m.prefixes.map((p) => [p, v])), legacy: true });
+  for (const bad of ['x', 5, { a: 1 }, [null], [5], ['str']]) {
+    const r = await privateLookup(real(bucketsOf(bad), { results: {} }), [N]);
+    assert.deepEqual(r.results, { [N]: null });
+  }
+  for (const h of [{ handle: '@x.veil' }, ['@ana.veil'], 42, 'not a handle', '@ana.veil<b>']) {
+    const r = await privateLookup(real(bucketsOf([]), { results: { [N]: h } }), [N]);
+    assert.deepEqual(r.results, { [N]: null }, JSON.stringify(h));
+  }
+  const ok = await privateLookup(real(bucketsOf([]), { results: { [N]: '@ana.veil' } }), [N]);
+  assert.deepEqual(ok.results, { [N]: '@ana.veil' });
+});

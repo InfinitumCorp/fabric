@@ -54,6 +54,12 @@ test('burner record: the v1 shape shared with ÆTHER, burn and rotate', () => {
   assert.equal(lineFor(out, { '+15557654321': r.id }, '+15557654321'), null, 'a burned number is never used');
 });
 
+test('burner reconcile: malformed lines from the relay are skipped, the good ones still get records', () => {
+  const out = reconcile([], [null, 'x', { number: 'nope' }, { number: '+15550002004', createdAt: 'soon', bundleId: { a: 1 } }, { number: '+15550002005', bundleId: 'b2' }], 7000);
+  assert.deepEqual(out.map((r) => [r.number, r.createdAt, r.bundleId]), [['+15550002004', 7000, null], ['+15550002005', 7000, 'b2']]);
+  assert.deepEqual(reconcile(null, null, 7000), []);
+});
+
 test('burner config: bundles of 1, 2 or 5; pool, checkout and cooldown from the environment', () => {
   assert.deepEqual(BUNDLES, [1, 2, 5]);
   const cfg = phoneFromEnv({ ...envOf(CFG), FABRIC_BURNER_POOL: '+15550002001, nope,+15550002002', FABRIC_BURNER_CHECKOUT_URL: 'javascript:alert(1)' });

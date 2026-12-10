@@ -29,9 +29,12 @@ export function installParity(api) {
       const loc = { lat: Math.round(pos.coords.latitude * 1e6) / 1e6, lon: Math.round(pos.coords.longitude * 1e6) / 1e6, live: true, until };
       api.sendText(locFallback(loc), null, { loc }, to);
     };
+    // sharing again restarts the 8 hours: the earlier watch stops here (left running, it kept
+    // sending this location past its end, and no timer would ever clear it)
+    if (lives.has(to)) navigator.geolocation.clearWatch(lives.get(to));
     const watch = navigator.geolocation.watchPosition(send, () => toast('Couldn’t follow your location.'), { enableHighAccuracy: true, maximumAge: 15000 });
     lives.set(to, watch);
-    setTimeout(() => { const id = lives.get(to); if (id != null) navigator.geolocation.clearWatch(id); lives.delete(to); }, LIVE_MS);
+    setTimeout(() => { navigator.geolocation.clearWatch(watch); if (lives.get(to) === watch) lives.delete(to); }, LIVE_MS);
     toast('Live location is on for 8 hours.');
   }
 

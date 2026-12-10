@@ -108,6 +108,9 @@ export function billingNotice(search: string): string | null {
 export const REVENUE_TIMEOUT_MS = 20_000;
 
 /** A Checkout or portal address from the revenue API, opened in a browser: HTTPS only. */
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const wholeCount = (v: unknown): number => (isCount(v) ? v : 0);
+
 function httpsUrl(value: unknown, code: string): string {
   if (typeof value !== "string" || !/^https:\/\/[^\s/]/i.test(value)) throw new Error(code);
   return value;
@@ -189,10 +192,14 @@ export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
       await call("POST", "/v1/consents", { product: PRODUCT, purpose: "data_licensing" });
     },
     async withdrawDataConsent(): Promise<{ withdrawn: number; delisted: number }> {
-      return call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      const data = await call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      return { withdrawn: wholeCount(data.withdrawn), delisted: wholeCount(data.delisted) };
     },
     async earnings(): Promise<{ availableCents: number; pendingCents: number }> {
-      return call("GET", "/v1/earnings");
+      // money is shown as is: an answer that isn't whole, non-negative cents is an error, not "$NaN"
+      const data = await call("GET", "/v1/earnings");
+      if (!isCount(data.availableCents) || !isCount(data.pendingCents)) throw new Error("bad_earnings");
+      return { availableCents: data.availableCents, pendingCents: data.pendingCents };
     },
     async requestPayout(): Promise<never> {
       if (!opts.paymentsEnabled) throw new PaymentsDisabledError();

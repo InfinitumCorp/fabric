@@ -195,3 +195,12 @@ test("a null entitlements body is a missing entitlement, not a crash", async () 
   const rc = createRevenueClient({ baseUrl: "https://rev.test", token: async () => "t1", paymentsEnabled: false, fetch: nullFetch });
   await assert.rejects(rc.fabricPlan(), /no_fabric_entitlement/);
 });
+
+test("earnings that aren't whole, non-negative cents are an error; withdraw counts are cleaned", async () => {
+  for (const bad of [{ availableCents: "70", pendingCents: 0 }, { availableCents: 1.5, pendingCents: 0 }, { availableCents: -1, pendingCents: 0 }, { availableCents: 0 }, [1, 2]]) {
+    await assert.rejects(client({ "GET /v1/earnings": bad }, []).earnings(), /bad_earnings/, JSON.stringify(bad));
+  }
+  const rc = client({ "GET /v1/earnings": { availableCents: 7000, pendingCents: 5, extra: "x" }, "DELETE /v1/consents/fabric?purpose=data_licensing": { withdrawn: "2", delisted: 3 } }, []);
+  assert.deepEqual(await rc.earnings(), { availableCents: 7000, pendingCents: 5 });
+  assert.deepEqual(await rc.withdrawDataConsent(), { withdrawn: 0, delisted: 3 });
+});

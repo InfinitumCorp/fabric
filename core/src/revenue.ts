@@ -7,6 +7,9 @@ type Opts = { baseUrl: string; token: () => Promise<string>; fetch: typeof fetch
 export const REVENUE_TIMEOUT_MS = 20_000;
 type Plan = { plan: "fabric_personal" | "fabric_business"; status: string; seats: number; features: string[] };
 
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const count = (v: unknown): number => (isCount(v) ? v : 0);
+
 export function formatUsd(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
@@ -50,11 +53,17 @@ export function createRevenueClient(o: Opts) {
     async grantDataConsent(): Promise<void> {
       await call("POST", "/v1/consents", { product: "fabric", purpose: "data_licensing" });
     },
-    withdrawDataConsent(): Promise<{ withdrawn: number; delisted: number }> {
-      return call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+    async withdrawDataConsent(): Promise<{ withdrawn: number; delisted: number }> {
+      const r = await call<{ withdrawn?: unknown; delisted?: unknown } | null>("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      return { withdrawn: count(r?.withdrawn), delisted: count(r?.delisted) };
     },
-    earnings(): Promise<{ availableCents: number; pendingCents: number }> {
-      return call("GET", "/v1/earnings");
+    async earnings(): Promise<{ availableCents: number; pendingCents: number }> {
+      // money is shown as is: an answer that isn't whole, non-negative cents is an error, not "$NaN"
+      const r = await call<{ availableCents?: unknown; pendingCents?: unknown } | null>("GET", "/v1/earnings");
+      const availableCents = r?.availableCents;
+      const pendingCents = r?.pendingCents;
+      if (!isCount(availableCents) || !isCount(pendingCents)) throw new Error("bad_earnings");
+      return { availableCents, pendingCents };
     },
     // Live checkout and payouts are not wired in this plan; both always refuse without a request.
     async startCheckout(): Promise<never> {

@@ -130,7 +130,9 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
   // ---------- contacts: signed device lists, account key pinned on first contact ----------
   async function listOf(handle, { force = false } = {}) {
     const c = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : undefined;
-    if (c && !force && now() - c.checkedAt < LIST_TTL_MS) return c.list.payload;
+    // a check stamped ahead of the clock (clock set back since) is stale, not fresh until it catches up
+    const age = c ? now() - c.checkedAt : NaN;
+    if (c && !force && age >= 0 && age < LIST_TTL_MS) return c.list.payload;
     const { list } = await request({ type: 'lookup', handle }, 'directory');
     const payload = await verifyDeviceList(list, { handle, account: c?.account ?? null, minVersion: c?.list.payload.version ?? 0 });
     state.contacts[handle] = { ...c, account: payload.account, list, checkedAt: now() };
@@ -141,7 +143,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
   const forced = new Map(); // handle → when its list was last fetched because a device was missing
   function mayForce(handle) {
     const t = now();
-    for (const [k, at] of forced) if (t - at >= FORCE_GAP_MS) forced.delete(k);
+    for (const [k, at] of forced) if (!(t - at >= 0 && t - at < FORCE_GAP_MS)) forced.delete(k);
     if (forced.has(handle) || forced.size >= FORCE_MAX) return false;
     forced.set(handle, t);
     return true;

@@ -605,10 +605,17 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
   }
 
   async function setupLocal(c, video) {
-    c.mic = await getMic();
-    c.cleanup.push(() => c.mic?.stop());
-    if (video) c.cam = await getCam();
-    c.cleanup.push(() => c.cam?.stop(), () => c.screen?.stop());
+    c.cleanup.push(() => c.mic?.stop(), () => c.cam?.stop(), () => c.screen?.stop());
+    // a call hung up while the permission prompt was open has already run its cleanup: what the
+    // prompt hands over afterwards is stopped here (the mic stayed on after hanging up)
+    const mic = await getMic();
+    if (call !== c) return mic.stop();
+    c.mic = mic;
+    if (video) {
+      const cam = await getCam();
+      if (call !== c) return cam.stop();
+      c.cam = cam;
+    }
     if (mode) {
       c.worker = newWorker(c);
       newKey(c);

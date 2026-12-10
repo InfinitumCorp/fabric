@@ -190,11 +190,12 @@ export function exportChat({ name, me, thread, format = 'html', media = false, n
   }
   const rows = list.map((m) => {
     if (m.from === '@system') return `<li class="sys">${esc(stamp(m.ts))} · ${esc(m.text)}</li>`;
+    const inline = Boolean(m.media?.data && m.media.type === 'image' && IMG_MIME.has(m.media.mime));
     const body = m.deleted ? '<em>deleted</em>' : [
       m.forwarded ? '<div class="note">Forwarded</div>' : '',
       m.reply ? `<blockquote>${esc(m.reply.from === me ? 'You' : m.reply.from)}: ${esc(m.reply.text)}</blockquote>` : '',
-      m.media?.data && m.media.type === 'image' && IMG_MIME.has(m.media.mime) ? `<img alt="photo" src="data:${m.media.mime};base64,${esc(m.media.data)}">` : '',
-      m.media && !(m.media.data && m.media.type === 'image') ? `<div class="note">[${esc(m.media.type === 'audio' ? 'voice message' : m.media.type === 'image' ? 'photo' : 'file')}: ${esc(m.media.name || '')}]</div>` : '',
+      inline ? `<img alt="photo" src="data:${m.media.mime};base64,${esc(m.media.data)}">` : '',
+      m.media && !inline ? `<div class="note">[${esc(m.media.type === 'audio' ? 'voice message' : m.media.type === 'image' ? 'photo' : 'file')}: ${esc(m.media.name || '')}]</div>` : '',
       m.text ? `<p>${esc(plainText(m.text))}</p>` : '',
     ].join('');
     return `<li class="${m.from === me ? 'me' : ''}"><div class="who">${esc(who(m, me))} · ${esc(stamp(m.ts))}${m.edited ? ' · edited' : ''}</div>${body}</li>`;

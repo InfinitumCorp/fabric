@@ -104,6 +104,13 @@ test('chat export in three formats escapes content and drops media unless asked'
   assert.equal(exportFileName('@b.veil', 'txt', Date.UTC(2026, 10, 9, 12)), 'fabric-b-20261109.txt');
 });
 
+test('html export notes a photo it cannot show inline instead of dropping it', () => {
+  const thread = [{ id: 'm1', from: '@b.veil', ts: 1, text: '', media: { type: 'image', mime: 'image/svg+xml', name: 'x.svg', data: 'PHN2Zz4=' } }];
+  const html = exportChat({ name: 'x', me: '@me.veil', thread, format: 'html', media: true });
+  assert.ok(!html.includes('PHN2Zz4='));
+  assert.ok(html.includes('[photo: x.svg]'));
+});
+
 test('keyboard shortcuts', () => {
   const k = (key, mods = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
   assert.deepEqual(shortcutFor(k('k', { ctrlKey: true })), { action: 'search' });

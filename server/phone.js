@@ -55,7 +55,9 @@ export function phoneFromEnv(env = process.env) {
     apiSecret: env.TWILIO_API_KEY_SECRET,
     appSid: env.TWILIO_TWIML_APP_SID,
     publicUrl: env.FABRIC_PUBLIC_URL?.replace(/\/+$/, ''),
-    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter(Boolean),
+    // calling codes only: a bare '+' (or '1' without it) would let calls and texts reach every
+    // country, or none, and the app takes the first one as the country of numbers typed without a code
+    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c)),
     numbers: {},
     burner: {
       enabled: env.FABRIC_BURNERS === '1',

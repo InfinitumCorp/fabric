@@ -26,6 +26,7 @@ test('phone config needs every Twilio setting', () => {
   const cfg = phoneFromEnv(env);
   assert.equal(cfg.publicUrl, 'https://a.test');
   assert.deepEqual(cfg.countries, ['+1']);
+  assert.deepEqual(phoneFromEnv({ ...env, FABRIC_PHONE_COUNTRIES: '+1, +44,+,44,+0,+1x,' }).countries, ['+1', '+44'], 'calling codes only');
   assert.equal(phoneFromEnv({ ...env, TWILIO_AUTH_TOKEN: '' }), null);
 });
 

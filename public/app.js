@@ -3453,11 +3453,18 @@ async function autoBackup() {
 }
 setInterval(() => { autoBackup().catch(() => {}); }, AUTO_BACKUP_RETRY_MS / 4);
 
-fetch('/api/cid', { cache: 'no-store' }).then((r) => r.json()).then((c) => {
-  cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required) };
-  renderCidOnboard();
-  renderCid();
-}).catch(() => {});
+// a failed answer (offline at start, relay restarting) is asked again: kept, it hid "Sign in with
+// Cumulus ID" on the start screen until the page was reloaded
+function loadCidCfg(attempt = 0) {
+  fetch('/api/cid', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(`cid ${r.status}`); return r.json(); }).then((c) => {
+    cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required) };
+    renderCidOnboard();
+    renderCid();
+  }).catch(() => {
+    if (attempt < 20) setTimeout(() => loadCidCfg(attempt + 1), Math.min(30_000, 2000 * 2 ** Math.min(attempt, 4)));
+  });
+}
+loadCidCfg();
 
 // ---------- unlock, migration, upgrade ----------
 function opened(result) {

@@ -173,8 +173,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, me)) throw err('you were removed from this space', 403);
       if (!roleOf(s.id, me)) {
         if (Number(s.requests) === 1) {
-          q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now());
-          push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          // the owner hears about a request once; asking again doesn't ping them again
+          if (q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now()).changes) {
+            push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          }
           return { requested: true, space: summary(s, me) };
         }
         const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;

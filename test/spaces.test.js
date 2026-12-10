@@ -372,6 +372,8 @@ test('join requests: the plan cap holds, channel subscribers stay private, bans 
   db.prepare('UPDATE spaces SET requests = 1 WHERE id = ?').run(ch.id);
   assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
   await o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil');
+  assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
+  await assert.rejects(o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil'), /timeout/, 'asking again pinged the owner again');
   const r = await o.ask({ type: 'space_request_decide', sid: ch.id, handle: '@sub2.veil', accept: true });
   assert.equal(r.accepted, true);
   await new Promise((res) => setTimeout(res, 150));

@@ -2278,15 +2278,20 @@ async function sendAttachment(file, more = {}) {
 
 const VOICE_LIMIT_S = 60; // at 16 kbit/s a minute fits in one encrypted message
 let rec = null;
+let voiceAsking = false; // the microphone prompt is open
 async function startVoice() {
-  if (rec || !active) return;
+  if (rec || voiceAsking || !active) return;
   if (!window.MediaRecorder) return toast('Voice messages need a newer browser.');
+  const to = active; // the chat the mic was pressed in
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch { return toast('Microphone not available.'); }
+  voiceAsking = true; // a second tap during the prompt opened a second microphone nobody stopped
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch { return toast('Microphone not available.'); } finally { voiceAsking = false; }
+  const drop = () => stream.getTracks().forEach((t) => t.stop());
+  if (rec || active !== to) return drop(); // the chat was left while asking: don't record into another one
   const mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-  const mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 });
+  let mr;
+  try { mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 }); } catch { drop(); return toast('Microphone not available.'); }
   const chunks = [];
-  const to = active;
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   rec = { mr, stream, started: Date.now(), send: false, timer: setInterval(tickVoice, 250), heard: '' };
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;

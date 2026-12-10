@@ -171,6 +171,12 @@ test("lockfile pins the v2fly releases and rejects other sources", () => {
   assert.equal(lock.datasets[1].license, "MIT");
   assert.throws(() => assertV2flyUrl("https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/x/geoip.dat", "geoip"));
   assert.throws(() => assertV2flyUrl("https://github.com/SagerNet/sing-box/releases/download/x/geoip.dat", "geoip"));
+  // dot segments would leave v2fly once the URL is parsed; queries and fragments are not release assets
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/../../../../evil/x/releases/download/1/geoip.dat", "geoip"), /canonical/);
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/%2e%2e/%2e%2e/x/geoip.dat", "geoip"), /canonical/);
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/1/geoip.dat?x=1", "geoip"), /canonical/);
+  assert.doesNotThrow(() => assertV2flyUrl(lock.datasets[0].url, "geoip"));
+  assert.doesNotThrow(() => assertV2flyUrl(lock.datasets[1].sha256Url, "geosite"));
   assert.equal(parseSha256Sum(`${lock.datasets[1].sha256}  dlc.dat\n`, "dlc.dat"), lock.datasets[1].sha256);
 });
 

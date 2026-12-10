@@ -79,6 +79,9 @@ export function assertV2flyUrl(url: string, id: "geoip" | "geosite"): void {
   const parsed = new URL(url);
   if (parsed.protocol !== "https:") throw new Error("stop: geo dataset URL must be https");
   if (parsed.username || parsed.password) throw new Error("stop: geo dataset URL has credentials");
+  // The prefix is checked on the text, but fetch goes to the parsed URL: "../" or "%2e%2e" segments
+  // would turn a v2fly-looking URL into another repository's asset. Only the canonical form passes.
+  if (parsed.href !== url || parsed.search || parsed.hash) throw new Error("stop: geo dataset URL is not in canonical form");
   const haystack = url.toLowerCase();
   if (BANNED.some((item) => haystack.includes(item))) throw new Error("stop: geo dataset source is not v2fly");
   const prefix =

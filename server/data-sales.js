@@ -30,6 +30,9 @@ const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
 const MAX_DAYS = 366;
 const utcDay = (t) => new Date(t).toISOString().slice(0, 10);
+// A real calendar day (2026-02-30 or 9999-99-99 match DAY_RE but aren't, and would slip past MAX_DAYS)
+const isDay = (s) => DAY_RE.test(s) && Number.isFinite(Date.parse(s)) && utcDay(Date.parse(s)) === s;
+const isPurpose = (p) => typeof p === 'string' && Object.hasOwn(PURPOSES, p);
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
 export function dataSalesFromEnv(env = process.env) {
@@ -88,7 +91,7 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
     if (!ID_RE.test(String(id))) throw Object.assign(new Error('id: 2-40 lowercase letters, digits, - or _'), { status: 400 });
     if (typeof name !== 'string' || !name.trim() || name.length > 120) throw Object.assign(new Error('name: 1-120 characters'), { status: 400 });
     if (typeof licence !== 'string' || !licence.trim() || licence.length > 200) throw Object.assign(new Error('licence: the signed licence reference, 1-200 characters'), { status: 400 });
-    if (!Array.isArray(purposes) || !purposes.length || purposes.some((p) => !PURPOSES[p])) throw Object.assign(new Error(`purposes: some of ${Object.keys(PURPOSES).join(', ')}`), { status: 400 });
+    if (!Array.isArray(purposes) || !purposes.length || purposes.some((p) => !isPurpose(p))) throw Object.assign(new Error(`purposes: some of ${Object.keys(PURPOSES).join(', ')}`), { status: 400 });
     if (!(Number.isFinite(expiresAt) && expiresAt > now())) throw Object.assign(new Error('expiresAt: epoch milliseconds in the future'), { status: 400 });
     const token = `fdb_${randomBytes(24).toString('base64url')}`;
     q(`INSERT INTO data_buyers (id, name, licence, purposes, token_hash, expires_at, revoked, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
@@ -122,9 +125,9 @@ export function createDataSales({ store, cfg, log = () => {}, now = () => Date.n
     const b = buyerOf(authHeader);
     if (!b) return { status: 401, body: { error: 'buyer token unknown' } };
     if (b.revoked || b.expires_at <= now()) return { status: 403, body: { error: 'licence revoked or expired' } };
-    if (!PURPOSES[purpose]) return { status: 400, body: { error: `purpose: one of ${Object.keys(PURPOSES).join(', ')}` } };
+    if (!isPurpose(purpose)) return { status: 400, body: { error: `purpose: one of ${Object.keys(PURPOSES).join(', ')}` } };
     if (!JSON.parse(b.purposes).includes(purpose)) return { status: 403, body: { error: 'not licensed for this purpose' } };
-    if (!DAY_RE.test(String(from)) || !DAY_RE.test(String(to)) || from > to) return { status: 400, body: { error: 'from and to: YYYY-MM-DD, from first' } };
+    if (!isDay(String(from)) || !isDay(String(to)) || from > to) return { status: 400, body: { error: 'from and to: YYYY-MM-DD, from first' } };
     if ((Date.parse(to) - Date.parse(from)) / 86_400_000 >= MAX_DAYS) return { status: 400, body: { error: `at most ${MAX_DAYS} days at a time` } };
     const rows = q('SELECT day, contributors, events, suppressed, epsilon, k, clip FROM data_releases WHERE purpose = ? AND day >= ? AND day <= ? ORDER BY day')
       .all(purpose, from, to);

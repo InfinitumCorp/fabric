@@ -5,7 +5,7 @@ export function redact(line: string): string {
     // E.164 numbers, also written in digit groups ("+1 555-765-4321"); not diff stats like "+120 -45"
     .replace(/\+\d{7,15}\b|\+\d{1,3}[\s.-]?\(?\d{2,4}\)?(?:[\s.-]?\d{2,4}){2,3}\b/g, "[phone]")
     // JSON-shaped secrets ("access_token":"...", "password": "...") as well as key=value ones
-    .replace(/"([a-z_]*(?:token|password|secret|signature|authorization|otp|pin|key))"\s*:\s*"(?:[^"\\]|\\.)*"/gi, '"$1":"[redacted]"')
+    .replace(/"([a-z_]*(?:token|password|secret|signature|authorization|otp|pin|key))"\s*:\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9._+-]+)/gi, '"$1":"[redacted]"')
     .replace(/token=[^\s]+/gi, "token=[redacted]")
     .replace(/Bearer\s+[^\s]+/gi, "Bearer [redacted]")
     .replace(/\bBasic [A-Za-z0-9+/=]{8,}/g, "Basic [redacted]") // the word "basic" in prose stays

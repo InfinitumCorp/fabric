@@ -17,5 +17,8 @@ export function autoBackupState({ auto, primary, linked, passphrase, online, now
   if (passphrase) return 'passphrase';
   if (!online) return 'offline';
   const wait = auto.error ? AUTO_BACKUP_RETRY_MS : AUTO_BACKUP_EVERY_MS;
-  return now - (auto.tried || auto.at || 0) >= wait ? 'due' : 'recent';
+  const last = Number(auto.tried || auto.at || 0);
+  // a time ahead of now (the clock was wrong and then corrected) or not a number would never come due
+  if (!Number.isFinite(last) || last > now) return 'due';
+  return now - last >= wait ? 'due' : 'recent';
 }

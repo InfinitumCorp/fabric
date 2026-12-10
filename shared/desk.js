@@ -278,7 +278,9 @@ export const shortcutLabel = (keys, mac = false) => keys
 
 // ---------- auto-lock ----------
 export const AUTOLOCK_CHOICES = [0, 1, 5, 15, 60]; // minutes; 0 = off
-export const lockDue = (lastActive, minutes, now = Date.now()) => minutes > 0 && now - lastActive >= minutes * 60e3;
+// A clock set back by more than a minute since the last activity locks too: otherwise the app
+// would stay open for as long as the clock was moved back, on top of the chosen idle time.
+export const lockDue = (lastActive, minutes, now = Date.now()) => minutes > 0 && (now - lastActive >= minutes * 60e3 || lastActive - now > 60e3);
 
 // ---------- multiple accounts ----------
 export const PROFILE_RE = /^[a-z0-9-]{1,24}$/;

@@ -133,6 +133,10 @@ test('auto-lock and accounts', () => {
   assert.equal(lockDue(0, 0, 1e9), false);
   assert.equal(lockDue(0, 5, 5 * 60e3), true);
   assert.equal(lockDue(0, 5, 5 * 60e3 - 1), false);
+  // the clock set back an hour after the last activity: lock rather than wait for it to catch up
+  assert.equal(lockDue(10 * 3600e3, 5, 9 * 3600e3), true);
+  assert.equal(lockDue(10 * 3600e3, 5, 10 * 3600e3 - 1000), false); // a small step back is ignored
+  assert.equal(lockDue(10 * 3600e3, 0, 9 * 3600e3), false); // auto-lock off stays off
   let list = noteAccount([], 'default', '@a.veil', 1);
   list = noteAccount(list, 'work', '@b.veil', 2);
   list = noteAccount(list, 'default', '@a.veil', 3);

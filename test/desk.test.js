@@ -37,6 +37,14 @@ test('timed mutes expire', () => {
   assert.equal(prefs.a.muted, undefined);
   assert.equal(prefs.b.muted, true);
   assert.equal(expireMutes(prefs, now), false);
+  // muted for an hour while the clock ran 30 days ahead, then the clock was corrected: not a month
+  const skewed = { d: { muted: true, mutedUntil: now + 30 * 864e5 + 3600e3 } };
+  assert.equal(muteLabel(skewed.d, now), '');
+  assert.equal(expireMutes(skewed, now), true);
+  assert.equal(skewed.d.muted, undefined);
+  // the longest choice (a week) still holds
+  const week = { e: { muted: true, mutedUntil: now + 7 * 864e5 } };
+  assert.equal(expireMutes(week, now), false);
 });
 
 test('scheduled messages: due ones come out oldest first', () => {

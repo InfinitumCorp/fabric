@@ -788,7 +788,9 @@ export function installDesk(api) {
   /** Title and body for a notification, or null to stay quiet. */
   function notification(key, entry, body) {
     if (entry.silent || prefs()[key]?.muted) return null;
-    if ((uprefs().dndUntil || 0) > Date.now()) return null;
+    // do-not-disturb lasts an hour at most: one ending later was set while the clock ran ahead
+    const dnd = (uprefs().dndUntil || 0) - Date.now();
+    if (dnd > 0 && dnd <= 3600e3) return null;
     const mode = uprefs().notifyPreview || 'full';
     if (uprefs().notifySound !== false) chime();
     if (mode === 'none') return { title: 'FabriC++', body: 'New message' };

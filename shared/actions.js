@@ -193,6 +193,10 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
   delete m.tr; delete m.sentTr; delete m.reactions; delete m.edited;
   delete m.poll; delete m.votes; delete m.pollClosed; delete m.pinned;
   delete m.event; delete m.rsvp; delete m.evCancelled; delete m.sticker;
+  // what the message carried goes too, not just its text: the photo or file, a shared location or
+  // contact, the quote it replied to, a voice note's transcript, a link card (shared/wa.js fields)
+  delete m.media; delete m.loc; delete m.card; delete m.reply; delete m.transcript; delete m.preview;
+  delete m.emoji; delete m.once; delete m.note; delete m.opened;
   return m;
 }
 

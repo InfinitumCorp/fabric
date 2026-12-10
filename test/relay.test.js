@@ -227,7 +227,15 @@ test('relay v3 end to end', async (t) => {
 
   await t.test('removing a device kicks it, drops its prekeys and keeps it out', async () => {
     const v3 = await signDeviceList(alice.acct.privateJwk, nextDeviceList(v2.payload, { remove: [aPhone.id] }));
+    // the removed phone doesn't read the close (a stolen phone can ignore it for the close timeout):
+    // whatever it still sends on that socket must not act for the account
+    dPhone.c.ws._socket.pause();
     await da.c.ask({ type: 'update_devices', list: v3 }, 'devices_updated');
+    const keyBefore = relay.store.getDeliveryKey(A);
+    dPhone.c.send({ type: 'rotate_delivery_key', ref: 'late' });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(relay.store.getDeliveryKey(A), keyBefore, 'a removed device rotated the delivery key');
+    dPhone.c.ws._socket.resume();
     assert.equal(await dPhone.c.closedWith(), 4001);
     assert.equal(relay.store.getSpk(deviceAddr(A, aPhone.id)), null);
     assert.equal(relay.store.opkCount(deviceAddr(A, aPhone.id)), 0);

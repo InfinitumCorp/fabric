@@ -958,6 +958,9 @@ export async function createRelay({
       }
 
       if (!me) return fail('register first');
+      // a device removed from the account (or signed in elsewhere) has its socket closed, but what it
+      // sends before the close completes (up to the close timeout, if it ignores the close) is refused
+      if (online.get(me.addr) !== ws) return fail('signed out');
       const myDevice = () => findDevice(store.getList(me.handle).payload, me.deviceId);
 
       switch (msg.type) {

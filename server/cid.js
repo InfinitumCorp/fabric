@@ -120,7 +120,10 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     } catch (e) {
       throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
     }
-    const text = await r.text();
+    let text;
+    try { text = await r.text(); } catch (e) { // the connection dropped mid-answer
+      throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
+    }
     let body;
     // not JSON: a block page or a proxy's challenge page stood in for CID (seen on throttled
     // networks), so CID itself never got the request; another host is worth a try

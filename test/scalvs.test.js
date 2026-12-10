@@ -36,7 +36,7 @@ test('calc: arithmetic without eval, precedence, functions, nothing else', () =>
 });
 
 test('durations: units, words, combinations', () => {
-  assert.deepEqual(parseDuration('20m to call Ana'), { ms: 20 * 60_000, rest: 'to call ana' });
+  assert.deepEqual(parseDuration('20m to call Ana'), { ms: 20 * 60_000, rest: 'to call ana', used: 4 });
   assert.equal(parseDuration('1h30m stretch').ms, 90 * 60_000);
   assert.equal(parseDuration('2 hours and 5 minutes x').ms, (125) * 60_000);
   assert.equal(parseDuration('call Ana'), null);
@@ -74,6 +74,8 @@ test('tasks: built-ins run here, unknown ones go to the AI hook only when there 
 test('reminders: set, list, cancel, limits', async () => {
   const c = ctx({ now: 1000 });
   assert.match((await runTask('remind me in 20m to call Ana', c)).reply, /in 20m I'll remind you: call Ana/);
+  // lower-casing 'İ' gives two characters: the reminder's text is still cut where the duration ends
+  assert.match((await runTask('remind me in 5m to fly to İstanbul', ctx({ now: 1000 }))).reply, /in 5m I'll remind you: fly to İstanbul$/);
   assert.deepEqual(c.reminders.list(), [{ at: 1000 + 20 * 60_000, text: 'call Ana' }]);
   assert.match((await runTask('reminders', c)).reply, /in 20m: call Ana/);
   assert.match((await runTask('remind me in 8 days to x', c)).reply, /up to 7 days/);

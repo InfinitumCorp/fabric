@@ -120,7 +120,11 @@ const LOOKS_LIKE_SUM = /^[\d\s.+\-*/%^()×÷,]+$/;
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 const UNIT_WORDS = { sec: 's', secs: 's', second: 's', seconds: 's', min: 'm', mins: 'm', minute: 'm', minutes: 'm', hr: 'h', hrs: 'h', hour: 'h', hours: 'h', day: 'd', days: 'd' };
 
-/** '20m', '2 hours', '1h30m' → milliseconds, or null. */
+/**
+ * '20m', '2 hours', '1h30m' → milliseconds, or null. `rest` is what follows (lower case); `used` is
+ * how many characters of the trimmed input the duration took, so the caller can cut the original:
+ * lower-casing can change a string's length ('İ' becomes two characters), so `rest`'s length can't.
+ */
 export function parseDuration(text) {
   const re = /(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|[smhd])(?![a-z])/gy;
   const s = String(text).trim().toLowerCase();
@@ -136,7 +140,8 @@ export function parseDuration(text) {
     while (s[pos] === ' ' || s[pos] === ',') pos++;
     if (s.startsWith('and ', pos)) pos += 4;
   }
-  return ms > 0 && pos > 0 ? { ms, rest: s.slice(pos).trim() } : null;
+  // the part matched is ASCII, so `pos` counts the same characters in the original text
+  return ms > 0 && pos > 0 ? { ms, rest: s.slice(pos).trim(), used: pos } : null;
 }
 
 export function fmtDuration(ms) {
@@ -224,7 +229,7 @@ export async function runTask(input, ctx) {
     const d = parseDuration(rest);
     if (!d) return out('Try: remind me in 20m to call Ana', 'remind');
     if (d.ms > MAX_REMIND_MS) return out('I can remind you up to 7 days ahead.', 'remind');
-    const what = rest.slice(rest.length - d.rest.length).replace(/^(to|that|about)\s+/i, '').trim() || 'Reminder';
+    const what = rest.trim().slice(d.used).replace(/^(to|that|about)\s+/i, '').trim() || 'Reminder';
     if (ctx.reminders.list().length >= MAX_REMINDERS) return out(`You already have ${MAX_REMINDERS} reminders. Send cancel reminders to clear them.`, 'remind');
     ctx.reminders.add(now + d.ms, what.slice(0, 500));
     return out(`OK, in ${fmtDuration(d.ms)} I'll remind you: ${what.slice(0, 500)}`, 'remind');

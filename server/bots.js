@@ -32,7 +32,7 @@ import { isPublicAddress, pinnedRequest } from './linkpreview.js';
 const apiMarkup = (rm) => { try { return markupFromApi(rm); } catch (e) { throw new ApiError(400, `Bad Request: ${e.message}`); } };
 import { newBotState, createBotDevice } from './bot-device.js';
 import { createForge } from './bot-forge.js';
-import { readBody } from './body.js';
+import { readBody, parseJson } from './body.js';
 
 /** obj[key] only when it is the object's own entry: a chat id like 'constructor' is not a group. */
 const own = (obj, key) => (obj && Object.hasOwn(obj, key) ? obj[key] : undefined);
@@ -563,7 +563,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     if (!body) return q;
     const type = String(req.headers['content-type'] || '');
     if (type.includes('application/x-www-form-urlencoded')) return { ...q, ...Object.fromEntries(new URLSearchParams(body)) };
-    try { return { ...q, ...JSON.parse(body) }; } catch { throw bad('body is not valid JSON'); }
+    try { return { ...q, ...parseJson(body) }; } catch { throw bad('body is not valid JSON'); }
   }
 
   /** HTTP: /bot<token>/<method>. Returns false when the path is not the Bot API. */

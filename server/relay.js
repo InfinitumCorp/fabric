@@ -58,7 +58,7 @@ import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
-import { readBody } from './body.js';
+import { readBody, parseJson } from './body.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -441,7 +441,7 @@ export async function createRelay({
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
     let v;
-    try { v = JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    try { v = parseJson(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
     // every JSON route takes an object; null or a list would only fail later, as a 500
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('expected a JSON object'), { status: 400 });
     return v;
@@ -1201,7 +1201,7 @@ export async function createRelay({
       // only a signed-in device may send more than an envelope: refuse before parsing megabytes
       if (raw.length > MAX_ENVELOPE_BYTES && !me) return ws.close(1009, 'message too big');
       let msg;
-      try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
+      try { msg = parseJson(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });
       // only a post to a large group or channel may be bigger than an envelope; the poster's plan limits it there
       if (raw.length > MAX_ENVELOPE_BYTES && !(me && msg.type === 'space_post')) return ws.close(1009, 'message too big');

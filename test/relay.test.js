@@ -301,6 +301,9 @@ test('a message whose type or room is not text costs that message, not the relay
     assert.deepEqual([r.type, r.error], ['error', 'unknown type'], JSON.stringify(type));
   }
   await assert.rejects(c.ask({ type: 'sfu_join', room: hostile }, 'sfu_joined'), /^Error: bad room$/);
+  // the same object in any other field is plain data once parsed: a normal answer, not an internal error
+  assert.equal((await c.ask({ type: 'presence_get', handle: hostile }, 'presence_get')).visible, false);
+  await assert.rejects(c.ask({ type: 'tally', n: hostile }, 'tally'), /^Error: bad count$/);
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(unhandled.map(String), []);
   assert.equal((await c.ask({ type: 'presence_get', handle: '@oddtype.veil' }, 'presence_get')).type, 'presence_get', 'still serving');

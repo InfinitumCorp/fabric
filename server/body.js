@@ -13,3 +13,11 @@ export async function readBody(req, max, tooLarge = () => Object.assign(new Erro
   }
   return Buffer.concat(chunks).toString('utf8');
 }
+
+// JSON from outside. Keys that JavaScript calls when it turns a value into text or a number
+// (toString, valueOf) or into JSON (toJSON) are dropped: with {"toString": 1}, String(v), `${v}`,
+// Number(v) and [v].join() throw in whichever handler converts a value before checking its type.
+const HOOKS = new Set(['toString', 'valueOf', 'toJSON']);
+const dropHooks = (k, v) => (HOOKS.has(k) ? undefined : v);
+/** JSON.parse for untrusted text; throws on bad JSON like JSON.parse. */
+export const parseJson = (text) => JSON.parse(text, dropHooks);

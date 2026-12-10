@@ -34,7 +34,7 @@ import { isPhoneBox, sealToDevices } from '../shared/sealbox.js';
 import { Buckets } from './limits.js';
 import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
-import { readBody } from './body.js';
+import { readBody, parseJson } from './body.js';
 
 // Calls to Twilio's REST API give up after this long instead of hanging a request.
 const TWILIO_TIMEOUT_MS = 20_000;
@@ -282,7 +282,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     if (buckets.burnIp.take(ip)) return out(429, { error: 'too many tries: wait an hour' });
     let body;
     try {
-      body = JSON.parse(await readBody(req, 2048));
+      body = parseJson(await readBody(req, 2048));
     } catch (e) { if (e.status === 413) return out(413, { error: 'body too large' }); return out(400, { error: 'send JSON: {"handle", "code"}' }); }
     const handle = String(body?.handle || '').trim().toLowerCase();
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';

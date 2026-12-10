@@ -75,3 +75,17 @@ test('failover: a failing custom provider hands over to the next; all failing th
   const dead = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: json }), google: null, fetchImpl: async () => res(500, 'x') });
   await assert.rejects(dead.chat([], { tier: 'smart' }), (e) => e.failover === true);
 });
+
+test('openai adapter: content as a list of parts is joined; parts that are not text and null content are empty', async () => {
+  const replies = [
+    { choices: [{ message: { content: [{ type: 'text', text: 'Hel' }, { type: 'image_url', image_url: {} }, { type: 'text', text: 'lo' }] } }] },
+    { choices: [{ message: { content: null } }] },
+    { choices: [{ message: { content: [{ type: 'image_url' }] } }] },
+  ];
+  let n = 0;
+  const fetchImpl = async () => res(200, replies[n++]);
+  const json = JSON.stringify([{ ...MISTRAL, fast: ['a', 'b', 'c'] }]);
+  const reg = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: json }), google: null, fetchImpl });
+  assert.deepEqual(await reg.chat([{ role: 'user', content: 'hi' }]), { text: 'Hello', model: 'a', provider: 'mistral' });
+  await assert.rejects(reg.chat([{ role: 'user', content: 'hi' }]), (e) => e.failover === true && /empty reply/.test(e.message));
+});

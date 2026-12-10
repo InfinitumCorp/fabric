@@ -67,6 +67,7 @@ test('shared rules: addresses, roles, post bodies', () => {
   assert.ok(can('admin', 'post', 'channel'));
   assert.ok(!can('admin', 'promote', 'channel'), 'only the owner makes admins');
   assert.deepEqual(postBody({ text: ' hi ' }, 'public', 1e6), { text: 'hi' });
+  assert.deepEqual(postBody({ text: 'line one\r\nline two\n\n\tthree\u0007\u202e' }, 'public', 1e6), { text: 'line one\nline two\n\n\tthree' }, 'line breaks kept, other controls dropped');
   assert.equal(postBody({ text: 'plain' }, 'private', 1e6), null, 'private spaces only take ciphertext');
   assert.ok(postBody(box(), 'private', 1e6));
   assert.equal(postBody(box(0, 3000), 'private', 1000), null, 'over the plan size');

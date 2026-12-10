@@ -822,7 +822,7 @@ export async function createRelay({
         if (msg.type === 'cid_begin') {
           const purpose = msg.purpose;
           if (!['link', 'restore', 'register'].includes(purpose)) return fail('bad purpose');
-          if (purpose === 'link' && !me) return fail('register first');
+          if (purpose === 'link' && (!me || online.get(me.addr) !== ws)) return fail('register first');
           try {
             // a new person can create their Cumulus://ID in the same flow (only when registering)
             const create = msg.create === true && purpose === 'register';
@@ -837,7 +837,7 @@ export async function createRelay({
         try { r = await cidSvc.finish(ws, msg.state, msg.code); } catch (e) { return fail(e.message); }
         const who = { email: r.email, name: r.name };
         if (r.purpose === 'link') {
-          if (!me) return fail('register first');
+          if (!me || online.get(me.addr) !== ws) return fail('register first'); // removed / signed in elsewhere meanwhile
           const owner = store.cidHandle(r.key);
           const mine = store.cidOf(me.handle);
           if (owner && owner !== me.handle) return fail('This Cumulus://ID is already linked to another FabriC++ address.');

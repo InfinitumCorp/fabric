@@ -24,6 +24,8 @@ test('markup: inline buttons, reply keyboards and removal are checked and malfor
   assert.deepEqual(markupFromApi({ inline_keyboard: [[{ text: 'Go', callback_data: 'go' }]] }), { inline: [[{ text: 'Go', data: 'go' }]] });
   assert.deepEqual(markupFromApi('{"keyboard":[["a"]],"resize_keyboard":true}'), { keyboard: [[{ text: 'a' }]], resize: true });
   assert.throws(() => markupFromApi({ nope: 1 }), /inline_keyboard/);
+  // a null row is the developer's mistake to be told about, not a TypeError from inside
+  assert.throws(() => markupFromApi({ inline_keyboard: [null] }), /reply_markup is malformed/);
 });
 
 test('commands, mentions, deep links, handles', () => {

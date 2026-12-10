@@ -100,7 +100,7 @@ export function markupFromApi(rm) {
   if (typeof rm !== 'object') throw new Error('reply_markup must be an object');
   let p;
   if (rm.inline_keyboard) {
-    p = { inline: rm.inline_keyboard.map?.((row) => row.map?.((b) => ({ text: b?.text, data: b?.callback_data, url: b?.url }))) };
+    p = { inline: rm.inline_keyboard.map?.((row) => row?.map?.((b) => ({ text: b?.text, data: b?.callback_data, url: b?.url }))) };
   } else if (rm.keyboard) {
     p = { keyboard: rm.keyboard, resize: rm.resize_keyboard === true, once: rm.one_time_keyboard === true, placeholder: rm.input_field_placeholder };
   } else if (rm.remove_keyboard === true) {

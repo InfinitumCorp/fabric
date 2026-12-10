@@ -383,8 +383,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     post(me, { sid, id, body }) {
       const { s, role } = need(sid, me, 'post');
-      // deleted posts count too (their time is kept), or deleting the last post would skip slow mode
-      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? ORDER BY at DESC LIMIT 1').get(s.id, me);
+      // deleted posts count too (their time is kept), or deleting the last post would skip slow mode.
+      // The newest post by insertion order, not by time: after the clock was set back, a post stamped
+      // ahead would otherwise stay "last" and let every new post through until the clock caught up.
+      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? ORDER BY seq DESC LIMIT 1').get(s.id, me);
       if (!slowAllows(last?.at, now(), s.slow_seconds, role !== 'member')) throw err('slow mode: wait before posting again', 429);
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw err('bad post id');
       const b = postBody(body, s.visibility, entitlements(me).uploadBytes);

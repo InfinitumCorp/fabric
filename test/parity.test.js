@@ -25,6 +25,10 @@ test('slow mode lets staff through and holds members', () => {
   assert.equal(slowAllows(0, 10_000, 30, false), false);
   assert.equal(slowAllows(0, 30_000, 30, false), true);
   assert.equal(slowAllows(0, 1, 30, true), true);
+  // clock set back an hour after the last post: not blocked for that hour
+  assert.equal(slowAllows(3_600_000, 0, 30, false), true);
+  // set back by less than the wait: still waits
+  assert.equal(slowAllows(10_000, 0, 30, false), false);
   assert.equal(cleanSlow(30), 30);
   assert.equal(cleanSlow(99999), null);
 });

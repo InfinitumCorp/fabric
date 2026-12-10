@@ -3,7 +3,7 @@
 // per-sender keys rotated on join, leave and every 10 minutes. The SFU only forwards frames it
 // can't decrypt.
 import {
-  parseCallSignal, inviteExpired, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
+  parseCallSignal, inviteExpired, ringLeft, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
   CALL_RING_MS, MEDIA_KEY_BYTES, MAX_CALL_DEVICES, MAX_SFU_DEVICES, SFU_FROM, ROTATE_MS,
 } from '/shared/callproto.js';
 import { b64, unb64, newMessageId } from '/shared/crypto.js';
@@ -930,7 +930,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       }
     }
     const n = call = newCall({ id: m.id, peer: env.from, from, dir: 'in', video: m.video, state: 'ringing', invite: m });
-    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), Math.max(5000, CALL_RING_MS - (Date.now() - env.ts)));
+    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), ringLeft(env.ts));
     render();
   }
 

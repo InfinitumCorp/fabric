@@ -95,6 +95,16 @@ export function parseCallSignal(p) {
 export const inviteExpired = (sentAt, now = Date.now()) => !(now - Number(sentAt) < INVITE_MAX_AGE_MS);
 
 /**
+ * How long an incoming call still rings: what is left of CALL_RING_MS since it was sent, at least
+ * 5 s. Never longer than CALL_RING_MS: the sent time is the caller's clock, and one running ahead
+ * made it ring for as long as that clock was off when its hang-up didn't arrive.
+ */
+export const ringLeft = (sentAt, now = Date.now()) => {
+  const left = CALL_RING_MS - (now - Number(sentAt));
+  return Number.isFinite(left) ? Math.min(CALL_RING_MS, Math.max(5000, left)) : CALL_RING_MS;
+};
+
+/**
  * Both sides called each other at once. The invite with the smaller id wins; the other caller
  * cancels its own invite and rings for the winning one instead.
  */

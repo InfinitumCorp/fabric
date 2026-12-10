@@ -29,7 +29,7 @@ export const numberMac = (pepper, number) => createHmac('sha256', pepper).update
 
 export function linksFromEnv(env = process.env) {
   const pepper = env.FABRIC_NUMBER_PEPPER || '';
-  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+\d{1,3}$/.test(c));
+  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c));
   if (env.FABRIC_NUMBER_VERIFY === 'dev') return { mode: 'dev', pepper: pepper || null, countries };
   const user = env.TWILIO_API_KEY_SID || env.TWILIO_ACCOUNT_SID;
   const pass = env.TWILIO_API_KEY_SECRET || env.TWILIO_AUTH_TOKEN;

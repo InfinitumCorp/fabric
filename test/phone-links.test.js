@@ -23,7 +23,7 @@ test('links config: Twilio Verify with a long pepper, dev mode, or off', () => {
   assert.equal(linksFromEnv(env).mode, 'twilio');
   assert.equal(linksFromEnv({ ...env, FABRIC_NUMBER_PEPPER: 'short' }), null, 'a weak pepper is refused');
   assert.equal(linksFromEnv({ FABRIC_NUMBER_VERIFY: 'dev' }).mode, 'dev');
-  assert.deepEqual(linksFromEnv({ ...env, FABRIC_LINK_COUNTRIES: '+1,+44,bad' }).countries, ['+1', '+44']);
+  assert.deepEqual(linksFromEnv({ ...env, FABRIC_LINK_COUNTRIES: '+1,+44,bad,+0,+' }).countries, ['+1', '+44']);
 });
 
 test('dev verification is refused when the relay allows a non-local origin', async (t) => {

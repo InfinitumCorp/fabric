@@ -331,7 +331,10 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     let list = v;
     if (typeof v === 'string') { try { list = parseJson(v); } catch { list = v.split(','); } }
     if (!Array.isArray(list) || !list.length) return null;
-    return list.map(String).filter((t) => UPDATE_TYPES.includes(t));
+    // a list naming no type this relay sends means every type, as an empty list does: a typo
+    // (or ['messages']) would otherwise leave the bot getting nothing, silently
+    const known = list.map(String).filter((t) => UPDATE_TYPES.includes(t));
+    return known.length ? known : null;
   }
 
   // ---------- webhooks ----------

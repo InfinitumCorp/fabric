@@ -416,7 +416,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
    * picture unencrypted, so the renegotiated download connection never carries my media.)
    */
   async function publishSfu(c, S) {
-    const pc = S.up = new RTCPeerConnection(await sfuPcConfig(c));
+    const pc = new RTCPeerConnection(await sfuPcConfig(c));
+    // left (or rejoined) while the ICE servers were fetched: leaveSfu has already run, so this
+    // connection would never be closed
+    if (c.sfu !== S) { pc.close(); return; }
+    S.up = pc;
     pc.onconnectionstatechange = () => {
       if (c.sfu === S && S.up === pc && pc.connectionState === 'failed') rejoinSfu(c);
     };
@@ -457,7 +461,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     if (!S || m.room !== S.room) return;
     S.chain = (S.chain || Promise.resolve()).then(async () => {
       if (c.sfu !== S) return;
-      S.pc ??= await newSfuPc(c, S);
+      if (!S.pc) {
+        const fresh = await newSfuPc(c, S);
+        if (c.sfu !== S) { fresh.close(); return; } // left meanwhile: nothing would close it
+        S.pc = fresh;
+      }
       const pc = S.pc;
       await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
       for (const t of pc.getTransceivers()) {

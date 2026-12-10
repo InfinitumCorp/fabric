@@ -141,7 +141,9 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
 
   function available(src, now = Date.now()) {
     const out = [];
-    for (const [rid, l] of src.layers) if (now - l.at < LAYER_IDLE_MS) out.push(rid);
+    // a packet stamped ahead of now (the clock was set back) is not proof the layer is still sent:
+    // the next packet restamps it, so a live layer is back within a packet
+    for (const [rid, l] of src.layers) { const age = now - l.at; if (age >= 0 && age < LAYER_IDLE_MS) out.push(rid); }
     return out;
   }
 

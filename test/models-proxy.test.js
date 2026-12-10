@@ -90,3 +90,22 @@ test('uncached downloads are capped across all addresses', async (t) => {
   release[12]();
   assert.equal((await again).status, 404);
 });
+
+test('an encoded answer from the source is refused and not cached, even with pins off', async (t) => {
+  const [id, file] = [ASSISTANT_MODEL, 'config.json'];
+  const fetchImpl = async () => ({
+    status: 200, ok: true,
+    headers: { get: (k) => (k === 'content-encoding' ? 'gzip' : null) },
+    body: Readable.from([Buffer.from([0x1f, 0x8b, 8, 0, 0, 0])]),
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'models-'));
+  const proxy = createModelProxy({ source: 'https://example.invalid', dir, pins: null, fetchImpl });
+  const server = http.createServer((req, res) => { proxy.handle(req, res, new URL(req.url, 'http://x'), '1.2.3.4'); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/models/${id}/resolve/main/${file}`);
+  await res.arrayBuffer();
+  assert.equal(res.status, 502);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(!fs.existsSync(path.join(dir, id, file)), 'nothing cached');
+});

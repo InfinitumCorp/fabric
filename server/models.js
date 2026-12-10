@@ -208,7 +208,9 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
       const encoded = (up.headers.get('content-encoding') || 'identity') !== 'identity';
       const size = encoded ? null : Number(up.headers.get('content-length')) || null;
       if (size && size > MAX_FILE) { res.writeHead(502); res.end('model file too large'); return true; }
-      if (pin && (encoded || (size && size !== pin.size))) {
+      // an encoded body is refused with or without a pin: it would reach the device without its
+      // content-encoding (so as garbage) and be cached as if it were the file
+      if (encoded || (pin && size && size !== pin.size)) {
         cancelBody(up.body);
         log(`[models] ${id}/${file}: the source sent ${encoded ? 'an encoded body' : `${size} bytes`}, pinned ${pin.size}`);
         res.writeHead(502); res.end('model file does not match its pin'); return true;

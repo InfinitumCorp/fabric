@@ -32,3 +32,20 @@ test('tierOf: only a real plan id picks a plan; prototype names and non-strings 
   assert.equal(tierOf('plus'), TIERS.plus);
   for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty', undefined, null, ['plus'], 'nope']) assert.equal(tierOf(id), TIERS.free, String(id));
 });
+
+test('plus: a payment for an account deleted before the webhook is logged and answered 200, not retried for days', () => {
+  const store = openStore(null);
+  const logs = [];
+  const plus = createPlus({ store, log: (l) => logs.push(l), payments: { mode: 'test', checkoutUrl: 'https://buy.stripe.com/test_abc', webhookSecret: SECRET } });
+  const ref = new URL(plus.checkoutFor('@gone.veil').url).searchParams.get('client_reference_id');
+  const body = JSON.stringify({ id: 'evt_gone1', livemode: false, type: 'checkout.session.completed', data: { object: { id: 'cs_test_1', payment_status: 'paid', client_reference_id: ref, subscription: 'sub_gone' } } });
+  assert.deepEqual(plus.stripeWebhook(body, sign(body)), [200, { ignored: 'account no longer exists' }]);
+  assert.ok(logs.some((l) => l.includes('evt_gone1') && !l.includes('@gone.veil')));
+  // a retry of the same event is a duplicate, and nothing was granted
+  assert.deepEqual(plus.stripeWebhook(body, sign(body)), [200, { duplicate: true }]);
+  assert.equal(plus.entitlements('@gone.veil').tier, 'free');
+  // a renewal of a subscription whose account was deleted later
+  store.db.prepare('INSERT INTO plus_sub_ids (sub_id, handle) VALUES (?, ?)').run('sub_old', '@gone.veil');
+  const inv = JSON.stringify({ id: 'evt_gone2', livemode: false, type: 'invoice.paid', data: { object: { subscription: 'sub_old', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 86400 * 30 } }] } } } });
+  assert.deepEqual(plus.stripeWebhook(inv, sign(inv)), [200, { ignored: 'account no longer exists' }]);
+});

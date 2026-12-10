@@ -200,6 +200,17 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
     });
   }
 
+  /**
+   * Whether the account a payment is for still exists. One deleted between checkout and the
+   * webhook can't be granted anything: grant() would throw on every retry, so Stripe would get an
+   * error and retry for days. The payment is logged (its event id, no +name) for a refund instead.
+   */
+  function paidFor(handle, ev) {
+    if (isValidHandle(handle) && store.getList(handle)) return true;
+    log(`[plus] payment ${String(ev.id).slice(0, 80)} is for an account that no longer exists; refund it in Stripe`);
+    return false;
+  }
+
   function stripeEvent(ev) {
     const o = ev.data?.object || {};
     // "completed" also comes for delayed methods (bank debits) before the money is in; those are
@@ -218,6 +229,7 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
       const c = ref && db.prepare('SELECT handle FROM plus_checkouts WHERE ref = ?').get(ref);
       if (!c) return [200, { ignored: 'unknown reference' }];
       db.prepare('DELETE FROM plus_checkouts WHERE ref = ?').run(o.client_reference_id);
+      if (!paidFor(c.handle, ev)) return [200, { ignored: 'account no longer exists' }];
       grant(c.handle, 'plus', now() + 31 * DAY, { source: 'stripe-test', ref: String(o.id || '').slice(0, 80), subId: typeof o.subscription === 'string' ? o.subscription : null });
       return [200, { granted: true }];
     }
@@ -233,6 +245,7 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
       const r = db.prepare('SELECT handle FROM plus_sub_ids WHERE sub_id = ?').get(invoiceSub)
         || db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(invoiceSub);
       if (!r) return [200, { ignored: 'unknown subscription' }];
+      if (!paidFor(r.handle, ev)) return [200, { ignored: 'account no longer exists' }];
       grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: invoiceSub });
       return [200, { renewed: true }];
     }

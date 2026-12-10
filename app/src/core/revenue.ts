@@ -78,7 +78,16 @@ export function formatPrice(p: Pick<CatalogPlan, "priceCents" | "interval" | "pe
 export function fabricPlans(catalog: unknown): CatalogPlan[] {
   const plans = (catalog as { plans?: unknown })?.plans;
   if (!Array.isArray(plans)) return [];
-  return (plans as CatalogPlan[]).filter((p) => p && p.product === PRODUCT && p.channel !== "contract");
+  // the screen renders id, name and price as text: a plan missing them (or with an object there)
+  // would crash it or read "$NaN / undefined", so it is left out; one entry per id
+  const seen = new Set<string>();
+  return (plans as CatalogPlan[]).filter((p) => {
+    if (!p || typeof p !== "object" || p.product !== PRODUCT || p.channel === "contract") return false;
+    if (typeof p.id !== "string" || !p.id || typeof p.name !== "string" || seen.has(p.id)) return false;
+    if (!Number.isInteger(p.priceCents) || p.priceCents < 0 || (p.interval !== "month" && p.interval !== "year")) return false;
+    seen.add(p.id);
+    return true;
+  });
 }
 
 /** Whole seats, 1..10000 (the revenue API's limit). */
@@ -145,13 +154,14 @@ export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
     },
     async fabricPlan(): Promise<FabricPlan> {
       const data = await call("GET", "/v1/me/entitlements");
-      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p.product === PRODUCT);
-      if (!fabric) throw new Error("no_fabric_entitlement");
+      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p && p.product === PRODUCT);
+      if (!fabric || typeof fabric.plan !== "string" || !fabric.plan) throw new Error("no_fabric_entitlement");
+      // shown as text: anything but a string or a whole number is dropped, not rendered
       return {
         plan: fabric.plan,
-        status: fabric.status,
-        seats: fabric.seats,
-        features: fabric.features ?? [],
+        status: typeof fabric.status === "string" ? fabric.status : "",
+        seats: Number.isInteger(fabric.seats) && fabric.seats > 0 ? fabric.seats : 1,
+        features: Array.isArray(fabric.features) ? fabric.features.filter((f: unknown) => typeof f === "string") : [],
       };
     },
     /** Switches the person's billing org to a business (FABRIC Business is business-only). */

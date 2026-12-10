@@ -56,6 +56,32 @@ test("catalog lists FABRIC plans only, without a token", async () => {
   assert.equal(formatPrice({ priceCents: 850, interval: "year" }), "$8.50 / year");
 });
 
+test("catalog: plans the screen can't show (object name, no price, odd interval, repeat id) are left out", () => {
+  const ok = { id: "fabric_personal", product: "fabric", name: "Personal", channel: "self_serve", priceCents: 0, interval: "month" };
+  const plans = fabricPlans({
+    plans: [
+      ok,
+      { ...ok },
+      { ...ok, id: "a", name: { en: "x" } },
+      { ...ok, id: "b", priceCents: "800" },
+      { ...ok, id: "c", priceCents: Number.NaN },
+      { ...ok, id: "d", interval: "week" },
+      { ...ok, id: 5 },
+      null,
+      "fabric",
+    ],
+  });
+  assert.deepEqual(plans.map((p) => p.id), ["fabric_personal"]);
+});
+
+test("fabric plan: a malformed entitlement is cleaned, not rendered", async () => {
+  const rc = client({
+    "GET /v1/me/entitlements": { products: [null, { product: "fabric", plan: "fabric_personal", status: { x: 1 }, seats: "3", features: "all" }] },
+  }, []);
+  assert.deepEqual(await rc.fabricPlan(), { plan: "fabric_personal", status: "", seats: 1, features: [] });
+  await assert.rejects(client({ "GET /v1/me/entitlements": { products: [{ product: "fabric", plan: { id: 1 } }] } }, []).fabricPlan(), /no_fabric_entitlement/);
+});
+
 test("fabric plan, consent, earnings send the Cumulus ID token", async () => {
   const calls: Call[] = [];
   const rc = client(

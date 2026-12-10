@@ -912,7 +912,7 @@ function noteTyping() {
   // only once we've heard from them, so a typing signal never sets up a new session by itself
   if (!(db.threads[active] || []).some((m) => m.from !== db.handle && m.from !== '@system')) return;
   const now = Date.now();
-  if (now - lastTypingSent < TYPING_SEND_EVERY) return;
+  if (now - lastTypingSent < TYPING_SEND_EVERY && now >= lastTypingSent) return; // a clock set back does not mute typing
   lastTypingSent = now;
   sendControl(active, { kind: 'typing' }, { outbox: false, self: false }).catch(() => {});
 }

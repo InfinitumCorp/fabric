@@ -218,7 +218,9 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
 
   function allowTask(handle) {
     const t = now();
-    const recent = (windows.get(handle) || []).filter((x) => t - x < TASK_WINDOW_MS);
+    // tasks stamped ahead of the clock (it was set back since) do not count: they would block the
+    // person for as long as the clock was off
+    const recent = (windows.get(handle) || []).filter((x) => t - x >= 0 && t - x < TASK_WINDOW_MS);
     if (recent.length >= TASKS_PER_WINDOW) { windows.set(handle, recent); return false; }
     recent.push(t);
     windows.set(handle, recent);

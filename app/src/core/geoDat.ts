@@ -66,6 +66,8 @@ function parseIpv4(value: string): Uint8Array | null {
 function parseIpv6(value: string): Uint8Array | null {
   const halves = value.split("::");
   if (halves.length > 2) return null;
+  // an embedded IPv4 part comes last: "1.2.3.4::1" is not an address
+  if (halves.length === 2 && halves[0].includes(".")) return null;
   const head = parseIpv6Side(halves[0]);
   if (!head) return null;
   if (halves.length === 1) {

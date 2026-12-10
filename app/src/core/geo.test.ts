@@ -24,6 +24,7 @@ import {
   encodeGeoIp,
   encodeGeoSite,
   loadGeoLists,
+  parseIp,
   syntheticGeoIp,
   syntheticGeoSite,
 } from "./geoDat.ts";
@@ -225,5 +226,14 @@ test("cli flag persists geo routing and defaults to off", () => {
     assert.deepEqual(parseGeoArgs(["node", "geo-cli.ts", "fetch"]).action, "fetch");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("addresses parse strictly: IPv4, IPv6 with :: and an IPv4 tail, nothing else", () => {
+  assert.deepEqual([...parseIp("10.0.0.1")!], [10, 0, 0, 1]);
+  assert.equal(parseIp("::ffff:1.2.3.4")?.length, 16);
+  assert.equal(parseIp("2001:db8::1")?.[15], 1);
+  for (const bad of ["1.2.3.4::1", "1.2.3.4::", "01.2.3.4", "1::2::3", "1:2:3:4:5:6:7:8:9", "256.0.0.1", "", "host"]) {
+    assert.equal(parseIp(bad), null, bad);
   }
 });

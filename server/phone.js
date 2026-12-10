@@ -332,7 +332,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const handle = owner?.handle;
         if (!handle || p.DialCallStatus === 'completed' || p.DialCallStatus === 'answered') return twiml('<Hangup/>');
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';
-        await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
+        // same cap as the ringing row: a flood of unanswered calls must not grow the history either
+        // (voicemail still answers; only the history row is skipped)
+        if (!buckets.inbound.take(handle)) await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
         // the peer rides on our own callback so the voicemail can name the caller without the relay
         // reading an older row back (that row is sealed)
         const cb = { n: url.searchParams.get('n'), ...(from !== 'unknown' ? { peer: from } : {}) };

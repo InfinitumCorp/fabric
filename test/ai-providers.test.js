@@ -75,3 +75,32 @@ test('failover: a failing custom provider hands over to the next; all failing th
   const dead = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: json }), google: null, fetchImpl: async () => res(500, 'x') });
   await assert.rejects(dead.chat([], { tier: 'smart' }), (e) => e.failover === true);
 });
+
+test('openai adapter: content as a list of parts is joined; parts that are not text and null content are empty', async () => {
+  const replies = [
+    { choices: [{ message: { content: [{ type: 'text', text: 'Hel' }, { type: 'image_url', image_url: {} }, { type: 'text', text: 'lo' }] } }] },
+    { choices: [{ message: { content: null } }] },
+    { choices: [{ message: { content: [{ type: 'image_url' }] } }] },
+  ];
+  let n = 0;
+  const fetchImpl = async () => res(200, replies[n++]);
+  const json = JSON.stringify([{ ...MISTRAL, fast: ['a', 'b', 'c'] }]);
+  const reg = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: json }), google: null, fetchImpl });
+  assert.deepEqual(await reg.chat([{ role: 'user', content: 'hi' }]), { text: 'Hello', model: 'a', provider: 'mistral' });
+  await assert.rejects(reg.chat([{ role: 'user', content: 'hi' }]), (e) => e.failover === true && /empty reply/.test(e.message));
+});
+
+test('auto model list stamped ahead of a clock that was set back is fetched again', async () => {
+  let t = 10_000_000;
+  let lists = 0;
+  const fetchImpl = async (url) => {
+    if (url.endsWith('/models')) { lists++; return res(200, { data: [{ id: `chat-${lists}` }] }); }
+    return res(200, { choices: [{ message: { content: 'ok' } }] });
+  };
+  const r = createAiRegistry({ env: env({ AI_PROVIDERS_JSON: JSON.stringify([{ ...MISTRAL, smart: 'auto' }]) }), google: null, fetchImpl, now: () => t });
+  assert.equal((await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' })).model, 'chat-1');
+  await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' });
+  assert.equal(lists, 1); // cached
+  t -= 2 * 3600e3; // clock set back two hours
+  assert.equal((await r.chat([{ role: 'user', content: 'hi' }], { tier: 'smart' })).model, 'chat-2');
+});

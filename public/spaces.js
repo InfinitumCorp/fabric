@@ -191,6 +191,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- one space ----------
   async function openSpace(sid) {
     openSid = sid;
+    posts = []; // the last space's posts are not this one's (posts pushed while loading collect here)
     const opened = cur();
     setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
@@ -198,8 +199,16 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     view.classList.add('sp-open');
     renderList(); renderHead();
     $('sp-posts').replaceChildren(el('li', 'muted small sp-loading', 'Loading…'));
-    try { posts = (await request({ type: 'space_posts', sid })).posts; } catch (e) { toast(e.message); return; }
-    await decryptAll(posts);
+    // another space opened (or this one closed) while these loaded: drop them, or the other one's
+    // feed would show this one's posts under its own name
+    let got;
+    try { got = (await request({ type: 'space_posts', sid })).posts; } catch (e) { if (openSid === sid) toast(e.message); return; }
+    if (openSid !== sid) return;
+    if (!Array.isArray(got)) got = [];
+    await decryptAll(got);
+    if (openSid !== sid) return;
+    // keep posts that were pushed while the list loaded and are not in it
+    posts = [...got, ...posts.filter((p) => p.sid === sid && !got.some((g) => g.seq === p.seq))];
     renderPosts();
     markViewed();
     loadChannelAd();
@@ -469,8 +478,12 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const s = cur();
     channelAd = null;
     if (!s || s.visibility !== 'public' || !plan?.plan?.ads) return;
-    try { channelAd = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { channelAd = null; }
-    if (channelAd && cur()?.id === s.id) renderPosts();
+    let ad = null;
+    try { ad = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { ad = null; }
+    // another space opened meanwhile: this ad is not for it (it may be a private group, which shows none)
+    if (cur()?.id !== s.id) return;
+    channelAd = ad || null;
+    if (channelAd) renderPosts();
   }
 
   async function markViewed() {
@@ -744,7 +757,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- sponsored slot in Status/Updates (free plan only) ----------
   async function loadStatusAd() {
     if (!plan?.plan?.ads || statusAdHidden) { statusAd = null; return; }
-    if (Date.now() - statusAdAt < 30 * 60_000) return;
+    const adAge = Date.now() - statusAdAt; // negative after the clock is set back: refetch then too
+    if (adAge >= 0 && adAge < 30 * 60_000) return;
     statusAdAt = Date.now();
     try { statusAd = (await request({ type: 'ads_fetch', placement: 'status' })).ad; } catch { statusAd = null; }
     const ul = $('contacts'); if (ul) renderStatusAd(ul);

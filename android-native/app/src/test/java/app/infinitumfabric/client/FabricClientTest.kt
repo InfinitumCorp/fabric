@@ -146,6 +146,13 @@ class FabricClientTest {
         assertTrue(out.contains("Bearer [token]"))
     }
 
+    @Test
+    fun redactsQueryAndJsonSecrets() {
+        val out = redact("access_token=at_LEAK1 otp=LEAK2 {\"refresh_token\":\"rt_LEAK3\",\"pin\":918273,\"user\":\"ok\"}")
+        for (leak in listOf("at_LEAK1", "LEAK2", "rt_LEAK3", "918273")) assertFalse(out, out.contains(leak))
+        assertTrue(out, out.contains("\"user\":\"ok\""))
+    }
+
     private val loopback = BaseUrlPolicy { raw ->
         val uri = URI(raw.trim().trimEnd('/'))
         check(uri.scheme == "http")

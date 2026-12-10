@@ -349,6 +349,16 @@ test('open-model AI tasks: no key, short history per chat, daily cap, help says 
   assert.doesNotMatch(help, /Anthropic/);
 });
 
+test('open-model AI tasks: a task refused because the model is not ready does not count against the day', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-noload-'));
+  const dir = path.join(tmp, 'not-a-dir');
+  fs.writeFileSync(dir, ''); // the model folder can't be made: loading fails at once
+  try {
+    const ai = createLocalAi({ dir, source: 'http://127.0.0.1:9', dailyPerUser: 2, log: () => {} });
+    for (let i = 0; i < 4; i++) await assert.rejects(ai.ask('@amy.veil', 'hi'), (e) => /still downloading/.test(e.userMessage), `try ${i + 1}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('open-model files: missing ones are fetched, a cut-off download resumes with a Range request', async (t) => {
   const body = Buffer.from('x'.repeat(10_000));
   const ranges = [];
@@ -441,4 +451,16 @@ test('AI chats idle past the limit and quota counters from earlier days are drop
   assert.ok(chats.has('x'), 'at most one sweep a minute');
   t += 60_000; sweep();
   assert.ok(!chats.has('x'));
+});
+
+test('AI chat sweep keeps running after the clock is set back, and drops chats stamped far ahead', () => {
+  let t = Date.UTC(2026, 11, 10, 12);
+  const chats = new Map([['ahead', { at: t + 2 * 3600_000 }], ['fresh', { at: t - 60_000 }]]);
+  const sweep = idleSweeper(chats, new Map(), () => t, 3600_000);
+  sweep();
+  assert.deepEqual([...chats.keys()], ['fresh']);
+  t -= 3 * 3600_000; // clock stepped back 3 h
+  chats.set('old', { at: t - 2 * 3600_000 });
+  sweep();
+  assert.ok(!chats.has('old'), 'a clock set back does not hold off the sweep');
 });

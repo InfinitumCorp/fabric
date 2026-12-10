@@ -25,6 +25,10 @@ test('slow mode lets staff through and holds members', () => {
   assert.equal(slowAllows(0, 10_000, 30, false), false);
   assert.equal(slowAllows(0, 30_000, 30, false), true);
   assert.equal(slowAllows(0, 1, 30, true), true);
+  // clock set back an hour after the last post: not blocked for that hour
+  assert.equal(slowAllows(3_600_000, 0, 30, false), true);
+  // set back by less than the wait: still waits
+  assert.equal(slowAllows(10_000, 0, 30, false), false);
   assert.equal(cleanSlow(30), 30);
   assert.equal(cleanSlow(99999), null);
 });
@@ -89,6 +93,13 @@ test('link previews: addresses that reach the relay itself or private networks o
     assert.equal(isPublicAddress(ip), false, ip);
   }
   for (const ip of ['2606:4700:4700::1111', '64:ff9b::808:808', '::ffff:8.8.8.8']) assert.equal(isPublicAddress(ip), true, ip);
+});
+
+test('link previews: reserved IPv4 blocks refused by their real extent, public neighbours allowed', () => {
+  for (const ip of ['198.18.0.1', '198.19.255.254', '198.51.100.7', '192.0.0.8', '192.0.2.1', '203.0.113.9', '100.64.0.1', '240.0.0.1']) {
+    assert.equal(isPublicAddress(ip), false, ip);
+  }
+  for (const ip of ['198.20.0.1', '198.51.99.1', '198.100.1.1', '192.0.1.1', '100.128.0.1']) assert.equal(isPublicAddress(ip), true, ip);
 });
 
 test('cleanSlow and locOf: null, empty and arrays are invalid, not zero', () => {

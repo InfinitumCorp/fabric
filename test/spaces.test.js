@@ -67,6 +67,7 @@ test('shared rules: addresses, roles, post bodies', () => {
   assert.ok(can('admin', 'post', 'channel'));
   assert.ok(!can('admin', 'promote', 'channel'), 'only the owner makes admins');
   assert.deepEqual(postBody({ text: ' hi ' }, 'public', 1e6), { text: 'hi' });
+  assert.deepEqual(postBody({ text: 'line one\r\nline two\n\n\tthree\u0007\u202e' }, 'public', 1e6), { text: 'line one\nline two\n\n\tthree' }, 'line breaks kept, other controls dropped');
   assert.equal(postBody({ text: 'plain' }, 'private', 1e6), null, 'private spaces only take ciphertext');
   assert.ok(postBody(box(), 'private', 1e6));
   assert.equal(postBody(box(0, 3000), 'private', 1000), null, 'over the plan size');
@@ -372,6 +373,8 @@ test('join requests: the plan cap holds, channel subscribers stay private, bans 
   db.prepare('UPDATE spaces SET requests = 1 WHERE id = ?').run(ch.id);
   assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
   await o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil');
+  assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
+  await assert.rejects(o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil'), /timeout/, 'asking again pinged the owner again');
   const r = await o.ask({ type: 'space_request_decide', sid: ch.id, handle: '@sub2.veil', accept: true });
   assert.equal(r.accepted, true);
   await new Promise((res) => setTimeout(res, 150));

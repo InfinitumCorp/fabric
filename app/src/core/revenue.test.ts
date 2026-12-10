@@ -56,6 +56,32 @@ test("catalog lists FABRIC plans only, without a token", async () => {
   assert.equal(formatPrice({ priceCents: 850, interval: "year" }), "$8.50 / year");
 });
 
+test("catalog: plans the screen can't show (object name, no price, odd interval, repeat id) are left out", () => {
+  const ok = { id: "fabric_personal", product: "fabric", name: "Personal", channel: "self_serve", priceCents: 0, interval: "month" };
+  const plans = fabricPlans({
+    plans: [
+      ok,
+      { ...ok },
+      { ...ok, id: "a", name: { en: "x" } },
+      { ...ok, id: "b", priceCents: "800" },
+      { ...ok, id: "c", priceCents: Number.NaN },
+      { ...ok, id: "d", interval: "week" },
+      { ...ok, id: 5 },
+      null,
+      "fabric",
+    ],
+  });
+  assert.deepEqual(plans.map((p) => p.id), ["fabric_personal"]);
+});
+
+test("fabric plan: a malformed entitlement is cleaned, not rendered", async () => {
+  const rc = client({
+    "GET /v1/me/entitlements": { products: [null, { product: "fabric", plan: "fabric_personal", status: { x: 1 }, seats: "3", features: "all" }] },
+  }, []);
+  assert.deepEqual(await rc.fabricPlan(), { plan: "fabric_personal", status: "", seats: 1, features: [] });
+  await assert.rejects(client({ "GET /v1/me/entitlements": { products: [{ product: "fabric", plan: { id: 1 } }] } }, []).fabricPlan(), /no_fabric_entitlement/);
+});
+
 test("fabric plan, consent, earnings send the Cumulus ID token", async () => {
   const calls: Call[] = [];
   const rc = client(
@@ -168,4 +194,13 @@ test("a null entitlements body is a missing entitlement, not a crash", async () 
   const nullFetch = (async () => ({ ok: true, status: 200, json: async () => null })) as unknown as typeof fetch;
   const rc = createRevenueClient({ baseUrl: "https://rev.test", token: async () => "t1", paymentsEnabled: false, fetch: nullFetch });
   await assert.rejects(rc.fabricPlan(), /no_fabric_entitlement/);
+});
+
+test("earnings that aren't whole, non-negative cents are an error; withdraw counts are cleaned", async () => {
+  for (const bad of [{ availableCents: "70", pendingCents: 0 }, { availableCents: 1.5, pendingCents: 0 }, { availableCents: -1, pendingCents: 0 }, { availableCents: 0 }, [1, 2]]) {
+    await assert.rejects(client({ "GET /v1/earnings": bad }, []).earnings(), /bad_earnings/, JSON.stringify(bad));
+  }
+  const rc = client({ "GET /v1/earnings": { availableCents: 7000, pendingCents: 5, extra: "x" }, "DELETE /v1/consents/fabric?purpose=data_licensing": { withdrawn: "2", delisted: 3 } }, []);
+  assert.deepEqual(await rc.earnings(), { availableCents: 7000, pendingCents: 5 });
+  assert.deepEqual(await rc.withdrawDataConsent(), { withdrawn: 0, delisted: 3 });
 });

@@ -570,7 +570,9 @@ export async function createRelay({
       if (url.pathname === '/api/ledger') {
         const head = store.ledgerHead();
         // a full check reads and hashes every row: once per head, and again at most once a minute
-        if (!ledgerCheck || ledgerCheck.hash !== head.hash || Date.now() - ledgerCheck.at > 60_000) {
+        // (a check stamped ahead of the clock, after the clock was set back, is redone, not kept)
+        const checkAge = ledgerCheck ? Date.now() - ledgerCheck.at : -1;
+        if (!ledgerCheck || ledgerCheck.hash !== head.hash || checkAge < 0 || checkAge > 60_000) {
           ledgerCheck = { hash: head.hash, at: Date.now(), valid: store.verifyLedger() };
         }
         const out = { valid: ledgerCheck.valid, length: head.seq + 1, head: head.hash };

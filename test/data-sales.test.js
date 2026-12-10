@@ -58,6 +58,7 @@ test('relay: daily releases, licensed buyers, ledger', async (t) => {
 
   // buyers
   assert.equal((await op({ id: 'acme', name: 'Acme', licence: 'DL-2026-001', purposes: ['nope'], expiresAt: now + 30 * DAY })).status, 400);
+  assert.equal((await op({ id: 'acme', name: 'Acme', licence: 'DL-2026-001', purposes: ['constructor'], expiresAt: now + 30 * DAY })).status, 400);
   const added = await (await op({ id: 'acme', name: 'Acme Research', licence: 'DL-2026-001', purposes: ['usage', 'research'], expiresAt: now + 30 * DAY })).json();
   assert.match(added.token, /^fdb_[A-Za-z0-9_-]{32}$/);
   const list = await (await op()).json();
@@ -85,6 +86,10 @@ test('relay: daily releases, licensed buyers, ledger', async (t) => {
   assert.equal((await buy({ purpose: 'usage', from: '2026-11-19', to: '2026-11-19' }, 'fdb_' + 'x'.repeat(32))).status, 401);
   assert.equal((await fetch(`${base}/api/data/aggregate?purpose=usage&from=2026-11-19&to=2026-11-19`)).status, 401);
   assert.equal((await buy({ purpose: 'usage', from: '2026-11-20', to: '2026-11-01' })).status, 400);
+  // not real days: would get past the 366-day cap (Date.parse is NaN)
+  assert.equal((await buy({ purpose: 'usage', from: '0000-00-00', to: '9999-99-99' })).status, 400);
+  assert.equal((await buy({ purpose: 'usage', from: '2026-02-30', to: '2026-03-01' })).status, 400);
+  assert.equal((await buy({ purpose: 'toString', from: '2026-11-19', to: '2026-11-19' })).status, 400);
 
   // every download and buyer change is in the ledger
   const kinds = s.ledgerRecent(20).map((e) => e.kind);

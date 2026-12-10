@@ -753,7 +753,7 @@ This repository holds two FABRIC client lines, kept side by side:
 | Folder | What it is | Build |
 |---|---|---|
 | `server/relay.js`, `public/`, `shared/` | The FabriC++ relay (PQXDH v3, sealed sends) and the web client every app below loads | `npm start`, `npm test` |
-| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, no Gradle. This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
+| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, built with Gradle (`android/shell`, so AdMob and the consent SDK can link). This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
 | `desktop/` | FabriC++ for Windows and macOS (Electron shell) | see `desktop/` |
 | `android-native/` | The native Kotlin Android client from the Matrix track (merged into `main` in #11), with Sign in with Cumulus://ID (#17) | `cd android-native && ./gradlew assembleDebug`; see `android-native/README.md` |
 | `app/` | The Expo (React Native) mobile app from the same track (#8) | see `app/` |

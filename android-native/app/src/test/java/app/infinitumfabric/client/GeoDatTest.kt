@@ -31,6 +31,18 @@ class GeoDatTest {
     }
 
     @Test
+    fun unknownInt64VarintFieldIsSkipped() {
+        val big = byteArrayOf(72, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1)
+        val cidr = lenField(1, byteArrayOf(1, 2, 3, 0)) + varintField(2, 24)
+        val geoip = lenField(1, byteArrayOf(0x55, 0x53)) + big + lenField(2, cidr)
+        val lists = GeoLists.decode(lenField(1, geoip), byteArrayOf())
+        assertEquals("US", lists.countryOf("1.2.3.4"))
+        assertThrows(IllegalArgumentException::class.java) {
+            GeoLists.decode(lenField(1, byteArrayOf(72, -1, -1)), byteArrayOf())
+        }
+    }
+
+    @Test
     fun syntheticFixturesMatchTheCoreLookups() {
         val lists = GeoLists.decode(fixture("synthetic-geoip.dat"), fixture("synthetic-geosite.dat"))
         assertEquals("US", lists.countryOf("1.2.3.4"))

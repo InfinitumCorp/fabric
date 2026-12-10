@@ -79,8 +79,11 @@ export function muteLabel(p, now = Date.now()) {
 export const MAX_SCHEDULED = 100;
 /** Split the schedule into what is due now and what waits, both oldest first. */
 export function dueScheduled(list, now = Date.now()) {
-  const sorted = [...(list || [])].sort((a, b) => a.at - b.at);
-  return { due: sorted.filter((s) => s.at <= now), later: sorted.filter((s) => s.at > now) };
+  // a time that isn't a number (a damaged or hand-edited record) waits, last: it was in neither list
+  // before, so it vanished the next time anything else came due. The list still offers Send now.
+  const at = (s) => (Number.isFinite(s?.at) ? s.at : Infinity);
+  const sorted = [...(list || [])].sort((a, b) => at(a) - at(b));
+  return { due: sorted.filter((s) => at(s) <= now), later: sorted.filter((s) => !(at(s) <= now)) };
 }
 export function validScheduleTime(at, now = Date.now()) {
   return Number.isFinite(at) && at > now + 30e3 && at < now + 366 * 864e5;
@@ -190,11 +193,12 @@ export function exportChat({ name, me, thread, format = 'html', media = false, n
   }
   const rows = list.map((m) => {
     if (m.from === '@system') return `<li class="sys">${esc(stamp(m.ts))} · ${esc(m.text)}</li>`;
+    const inline = Boolean(m.media?.data && m.media.type === 'image' && IMG_MIME.has(m.media.mime));
     const body = m.deleted ? '<em>deleted</em>' : [
       m.forwarded ? '<div class="note">Forwarded</div>' : '',
       m.reply ? `<blockquote>${esc(m.reply.from === me ? 'You' : m.reply.from)}: ${esc(m.reply.text)}</blockquote>` : '',
-      m.media?.data && m.media.type === 'image' && IMG_MIME.has(m.media.mime) ? `<img alt="photo" src="data:${m.media.mime};base64,${esc(m.media.data)}">` : '',
-      m.media && !(m.media.data && m.media.type === 'image') ? `<div class="note">[${esc(m.media.type === 'audio' ? 'voice message' : m.media.type === 'image' ? 'photo' : 'file')}: ${esc(m.media.name || '')}]</div>` : '',
+      inline ? `<img alt="photo" src="data:${m.media.mime};base64,${esc(m.media.data)}">` : '',
+      m.media && !inline ? `<div class="note">[${esc(m.media.type === 'audio' ? 'voice message' : m.media.type === 'image' ? 'photo' : 'file')}: ${esc(m.media.name || '')}]</div>` : '',
       m.text ? `<p>${esc(plainText(m.text))}</p>` : '',
     ].join('');
     return `<li class="${m.from === me ? 'me' : ''}"><div class="who">${esc(who(m, me))} · ${esc(stamp(m.ts))}${m.edited ? ' · edited' : ''}</div>${body}</li>`;
@@ -274,7 +278,9 @@ export const shortcutLabel = (keys, mac = false) => keys
 
 // ---------- auto-lock ----------
 export const AUTOLOCK_CHOICES = [0, 1, 5, 15, 60]; // minutes; 0 = off
-export const lockDue = (lastActive, minutes, now = Date.now()) => minutes > 0 && now - lastActive >= minutes * 60e3;
+// A clock set back by more than a minute since the last activity locks too: otherwise the app
+// would stay open for as long as the clock was moved back, on top of the chosen idle time.
+export const lockDue = (lastActive, minutes, now = Date.now()) => minutes > 0 && (now - lastActive >= minutes * 60e3 || lastActive - now > 60e3);
 
 // ---------- multiple accounts ----------
 export const PROFILE_RE = /^[a-z0-9-]{1,24}$/;

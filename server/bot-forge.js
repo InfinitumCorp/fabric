@@ -12,6 +12,8 @@ import { callbackOf, parseCommand, FORGE_HANDLE } from '../shared/bots.js';
 import { Buckets } from './limits.js';
 
 const STEP_TTL_MS = 15 * 60_000;
+// age in [0, ttl); a sweep stamped ahead of the clock (clock stepped back) must not stop sweeping
+const within = (age, ttl) => age >= 0 && age < ttl;
 
 export function createForge({ hub, state, save, log = console.log, now = Date.now }) {
   const steps = new Map(); // owner -> { step, data, at }
@@ -87,7 +89,7 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
   async function onText(from, text) {
     let cmd = parseCommand(text);
     const s = steps.get(from);
-    let active = s && now() - s.at < STEP_TTL_MS ? s : null;
+    let active = s && within(now() - s.at, STEP_TTL_MS) ? s : null;
     // A command list ("/start - Say hello") or a description is data, and so is the /empty the
     // prompt offers; only /cancel leaves those steps.
     const takesText = active && (active.step === 'commands' || active.step === 'about');
@@ -183,10 +185,10 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
   // Forge has no timer of its own: stale steps and refilled buckets are dropped as messages come in
   let swept = now();
   function sweep() {
-    if (now() - swept < 60_000) return;
+    if (within(now() - swept, 60_000)) return;
     swept = now();
     limit.sweep();
-    for (const [k, s] of steps) if (now() - s.at >= STEP_TTL_MS) steps.delete(k);
+    for (const [k, s] of steps) if (!within(now() - s.at, STEP_TTL_MS)) steps.delete(k);
   }
 
   async function onMessage({ from, payload }) {

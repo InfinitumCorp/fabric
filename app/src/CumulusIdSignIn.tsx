@@ -15,7 +15,11 @@ import {
   authorizeUrl,
   base64url,
   cidEndpoints,
+  cidHosts,
   cidIssuer,
+  fetchJsonAnyHost,
+  mirrorFirst,
+  onHost,
   isLive,
   parseReturn,
   sessionFrom,
@@ -33,6 +37,21 @@ const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
 WebBrowser.maybeCompleteAuthSession();
 
 const bytesToBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+/** Hosts for the sign-in: the Russia mirror first where the main host is throttled (as on the web). */
+function signInHosts(): string[] {
+  let zone = "";
+  let langs: string[] = [];
+  try {
+    const o = Intl.DateTimeFormat().resolvedOptions();
+    zone = o.timeZone || "";
+    langs = [o.locale || ""];
+  } catch {
+    // no Intl: main host first
+  }
+  const hosts = cidHosts(ISSUER, mirrorFirst(zone, langs));
+  return hosts.length ? hosts : [new URL(ISSUER).origin];
+}
 
 async function loadSession(): Promise<CidSession | null> {
   try {
@@ -55,23 +74,26 @@ async function runSignIn(create: boolean): Promise<CidSession | null> {
     await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 }),
   );
   const pending = { verifier, state, nonce, issuer: ISSUER };
-  const url = authorizeUrl(pending, challenge, create);
+  // the sign-in page opens on the first host; the token and key requests then try every host,
+  // that one first, so a stalled main host (Russia, Belarus) doesn't leave sign-in hanging
+  const hosts = signInHosts();
+  const url = onHost(authorizeUrl(pending, challenge, create), hosts[0]);
   const result = await WebBrowser.openAuthSessionAsync(url, CID_APP_RETURN);
   if (result.type !== "success") return null;
   const back = parseReturn(result.url);
   if (!back || back.error) throw new Error("Cumulus ID sign-in was not completed.");
   if (back.state !== state || !back.code) throw new Error("That sign-in did not match. Please try again.");
   const endpoints = cidEndpoints(ISSUER);
-  const res = await fetch(endpoints.token, {
+  const res = await fetchJsonAnyHost(fetch, endpoints.token, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: tokenRequestBody(pending, back.code),
-  });
-  const token = tokenResponse(res.status, await res.json().catch(() => ({})));
-  const jwks = await fetch(endpoints.jwks, { headers: { Accept: "application/json" } })
-    .then((r) => r.json())
+  }, hosts);
+  const token = tokenResponse(res.status, res.body);
+  const jwks = await fetchJsonAnyHost(fetch, endpoints.jwks, { headers: { Accept: "application/json" } }, [res.host, ...hosts.filter((h) => h !== res.host)])
+    .then((r) => r.body)
     .catch(() => ({}));
-  const keys = Array.isArray((jwks as { keys?: unknown }).keys) ? (jwks as { keys: [] }).keys : [];
+  const keys = Array.isArray((jwks as { keys?: unknown })?.keys) ? (jwks as { keys: [] }).keys : [];
   const claims = await verifyIdToken(token.idToken, { issuer: ISSUER, nonce, keys, verify: verifyEs256 });
   const session = sessionFrom(token, claims);
   await SecureStore.setItemAsync(KEY, JSON.stringify(session));

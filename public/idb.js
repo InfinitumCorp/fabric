@@ -3,13 +3,26 @@
 
 export function idbBackend(name) {
   let dbp = null;
-  const open = () => new Promise((resolve, reject) => {
+  const open = (gone) => new Promise((resolve, reject) => {
     const r = indexedDB.open(name, 1);
     r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => resolve(r.result);
+    r.onsuccess = () => {
+      const d = r.result;
+      d.onclose = gone;
+      d.onversionchange = () => { d.close(); gone(); };
+      resolve(d);
+    };
     r.onerror = () => reject(r.error);
   });
-  const db = () => (dbp ??= open());
+  // A failed open, or a connection the browser closed (storage pressure, Safari's "connection
+  // lost"), is not kept: the next call opens a new one instead of failing until the page reloads.
+  const db = () => {
+    if (dbp) return dbp;
+    const mine = open(() => { if (dbp === mine) dbp = null; })
+      .catch((e) => { if (dbp === mine) dbp = null; throw e; });
+    dbp = mine;
+    return mine;
+  };
 
   return {
     async get(key) {

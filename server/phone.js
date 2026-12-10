@@ -154,7 +154,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     if (!burnerCfg.enabled || !burnerCfg.lowWater) return null;
     const st = poolState(now);
     if (!st.low) { poolAlertAt = 0; return null; }
-    if (poolAlertAt && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
+    // (an alert stamped ahead of a clock that was set back does not hold the next one off)
+    if (poolAlertAt && now - poolAlertAt >= 0 && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
     poolAlertAt = now;
     log(`[phone] burner pool low: ${st.free} free of ${st.total} (mark ${st.lowWater}); buy numbers and add them with POST /api/phone/pool`);
     const alert = { event: 'burner_pool_low', free: st.free, total: st.total, lent: st.lent, lowWater: st.lowWater, at: now };
@@ -331,7 +332,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const handle = owner?.handle;
         if (!handle || p.DialCallStatus === 'completed' || p.DialCallStatus === 'answered') return twiml('<Hangup/>');
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';
-        await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
+        // same cap as the ringing row: a flood of unanswered calls must not grow the history either
+        // (voicemail still answers; only the history row is skipped)
+        if (!buckets.inbound.take(handle)) await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
         // the peer rides on our own callback so the voicemail can name the caller without the relay
         // reading an older row back (that row is sealed)
         const cb = { n: url.searchParams.get('n'), ...(from !== 'unknown' ? { peer: from } : {}) };

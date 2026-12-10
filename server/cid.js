@@ -106,7 +106,7 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     u.protocol = o.protocol; u.host = o.host;
     return u.toString();
   };
-  // A request that never got an answer (timeout, reset): worth trying again on another host.
+  // A request that never got an answer from CID (timeout, reset, a block page): worth trying again on another host.
   const unreachable = (e) => e?.unreachable === true;
   checkUrl(redirectUri, 'the CID redirect address');
   let config = null;
@@ -120,9 +120,14 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     } catch (e) {
       throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
     }
-    const text = await r.text();
+    let text;
+    try { text = await r.text(); } catch (e) { // the connection dropped mid-answer
+      throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
+    }
     let body;
-    try { body = JSON.parse(text); } catch { throw new Error(`CID answered ${r.status} without JSON`); }
+    // not JSON: a block page or a proxy's challenge page stood in for CID (seen on throttled
+    // networks), so CID itself never got the request; another host is worth a try
+    try { body = JSON.parse(text); } catch { throw Object.assign(new Error(`CID answered ${r.status} without JSON`), { unreachable: true }); }
     if (!r.ok) throw new Error(`CID: ${body.error_description || body.error || r.status}`);
     return body;
   }
@@ -166,7 +171,10 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
   async function keyFor(kid) {
     const find = () => jwks.keys.find((k) => (kid ? k.kid === kid : true));
     if (find()) return find();
-    if (now() - jwks.at < 60_000) return null;
+    // (a key set fetched "in the future", before the clock was set back, is refetched: waiting for the
+    // clock to pass it would refuse every sign-in with a rotated key for as long as the clock was off)
+    const age = now() - jwks.at;
+    if (age >= 0 && age < 60_000) return null;
     const { jwks_uri: uri } = await discover();
     const set = await getJsonAnyHost(uri);
     jwks = { at: now(), keys: Array.isArray(set.keys) ? set.keys : [] };

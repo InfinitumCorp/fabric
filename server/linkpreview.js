@@ -24,8 +24,9 @@ function ipv4Private(ip) {
   if (a === 172 && b >= 16 && b <= 31) return true;
   if (a === 192 && b === 168) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
-  if (a === 192 && b === 0 && p[2] === 2) return true;
-  if (a === 198 && (b === 18 || b === 51 || b === 100)) return true;
+  if (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2)) return true; // IETF protocol assignments, TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return true;                 // benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && p[2] === 100) return true;               // TEST-NET-2
   if (a === 203 && b === 0 && p[2] === 113) return true;
   if (a >= 224) return true;
   return false;

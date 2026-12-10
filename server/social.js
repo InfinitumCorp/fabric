@@ -21,14 +21,17 @@ CREATE TABLE IF NOT EXISTS presence (handle TEXT PRIMARY KEY, visibility TEXT NO
     const row = reportOf({ handle: msg.handle, category: msg.category, note: msg.note });
     if (!row) throw Object.assign(new Error('Say who and pick spam, abuse or other.'), { status: 400 });
     if (row.handle === me) throw Object.assign(new Error('You can’t report yourself.'), { status: 400 });
-    const since = now() - DAY_MS;
-    if (q('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND at > ?').get(me, since).n >= REPORTS_PER_DAY) {
+    const t = now();
+    const since = t - DAY_MS;
+    // "today" is the last 24 hours up to now: reports stamped ahead (the clock was set back since)
+    // would otherwise hold this account at the cap for as long as the clock was off
+    if (q('SELECT COUNT(*) AS n FROM reports WHERE reporter = ? AND at > ? AND at <= ?').get(me, since, t).n >= REPORTS_PER_DAY) {
       throw Object.assign(new Error('You’ve sent a lot of reports today. Try again tomorrow.'), { status: 429 });
     }
-    const again = q('SELECT id FROM reports WHERE reporter = ? AND target = ? AND category = ? AND at > ?').get(me, row.handle, row.category, since);
+    const again = q('SELECT id FROM reports WHERE reporter = ? AND target = ? AND category = ? AND at > ? AND at <= ?').get(me, row.handle, row.category, since, t);
     if (again) return { id: again.id }; // already reported today: one row is enough
     const id = randomBytes(12).toString('base64url');
-    q('INSERT INTO reports (id, at, reporter, target, category, note) VALUES (?, ?, ?, ?, ?, ?)').run(id, now(), me, row.handle, row.category, row.note);
+    q('INSERT INTO reports (id, at, reporter, target, category, note) VALUES (?, ?, ?, ?, ?, ?)').run(id, t, me, row.handle, row.category, row.note);
     return { id };
   }
 

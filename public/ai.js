@@ -58,7 +58,14 @@ function createOpenModels() {
         waiting.delete(data.id);
         if (data.error) w.reject(new Error(data.error)); else w.resolve(data);
       };
-      worker.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error(e.message || 'model worker failed')); waiting.clear(); worker = null; };
+      // an uncaught error doesn't stop a worker: end it, or it keeps its loaded model in memory
+      // next to the fresh worker the next call starts
+      worker.onerror = (e) => {
+        for (const w of waiting.values()) w.reject(new Error(e.message || 'model worker failed'));
+        waiting.clear();
+        try { worker?.terminate(); } catch { /* already gone */ }
+        worker = null;
+      };
     }
     const id = ++seq;
     return new Promise((resolve, reject) => {

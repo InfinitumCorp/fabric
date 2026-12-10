@@ -304,8 +304,20 @@ private fun readVarint(buf: ByteArray, offset: Int, end: Int): Varint {
     badGeo()
 }
 
+// An unknown varint field may be a full 64-bit value (up to 10 bytes, e.g. a negative int64);
+// it is skipped without decoding so it does not reject the whole list.
+private fun skipVarint(buf: ByteArray, offset: Int, end: Int): Int {
+    var pos = offset
+    while (pos < end && pos - offset < 10) {
+        val b = buf[pos].toInt() and 0xff
+        pos++
+        if (b and 0x80 == 0) return pos
+    }
+    badGeo()
+}
+
 private fun skipValue(buf: ByteArray, offset: Int, end: Int, wire: Int): Int {
-    if (wire == 0) return readVarint(buf, offset, end).next
+    if (wire == 0) return skipVarint(buf, offset, end)
     if (wire == 1) {
         if (offset + 8 > end) badGeo()
         return offset + 8

@@ -416,7 +416,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
    * picture unencrypted, so the renegotiated download connection never carries my media.)
    */
   async function publishSfu(c, S) {
-    const pc = S.up = new RTCPeerConnection(await sfuPcConfig(c));
+    const pc = new RTCPeerConnection(await sfuPcConfig(c));
+    // left (or rejoined) while the ICE servers were fetched: leaveSfu has already run, so this
+    // connection would never be closed
+    if (c.sfu !== S) { pc.close(); return; }
+    S.up = pc;
     pc.onconnectionstatechange = () => {
       if (c.sfu === S && S.up === pc && pc.connectionState === 'failed') rejoinSfu(c);
     };
@@ -457,7 +461,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     if (!S || m.room !== S.room) return;
     S.chain = (S.chain || Promise.resolve()).then(async () => {
       if (c.sfu !== S) return;
-      S.pc ??= await newSfuPc(c, S);
+      if (!S.pc) {
+        const fresh = await newSfuPc(c, S);
+        if (c.sfu !== S) { fresh.close(); return; } // left meanwhile: nothing would close it
+        S.pc = fresh;
+      }
       const pc = S.pc;
       await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
       for (const t of pc.getTransceivers()) {
@@ -605,10 +613,17 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
   }
 
   async function setupLocal(c, video) {
-    c.mic = await getMic();
-    c.cleanup.push(() => c.mic?.stop());
-    if (video) c.cam = await getCam();
-    c.cleanup.push(() => c.cam?.stop(), () => c.screen?.stop());
+    c.cleanup.push(() => c.mic?.stop(), () => c.cam?.stop(), () => c.screen?.stop());
+    // a call hung up while the permission prompt was open has already run its cleanup: what the
+    // prompt hands over afterwards is stopped here (the mic stayed on after hanging up)
+    const mic = await getMic();
+    if (call !== c) return mic.stop();
+    c.mic = mic;
+    if (video) {
+      const cam = await getCam();
+      if (call !== c) return cam.stop();
+      c.cam = cam;
+    }
     if (mode) {
       c.worker = newWorker(c);
       newKey(c);
@@ -786,7 +801,9 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     try {
       takeKey(c, L, m);
       const sdp = await makeAnswer(c, L, m.sdp);
-      if (call !== c || c.links.get(from) !== L) return;
+      // the call ended or a newer offer replaced this link meanwhile: its connection was made after
+      // the cleanup ran, so close it here (each link has its own tag: the newer one is untouched)
+      if (call !== c || c.links.get(from) !== L) { closeLink(c, L); return; }
       await send(from, { kind: 'call', op: 'accept', id: c.id, sdp, ...keyFields(c) });
       greet(c, from);
     } catch (e) {

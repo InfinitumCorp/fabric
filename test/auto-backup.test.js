@@ -18,3 +18,11 @@ test('auto backup to Cumulus: when it runs', () => {
   assert.equal(autoBackupState({ ...ok, auto: failed }), 'recent');
   assert.equal(autoBackupState({ ...ok, auto: { ...failed, tried: now - AUTO_BACKUP_RETRY_MS } }), 'due');
 });
+
+test('auto backup: a last-save time in the future or not a number does not stop it for good', () => {
+  const now = 10 * AUTO_BACKUP_EVERY_MS;
+  const base = { primary: true, linked: true, passphrase: false, online: true, now };
+  assert.equal(autoBackupState({ ...base, auto: { key: 'K', at: now + 365 * AUTO_BACKUP_EVERY_MS } }), 'due');
+  assert.equal(autoBackupState({ ...base, auto: { key: 'K', at: 'soon' } }), 'due');
+  assert.equal(autoBackupState({ ...base, auto: { key: 'K', at: now - 1000, tried: now + 5000, error: 'x' } }), 'due');
+});

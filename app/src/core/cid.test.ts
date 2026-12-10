@@ -12,6 +12,10 @@ import {
   tokenRequestBody,
   tokenResponse,
   verifyIdToken,
+  cidHosts,
+  fetchJsonAnyHost,
+  mirrorFirst,
+  onHost,
   type Es256Verify,
   type Jwk,
 } from "./cid.ts";
@@ -109,4 +113,45 @@ test("a token whose header or claims are not JSON objects is refused with the us
   for (const [h, c] of [[null, {}], [{ alg: "ES256" }, null], [[1], {}], [{ alg: "ES256" }, "x"]]) {
     await assert.rejects(verifyIdToken(`${b64u(JSON.stringify(h))}.${b64u(JSON.stringify(c))}.AAAA`, opts), /couldn't be verified/);
   }
+});
+
+test("mirror: hosts for the main issuer, mirror first in Russia/Belarus by zone or language", () => {
+  assert.deepEqual(cidHosts(ISSUER), ["https://id.cumuluscloud.app", "https://ru.id.cumuluscloud.app"]);
+  assert.deepEqual(cidHosts(ISSUER, true), ["https://ru.id.cumuluscloud.app", "https://id.cumuluscloud.app"]);
+  assert.deepEqual(cidHosts("https://other.example/realms/x", true), ["https://other.example"]);
+  assert.deepEqual(cidHosts("not a url"), []);
+  assert.equal(mirrorFirst("Europe/Moscow", ["en-US"]), true);
+  assert.equal(mirrorFirst("Europe/Berlin", ["be-BY"]), true);
+  assert.equal(mirrorFirst("Europe/Berlin", ["en-GB", "de"]), false);
+  assert.equal(mirrorFirst("", []), false);
+  assert.equal(onHost(`${ISSUER}/protocol/openid-connect/token?a=1`, "https://ru.id.cumuluscloud.app"), "https://ru.id.cumuluscloud.app/realms/cumulus/protocol/openid-connect/token?a=1");
+});
+
+test("mirror: a stalled host, a dropped connection or a block page moves the request to the next host", async () => {
+  const seen: string[] = [];
+  const hosts = cidHosts(ISSUER);
+  const make = (main: "stall" | "drop" | "block" | "ok") => (async (url: string, init: RequestInit) => {
+    const u = new URL(url);
+    seen.push(u.origin);
+    if (u.origin === "https://id.cumuluscloud.app") {
+      if (main === "drop") throw new TypeError("network request failed");
+      if (main === "block") return new Response("<html>blocked</html>", { status: 200 });
+      if (main === "stall") return new Promise<Response>((_r, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+    }
+    return new Response(JSON.stringify({ from: u.origin, path: u.pathname }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const url = `${ISSUER}/protocol/openid-connect/certs`;
+  for (const mode of ["drop", "block", "stall"] as const) {
+    const r = await fetchJsonAnyHost(make(mode), url, {}, hosts, 50);
+    assert.equal(r.host, "https://ru.id.cumuluscloud.app", mode);
+    assert.deepEqual(r.body, { from: "https://ru.id.cumuluscloud.app", path: "/realms/cumulus/protocol/openid-connect/certs" });
+  }
+  const ok = await fetchJsonAnyHost(make("ok"), url, {}, hosts, 50);
+  assert.equal(ok.host, "https://id.cumuluscloud.app");
+  // a JSON error is CID answering: it is returned, not retried elsewhere
+  const err = await fetchJsonAnyHost((async () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400 })) as unknown as typeof fetch, url, {}, hosts, 50);
+  assert.equal(err.status, 400);
+  assert.equal(err.host, "https://id.cumuluscloud.app");
+  await assert.rejects(fetchJsonAnyHost((async () => { throw new TypeError("offline"); }) as unknown as typeof fetch, url, {}, hosts, 50), /can't be reached/);
+  assert.ok(seen.length > 0);
 });

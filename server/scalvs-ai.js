@@ -29,10 +29,12 @@ export function idleSweeper(chats, used, now, idleMs) {
   let last = 0;
   return () => {
     const t = now();
-    if (t - last < 60_000) return;
+    // a clock set back (t < last) must not hold the sweep off until it catches up again
+    if (t - last < 60_000 && t >= last) return;
     last = t;
     const day = new Date(t).toISOString().slice(0, 10);
-    for (const [h, c] of chats) if (t - c.at > idleMs) chats.delete(h);
+    // a chat stamped ahead of the clock by more than the idle limit is dropped too
+    for (const [h, c] of chats) if (Math.abs(t - c.at) > idleMs) chats.delete(h);
     for (const [h, u] of used) if (u.day !== day) used.delete(h);
   };
 }

@@ -30,7 +30,9 @@ export function firmState(data: unknown): FirmState {
   const clean: Record<string, string> = {};
   if (balances && typeof balances === "object") {
     for (const [asset, amount] of Object.entries(balances as Record<string, unknown>)) {
-      if (/^[A-Z0-9]{2,10}$/.test(asset)) clean[asset] = String(amount);
+      // an amount is a string or a finite number; an object or array would show as "[object Object]"
+      const ok = typeof amount === "string" || (typeof amount === "number" && Number.isFinite(amount));
+      if (ok && /^[A-Z0-9]{2,10}$/.test(asset)) clean[asset] = String(amount);
     }
   }
   return { kind: "wallet", wallet: { address, balances: clean } };

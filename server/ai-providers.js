@@ -74,6 +74,10 @@ export function loadEntries(env = process.env, read = (f) => readFileSync(f, 'ut
   return { entries, warnings };
 }
 
+// OpenAI-compatible servers answer content as a string, as a list of parts ([{ type: 'text', text }]),
+// or as null (a tool call); only text counts, so a list is never shown as "[object Object]".
+const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => (typeof b === 'string' ? b : b?.type === 'text' && typeof b.text === 'string' ? b.text : '')).join('') : '');
+
 const sysSplit = (messages) => ({
   system: messages.filter((m) => m.role === 'system').map((m) => String(m.content)).join('\n') || undefined,
   turns: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content ?? '') })),
@@ -92,7 +96,8 @@ export function createHttpProvider(entry, { fetchImpl = globalThis.fetch, now = 
   const cool = (m, ms) => cooled.set(m, now() + ms);
 
   async function discover() {
-    if (found && now() - found.at < LIST_TTL_MS) return found.ids;
+    // (a list stamped ahead of the clock, before it was set back, counts as stale)
+    if (found && now() - found.at >= 0 && now() - found.at < LIST_TTL_MS) return found.ids;
     let ids = [];
     try {
       const res = await fetchImpl(`${entry.baseUrl}/models`, { headers: headers(), signal: AbortSignal.timeout(timeoutMs) });
@@ -119,7 +124,7 @@ export function createHttpProvider(entry, { fetchImpl = globalThis.fetch, now = 
       } catch (e) { cool(model, COOLDOWN_MS); last = e; continue; }
       if (res.ok) {
         const j = await res.json().catch(() => null);
-        const out = anth ? (j?.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('') : j?.choices?.[0]?.message?.content;
+        const out = textOf(anth ? j?.content : j?.choices?.[0]?.message?.content);
         const clean = stripThought(out).trim();
         if (clean) return { text: clean, model };
         last = new Error('empty reply'); cool(model, COOLDOWN_MS); continue;

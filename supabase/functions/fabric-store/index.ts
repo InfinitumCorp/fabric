@@ -32,7 +32,8 @@ async function authorized(key: string | null) {
   if (!key || key.length < 32) return false;
   const hash = await sha256Hex(key);
   const seen = validKeys.get(hash);
-  if (seen && Date.now() - seen < 60_000) return true;
+  // a stamp ahead of the clock (set back since) is rechecked, so a revoked key isn't kept for that long
+  if (seen && Date.now() - seen >= 0 && Date.now() - seen < 60_000) return true;
   // fabric.* is not exposed over REST, so read it over the function's own database connection
   const rows = await sql`select 1 from fabric.gateway_keys where key_hash = ${hash}`;
   if (rows.length) validKeys.set(hash, Date.now());

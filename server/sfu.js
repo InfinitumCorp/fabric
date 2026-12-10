@@ -53,6 +53,8 @@ const ADDR_RE = /^@[a-z0-9_]{2,24}\.veil#[A-Za-z0-9_-]{8,64}$/;
 // no prototype: 'constructor' or 'toString' from an SDP or a peer node is not a layer
 const RID_CODE = Object.assign(Object.create(null), { '': 0, l: 1, m: 2, h: 3 });
 const CODE_RID = ['', 'l', 'm', 'h'];
+// a layer id from a peer node: only these strings ([] in RID_CODE is true: [] becomes '')
+const isRid = (r) => typeof r === 'string' && r in RID_CODE;
 
 function gathered(pc) {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
@@ -139,7 +141,9 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
 
   function available(src, now = Date.now()) {
     const out = [];
-    for (const [rid, l] of src.layers) if (now - l.at < LAYER_IDLE_MS) out.push(rid);
+    // a packet stamped ahead of now (the clock was set back) is not proof the layer is still sent:
+    // the next packet restamps it, so a live layer is back within a packet
+    for (const [rid, l] of src.layers) { const age = now - l.at; if (age >= 0 && age < LAYER_IDLE_MS) out.push(rid); }
     return out;
   }
 
@@ -448,7 +452,7 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
         for (const [addr, rids] of Object.entries(m.layers)) {
           const s = mine(addr);
           if (!s || !Array.isArray(rids)) continue;
-          for (const rid of rids) if (rid in RID_CODE) { const l = s.layers.get(rid); if (l) l.at = at; else s.layers.set(rid, { at, ssrc: null }); }
+          for (const rid of rids) if (isRid(rid)) { const l = s.layers.get(rid); if (l) l.at = at; else s.layers.set(rid, { at, ssrc: null }); }
         }
         return;
       }
@@ -456,13 +460,13 @@ export function createSfu({ send, log = () => {}, pcConfig = {}, maxRoom = MAX_R
         link.want = new Map();
         for (const [addr, rids] of Object.entries(m.want)) {
           const s = room.sources.get(addr);
-          if (s && !s.link && Array.isArray(rids)) link.want.set(addr, new Set(rids.filter((r) => r in RID_CODE)));
+          if (s && !s.link && Array.isArray(rids)) link.want.set(addr, new Set(rids.filter(isRid)));
         }
         return;
       }
       if (m.t === 'pli' && typeof m.addr === 'string') {
         const s = room.sources.get(m.addr);
-        if (s && !s.link && m.rid in RID_CODE) keyframe(s, m.rid);
+        if (s && !s.link && isRid(m.rid)) keyframe(s, m.rid);
       }
     }
     function onBinary(buf) {

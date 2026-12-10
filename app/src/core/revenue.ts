@@ -78,7 +78,16 @@ export function formatPrice(p: Pick<CatalogPlan, "priceCents" | "interval" | "pe
 export function fabricPlans(catalog: unknown): CatalogPlan[] {
   const plans = (catalog as { plans?: unknown })?.plans;
   if (!Array.isArray(plans)) return [];
-  return (plans as CatalogPlan[]).filter((p) => p && p.product === PRODUCT && p.channel !== "contract");
+  // the screen renders id, name and price as text: a plan missing them (or with an object there)
+  // would crash it or read "$NaN / undefined", so it is left out; one entry per id
+  const seen = new Set<string>();
+  return (plans as CatalogPlan[]).filter((p) => {
+    if (!p || typeof p !== "object" || p.product !== PRODUCT || p.channel === "contract") return false;
+    if (typeof p.id !== "string" || !p.id || typeof p.name !== "string" || seen.has(p.id)) return false;
+    if (!Number.isInteger(p.priceCents) || p.priceCents < 0 || (p.interval !== "month" && p.interval !== "year")) return false;
+    seen.add(p.id);
+    return true;
+  });
 }
 
 /** Whole seats, 1..10000 (the revenue API's limit). */
@@ -99,6 +108,9 @@ export function billingNotice(search: string): string | null {
 export const REVENUE_TIMEOUT_MS = 20_000;
 
 /** A Checkout or portal address from the revenue API, opened in a browser: HTTPS only. */
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const wholeCount = (v: unknown): number => (isCount(v) ? v : 0);
+
 function httpsUrl(value: unknown, code: string): string {
   if (typeof value !== "string" || !/^https:\/\/[^\s/]/i.test(value)) throw new Error(code);
   return value;
@@ -145,13 +157,14 @@ export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
     },
     async fabricPlan(): Promise<FabricPlan> {
       const data = await call("GET", "/v1/me/entitlements");
-      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p.product === PRODUCT);
-      if (!fabric) throw new Error("no_fabric_entitlement");
+      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p && p.product === PRODUCT);
+      if (!fabric || typeof fabric.plan !== "string" || !fabric.plan) throw new Error("no_fabric_entitlement");
+      // shown as text: anything but a string or a whole number is dropped, not rendered
       return {
         plan: fabric.plan,
-        status: fabric.status,
-        seats: fabric.seats,
-        features: fabric.features ?? [],
+        status: typeof fabric.status === "string" ? fabric.status : "",
+        seats: Number.isInteger(fabric.seats) && fabric.seats > 0 ? fabric.seats : 1,
+        features: Array.isArray(fabric.features) ? fabric.features.filter((f: unknown) => typeof f === "string") : [],
       };
     },
     /** Switches the person's billing org to a business (FABRIC Business is business-only). */
@@ -179,10 +192,14 @@ export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
       await call("POST", "/v1/consents", { product: PRODUCT, purpose: "data_licensing" });
     },
     async withdrawDataConsent(): Promise<{ withdrawn: number; delisted: number }> {
-      return call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      const data = await call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      return { withdrawn: wholeCount(data.withdrawn), delisted: wholeCount(data.delisted) };
     },
     async earnings(): Promise<{ availableCents: number; pendingCents: number }> {
-      return call("GET", "/v1/earnings");
+      // money is shown as is: an answer that isn't whole, non-negative cents is an error, not "$NaN"
+      const data = await call("GET", "/v1/earnings");
+      if (!isCount(data.availableCents) || !isCount(data.pendingCents)) throw new Error("bad_earnings");
+      return { availableCents: data.availableCents, pendingCents: data.pendingCents };
     },
     async requestPayout(): Promise<never> {
       if (!opts.paymentsEnabled) throw new PaymentsDisabledError();

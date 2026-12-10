@@ -22,6 +22,14 @@ import { eventOf, applyRsvp } from './events.js';
 export const MAX_TEXT = 4000;
 export const MAX_QUOTE = 200;
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+/** Does the text hold an https link to this host? */
+function linksTo(text, site) {
+  for (const [u] of String(text).matchAll(/https:\/\/[^\s<>"']+/g)) {
+    try { if (new URL(u.replace(/[).,]+$/, '')).hostname.toLowerCase() === String(site || '').toLowerCase()) return true; } catch { /* not a URL */ }
+  }
+  return false;
+}
+
 const ACTS = new Set(['edit', 'delete', 'react', 'pin', 'vote', 'close', 'rsvp', 'cancel']);
 export const MAX_POLL_OPTIONS = 10;
 export const MAX_POLL_Q = 300;
@@ -115,7 +123,12 @@ export function expireThread(thread, now = Date.now()) {
   let n = 0;
   for (let i = thread.length - 1; i >= 0; i--) {
     const m = thread[i];
-    if (isTtl(m.ttl) && m.ts + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
+    if (!isTtl(m.ttl)) continue;
+    // the timer runs from the sender's stamp, but never from later than this device got the message
+    // (`got`): a sender whose clock is ahead must not keep a disappearing message here longer
+    const ts = Number(m.ts);
+    const start = Number.isFinite(m.got) ? (Number.isFinite(ts) ? Math.min(ts, m.got) : m.got) : ts;
+    if (!Number.isFinite(start) || start + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
   }
   return n;
 }
@@ -185,6 +198,9 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
     m.text = text;
     m.edited = ts;
     delete m.tr; delete m.sentTr; // an old translation no longer matches
+    // the link card stays only while the text still links to its site: an edit that took the link
+    // out must not keep showing it to everyone
+    if (m.preview && !linksTo(text, m.preview.site)) delete m.preview;
     return m;
   }
   // delete for everyone: keep a tombstone so the conversation still reads in order
@@ -193,6 +209,10 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
   delete m.tr; delete m.sentTr; delete m.reactions; delete m.edited;
   delete m.poll; delete m.votes; delete m.pollClosed; delete m.pinned;
   delete m.event; delete m.rsvp; delete m.evCancelled; delete m.sticker;
+  // what the message carried goes too, not just its text: the photo or file, a shared location or
+  // contact, the quote it replied to, a voice note's transcript, a link card (shared/wa.js fields)
+  delete m.media; delete m.loc; delete m.card; delete m.reply; delete m.transcript; delete m.preview;
+  delete m.emoji; delete m.once; delete m.note; delete m.opened;
   return m;
 }
 

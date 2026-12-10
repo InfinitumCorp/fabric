@@ -153,3 +153,69 @@ export function sessionFrom(token: { accessToken: string; expiresIn: number }, c
 export function isLive(s: CidSession | null, now = Date.now()): s is CidSession {
   return !!s && !!s.token && s.until > now;
 }
+
+// ---------- the Russia mirror ----------
+// Cloudflare, in front of the main Cumulus://ID host, stalls on many Russian and Belarusian
+// networks; the mirror serves the same realm there without a VPN. ID tokens keep the main issuer,
+// so only the host of each request moves; verification still checks `iss` against the main issuer.
+export const CID_MIRRORS: Readonly<Record<string, readonly string[]>> = {
+  "https://id.cumuluscloud.app": ["https://ru.id.cumuluscloud.app"],
+};
+
+const THROTTLED_ZONES = /^(Europe\/(Moscow|Kaliningrad|Samara|Volgograd|Saratov|Ulyanovsk|Astrakhan|Kirov|Minsk|Simferopol)|Asia\/(Yekaterinburg|Omsk|Novosibirsk|Barnaul|Tomsk|Novokuznetsk|Krasnoyarsk|Irkutsk|Chita|Yakutsk|Khandyga|Vladivostok|Ust-Nera|Magadan|Sakhalin|Srednekolymsk|Kamchatka|Anadyr))$/;
+
+/** True where the mirror should be tried first (the device's time zone or language), as on the web. */
+export function mirrorFirst(timeZone: string, languages: readonly string[]): boolean {
+  return THROTTLED_ZONES.test(timeZone || "") || languages.some((l) => /^(ru|be)\b/i.test(String(l || "")));
+}
+
+/** Origins that serve this issuer's realm: the issuer's own, then its mirrors (mirror first when asked). */
+export function cidHosts(issuer: string, preferMirror = false): string[] {
+  let origin: string;
+  try { origin = new URL(issuer).origin; } catch { return []; }
+  const hosts = [origin, ...(CID_MIRRORS[origin] ?? []).filter((m) => m !== origin)];
+  if (preferMirror && hosts.length > 1) hosts.push(hosts.shift() as string);
+  return hosts;
+}
+
+/** `url` with its origin swapped for `origin` (path and query kept). */
+export function onHost(url: string, origin: string): string {
+  const u = new URL(url);
+  const o = new URL(origin);
+  u.protocol = o.protocol;
+  u.host = o.host;
+  return u.toString();
+}
+
+export const CID_FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * A JSON request to an issuer endpoint, on each host in turn until one answers: a host that times
+ * out, drops the connection or answers with something that isn't JSON (a block page) is skipped.
+ * Resolves to { status, body, host } from the first real answer; rejects when none answered.
+ */
+export async function fetchJsonAnyHost(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  hosts: readonly string[],
+  timeoutMs = CID_FETCH_TIMEOUT_MS,
+): Promise<{ status: number; body: unknown; host: string }> {
+  for (const host of hosts) {
+    // AbortController + setTimeout rather than AbortSignal.timeout, which Hermes lacks
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(onHost(url, host), { ...init, signal: abort.signal });
+      const text = await res.text();
+      let body: unknown;
+      try { body = JSON.parse(text); } catch { continue; } // not CID answering
+      return { status: res.status, body, host };
+    } catch {
+      // unreachable from here: the next host
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error("Cumulus ID can't be reached right now. Check your connection and try again.");
+}

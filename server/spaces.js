@@ -173,8 +173,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, me)) throw err('you were removed from this space', 403);
       if (!roleOf(s.id, me)) {
         if (Number(s.requests) === 1) {
-          q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now());
-          push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          // the owner hears about a request once; asking again doesn't ping them again
+          if (q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now()).changes) {
+            push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          }
           return { requested: true, space: summary(s, me) };
         }
         const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;
@@ -381,8 +383,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     post(me, { sid, id, body }) {
       const { s, role } = need(sid, me, 'post');
-      // deleted posts count too (their time is kept), or deleting the last post would skip slow mode
-      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? ORDER BY at DESC LIMIT 1').get(s.id, me);
+      // deleted posts count too (their time is kept), or deleting the last post would skip slow mode.
+      // The newest post by insertion order, not by time: after the clock was set back, a post stamped
+      // ahead would otherwise stay "last" and let every new post through until the clock caught up.
+      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? ORDER BY seq DESC LIMIT 1').get(s.id, me);
       if (!slowAllows(last?.at, now(), s.slow_seconds, role !== 'member')) throw err('slow mode: wait before posting again', 429);
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw err('bad post id');
       const b = postBody(body, s.visibility, entitlements(me).uploadBytes);

@@ -20,3 +20,8 @@ test("FabriC++ token is $FAB on Solana", () => {
   assert.deepEqual(FAB_TOKEN, { ticker: "$FAB", network: "Solana" });
   assert.equal(shortAddress("0x1234567890abcdef1234"), "0x123456…ef1234");
 });
+
+test("balances that are not a string or a finite number are dropped", () => {
+  const state = firmState({ address: "0xabc", balances: { FIRM: { v: 1 }, USDC: [2], SOL: NaN, FAB: "7" } });
+  assert.deepEqual(state, { kind: "wallet", wallet: { address: "0xabc", balances: { FAB: "7" } } });
+});

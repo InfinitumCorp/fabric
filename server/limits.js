@@ -16,7 +16,8 @@ export class Buckets {
     const t = this.now();
     let b = this.map.get(key);
     if (!b) { b = { tokens: this.capacity, at: t }; this.map.set(key, b); }
-    b.tokens = Math.min(this.capacity, b.tokens + ((t - b.at) / 1000) * this.perSecond);
+    // a clock stepped back (NTP) refills nothing; it must not drain the bucket below where it was
+    b.tokens = Math.min(this.capacity, b.tokens + (Math.max(0, t - b.at) / 1000) * this.perSecond);
     b.at = t;
     if (b.tokens >= cost) { b.tokens -= cost; return 0; }
     return Math.ceil((cost - b.tokens) / this.perSecond);

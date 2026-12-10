@@ -96,8 +96,16 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     return (await request({ type: 'phone_token' })).token;
   }
 
-  async function ensureDevice() {
-    if (device) return device;
+  // one setup at a time: a status push while the first is still registering must not make (and
+  // register) a second Twilio Device, which would be dropped here but keep ringing for calls
+  let deviceSetup = null;
+  function ensureDevice() {
+    if (device) return Promise.resolve(device);
+    deviceSetup ??= setupDevice().finally(() => { deviceSetup = null; });
+    return deviceSetup;
+  }
+
+  async function setupDevice() {
     await loadSdk();
     const token = await fetchToken();
     device = new globalThis.Twilio.Device(token, { closeProtection: true, codecPreferences: ['opus', 'pcmu'] });
@@ -207,8 +215,9 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       const bytes = Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
+      audio.onended = audio.onerror = () => URL.revokeObjectURL(url);
+      // a refused play (autoplay blocked, unplayable audio) never ends: release the decrypted copy now
+      try { await audio.play(); } catch (e) { URL.revokeObjectURL(url); throw e; }
     } catch (e) {
       note(`Could not play the voicemail: ${e.message}`);
     } finally {

@@ -119,7 +119,7 @@ export function installStatus(api) {
     if (!s) return;
     if (!from) { // posted or deleted on my other device
       const i = st.mine.findIndex((x) => x.sid === s.sid);
-      if (s.del) { if (i >= 0) st.mine.splice(i, 1); } else if (i < 0 && Date.now() - ts < STATUS_TTL) st.mine.push({ ...s, ts, to: [], seenBy: {} });
+      if (s.del) { if (i >= 0) st.mine.splice(i, 1); } else if (i < 0 && Date.now() - ts < STATUS_TTL) st.mine.push({ ...s, ts: Math.min(ts, Date.now()), to: [], seenBy: {} }); // a stamp ahead would outlive 24 h
     } else {
       if (db().blocked?.[from] || !db().contacts[from] || db().contacts[from].viaGroup) return;
       if (!applyStatus(st, from, s, Math.min(ts, Date.now()))) return;

@@ -67,13 +67,17 @@ export function rotate(r, number, now = Date.now()) {
  * a number the relay no longer routes is burned here too; a new one gets a record.
  */
 export function reconcile(records, lines, now = Date.now()) {
+  // one malformed line must not stop the rest (or the phone screen) from updating
+  lines = (Array.isArray(lines) ? lines : []).filter((l) => l && typeof l === 'object' && validNumber('pstn', l.number));
   const live = new Set(lines.map((l) => l.number));
-  const out = records.filter(validBurner).map((r) => (r.network === 'pstn' && r.state === 'active' && !live.has(r.number) ? burn(r, now) : r));
+  const out = (Array.isArray(records) ? records : []).filter(validBurner).map((r) => (r.network === 'pstn' && r.state === 'active' && !live.has(r.number) ? burn(r, now) : r));
   for (const l of lines) {
     if (!out.some((r) => r.state === 'active' && r.number === l.number)) {
       // a line made on another device, or after a rotate there
       const prev = out.find((r) => r.state === 'burned' && r.id && l.rotatedFrom && r.number === l.rotatedFrom);
-      out.push(newBurner({ number: l.number, now: l.createdAt || now, label: prev?.label || '', scope: prev?.scope || 'general', rotatedFrom: prev?.id || null, bundleId: l.bundleId || null }));
+      const at = Number.isFinite(l.createdAt) && l.createdAt > 0 ? l.createdAt : now;
+      const bundleId = typeof l.bundleId === 'string' && l.bundleId.length <= 64 ? l.bundleId : null;
+      out.push(newBurner({ number: l.number, now: at, label: prev?.label || '', scope: prev?.scope || 'general', rotatedFrom: prev?.id || null, bundleId }));
     }
   }
   return out;

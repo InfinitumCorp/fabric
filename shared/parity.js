@@ -22,6 +22,9 @@ export function slowAllows(lastAt, now, seconds, staff) {
   const s = Number(seconds) || 0;
   if (!(s > 0) || staff) return true;
   if (!Number.isFinite(lastAt)) return true;
+  // the clock was set back by more than the wait: the last post looks to be from the future, and
+  // waiting for the clock to pass it would block this member for as long as the clock was off
+  if (lastAt - now > s * 1000) return true;
   return now - lastAt >= s * 1000;
 }
 

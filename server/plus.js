@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
       const b = ref && db.prepare('SELECT handle, size, period FROM bundle_checkouts WHERE ref = ?').get(ref);
       if (b) {
         db.prepare('DELETE FROM bundle_checkouts WHERE ref = ?').run(ref);
+        if (!paidFor(b.handle, ev)) return [200, { ignored: 'account no longer exists' }];
         const ok = bundlePaid({ handle: b.handle, size: b.size, period: b.period, stripeId: String(o.id || ref), subId: typeof o.subscription === 'string' ? o.subscription : null, until: now() + periodMs(b.period) });
         return [200, ok ? { bundle: true } : { ignored: 'burner numbers are off' }];
       }
@@ -239,6 +240,7 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
       const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(invoiceSub);
       if (bs) {
         const until = Number.isFinite(end) && end > now() ? end + DAY : now() + periodMs(bs.period);
+        if (!paidFor(bs.handle, ev)) return [200, { ignored: 'account no longer exists' }];
         bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: invoiceSub, until });
         return [200, { renewed: 'bundle' }];
       }

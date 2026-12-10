@@ -49,3 +49,16 @@ test('plus: a payment for an account deleted before the webhook is logged and an
   const inv = JSON.stringify({ id: 'evt_gone2', livemode: false, type: 'invoice.paid', data: { object: { subscription: 'sub_old', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 86400 * 30 } }] } } } });
   assert.deepEqual(plus.stripeWebhook(inv, sign(inv)), [200, { ignored: 'account no longer exists' }]);
 });
+
+test('plus: a burner bundle paid for an account deleted before the webhook is not granted to that handle', () => {
+  const store = openStore(null);
+  const granted = [];
+  const plus = createPlus({ store, log: () => {}, onBundle: (b) => granted.push(b), payments: { mode: 'test', checkoutUrl: null, webhookSecret: SECRET, bundleLinks: { '1:month': 'https://buy.stripe.com/test_one' } } });
+  const ref = new URL(plus.bundleCheckoutFor('@gone.veil', 1, 'month').url).searchParams.get('client_reference_id');
+  const body = JSON.stringify({ id: 'evt_bgone', livemode: false, type: 'checkout.session.completed', data: { object: { id: 'cs_test_b', payment_status: 'paid', client_reference_id: ref } } });
+  assert.deepEqual(plus.stripeWebhook(body, sign(body)), [200, { ignored: 'account no longer exists' }]);
+  store.db.prepare("INSERT INTO bundle_subs (sub_id, handle, size, period, bundle_id) VALUES ('sub_b', '@gone.veil', 1, 'month', 'st_x')").run();
+  const inv = JSON.stringify({ id: 'evt_bgone2', livemode: false, type: 'invoice.paid', data: { object: { subscription: 'sub_b', lines: { data: [] } } } });
+  assert.deepEqual(plus.stripeWebhook(inv, sign(inv)), [200, { ignored: 'account no longer exists' }]);
+  assert.deepEqual(granted, []);
+});

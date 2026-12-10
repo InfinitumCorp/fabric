@@ -46,7 +46,7 @@ export function expireStatuses(store, now = Date.now()) {
 
 /** Add or remove a contact's status. Returns true when something changed. */
 export function applyStatus(store, from, st, ts, now = Date.now()) {
-  if (!st || now - ts >= STATUS_TTL) return false;
+  if (!st || !Number.isFinite(ts) || now - ts >= STATUS_TTL) return false; // NaN would pass the age check and never expire
   store.from ??= {};
   const list = (store.from[from] ??= []);
   const i = list.findIndex((s) => s.sid === st.sid);

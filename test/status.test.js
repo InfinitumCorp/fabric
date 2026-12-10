@@ -62,3 +62,10 @@ test('a contact keeps at most MAX_STATUSES statuses; the oldest go first', () =>
   assert.equal(store.from['@aa.veil'].length, MAX_STATUSES);
   assert.equal(store.from['@aa.veil'][0].sid, 's5');
 });
+
+test('a status with no usable time is ignored (NaN passed the 24 h check)', () => {
+  const now = Date.now();
+  const store = {};
+  for (const ts of [NaN, undefined, Infinity, -Infinity, '1']) assert.equal(applyStatus(store, '@ann.veil', { sid: SID, text: 'a' }, ts, now), false);
+  assert.deepEqual(store.from ?? {}, {});
+});

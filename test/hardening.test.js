@@ -204,6 +204,18 @@ test('delivery: stored until the device acknowledges it, across reconnects and r
   await relay.close();
 });
 
+test('limits: a clock stepped back does not drain a bucket', () => {
+  let now = 1_000_000;
+  const b = new Buckets(5, 1, { now: () => now });
+  assert.equal(b.take('k'), 0);
+  now -= 3_600_000; // clock set back an hour
+  assert.equal(b.take('k'), 0, 'still has tokens after the clock moved back');
+  for (let i = 0; i < 3; i++) assert.equal(b.take('k'), 0);
+  assert.ok(b.take('k') > 0, 'burst cap still holds');
+  now += 1000;
+  assert.equal(b.take('k'), 0, 'refills from the new clock');
+});
+
 test('abuse limits', async (t) => {
   const limits = defaultLimits();
   limits.send = new Buckets(3, 0.001);

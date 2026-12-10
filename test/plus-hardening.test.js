@@ -1,0 +1,28 @@
+// Plus checkout bookkeeping: open links per account are capped, and a webhook body that parses
+// to something other than an object is refused instead of throwing.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { openStore } from '../server/store.js';
+import { createPlus } from '../server/plus.js';
+
+const SECRET = 'whsec_plustest';
+const sign = (body, t = Math.floor(Date.now() / 1000)) => `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.${body}`).digest('hex')}`;
+
+test('plus: at most 5 open checkout links per account, the newest kept', () => {
+  const store = openStore(null);
+  let t = 1_800_000_000_000;
+  const plus = createPlus({ store, log: () => {}, now: () => t++, payments: { mode: 'test', checkoutUrl: 'https://buy.stripe.com/test_abc', webhookSecret: SECRET } });
+  const refs = [];
+  for (let i = 0; i < 40; i++) refs.push(new URL(plus.checkoutFor('@ana.veil').url).searchParams.get('client_reference_id'));
+  plus.checkoutFor('@bob.veil');
+  const kept = store.db.prepare('SELECT ref FROM plus_checkouts WHERE handle = ?').all('@ana.veil').map((r) => r.ref);
+  assert.deepEqual(kept.sort(), refs.slice(-5).sort());
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM plus_checkouts WHERE handle = ?').get('@bob.veil').n, 1);
+});
+
+test('plus: a signed webhook body of null / a number is a 400, not a crash', () => {
+  const store = openStore(null);
+  const plus = createPlus({ store, log: () => {}, payments: { mode: 'test', checkoutUrl: null, webhookSecret: SECRET } });
+  for (const body of ['null', '42', '"x"']) assert.deepEqual(plus.stripeWebhook(body, sign(body)), [400, { error: 'bad json' }]);
+});

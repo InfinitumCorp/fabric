@@ -24,6 +24,8 @@ import { TIERS, tierOf } from '../shared/tiers.js';
 
 const DAY = 24 * 3600 * 1000;
 const CHECKOUT_TTL = DAY;
+// open checkout links kept per account (older ones are forgotten), so a device can't fill the table
+const MAX_OPEN_CHECKOUTS = 5;
 const STRIPE_TOLERANCE_S = 300;
 // Stripe retries a webhook for up to 3 days; event ids are kept a while longer, then dropped.
 const EVENT_TTL = 30 * DAY;
@@ -148,6 +150,8 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
     db.prepare('DELETE FROM plus_checkouts WHERE created_at < ?').run(now() - CHECKOUT_TTL);
     const ref = randomBytes(16).toString('base64url');
     db.prepare('INSERT INTO plus_checkouts (ref, handle, created_at) VALUES (?, ?, ?)').run(ref, handle, now());
+    db.prepare(`DELETE FROM plus_checkouts WHERE handle = ? AND ref NOT IN
+      (SELECT ref FROM plus_checkouts WHERE handle = ? ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_OPEN_CHECKOUTS})`).run(handle, handle);
     const u = new URL(payments.checkoutUrl);
     u.searchParams.set('client_reference_id', ref);
     return { url: u.toString(), testMode: true };
@@ -160,6 +164,8 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
     db.prepare('DELETE FROM bundle_checkouts WHERE created_at < ?').run(now() - CHECKOUT_TTL);
     const ref = randomBytes(16).toString('base64url');
     db.prepare('INSERT INTO bundle_checkouts (ref, handle, size, period, created_at) VALUES (?, ?, ?, ?, ?)').run(ref, handle, size, period, now());
+    db.prepare(`DELETE FROM bundle_checkouts WHERE handle = ? AND ref NOT IN
+      (SELECT ref FROM bundle_checkouts WHERE handle = ? ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_OPEN_CHECKOUTS})`).run(handle, handle);
     const u = new URL(bundleLinks[key]);
     u.searchParams.set('client_reference_id', ref);
     return { url: u.toString(), testMode: true, size, period };
@@ -182,6 +188,7 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
     if (!verifyStripeSignature(signature, rawBody, payments.webhookSecret, now())) return [400, { error: 'bad signature' }];
     let ev;
     try { ev = JSON.parse(rawBody); } catch { return [400, { error: 'bad json' }]; }
+    if (!ev || typeof ev !== 'object') return [400, { error: 'bad json' }];
     if (ev.livemode !== false) return [400, { error: 'live-mode events are refused: this relay only takes test payments' }];
     if (typeof ev.id !== 'string' || db.prepare('SELECT 1 FROM plus_events WHERE id = ?').get(ev.id)) return [200, { duplicate: true }];
     // one transaction: if granting throws, the event id and the checkout row come back, Stripe gets

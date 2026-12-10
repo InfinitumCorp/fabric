@@ -290,7 +290,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     const saved = store.burnCode(h);
     const a = Buffer.from(saved?.hash || ''); const b = Buffer.from(hash);
     if (!saved?.hash || a.length !== b.length || !timingSafeEqual(a, b)) return out(403, { error: 'that handle and code do not match' });
-    store.setBurnCode(h, '', Date.now()); // one use
+    // one use. The code's own signed time stays: an old message still can't bring the code back, and
+    // a new code from a device whose clock is behind the relay's isn't refused as a replay
+    store.setBurnCode(h, '', saved.at);
     const burned = burnAll(h);
     log(`[phone] emergency burn for ${h}: ${burned} burner number(s)`);
     pushStatus(h);

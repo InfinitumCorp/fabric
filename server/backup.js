@@ -28,8 +28,9 @@ export function backupFromEnv(env = process.env) {
   const name = env.FABRIC_BACKUP_NAME || 'relay';
   if (!NAME.test(name)) throw new Error('FABRIC_BACKUP_NAME must match [a-z0-9-]{1,40}');
   const minutes = Number(env.FABRIC_BACKUP_MINUTES || 2);
-  // NaN or Infinity would reach setInterval as a 1 ms timer
-  if (!Number.isFinite(minutes) || minutes <= 0) throw new Error('FABRIC_BACKUP_MINUTES must be a positive number');
+  // NaN or Infinity would reach setInterval as a 1 ms timer, and so would anything past its
+  // 2^31 ms limit (about 24.8 days): at most a week
+  if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 10_080) throw new Error('FABRIC_BACKUP_MINUTES must be a positive number of minutes, at most 10080 (a week)');
   return { url: url.toString(), gatewayKey: env.FABRIC_SUPABASE_KEY, key, name, intervalMs: Math.max(0.1, minutes) * 60_000 };
 }
 

@@ -57,11 +57,18 @@ export const MUTE_CHOICES = [
   { label: 'For 1 week', ms: 7 * 864e5 },
   { label: 'Until I turn it back on', ms: 0 },
 ];
-/** Clears mutes whose time is up. Returns true if anything changed. */
+/** The longest timed mute: one ending further ahead was set while the clock ran ahead (then corrected). */
+export const MAX_MUTE_MS = Math.max(...MUTE_CHOICES.map((c) => c.ms));
+const muteOver = (until, now) => until <= now || until - now > MAX_MUTE_MS;
+/**
+ * Clears mutes whose time is up. Returns true if anything changed. A mute ending further ahead than
+ * any choice allows was set while the clock ran ahead: it would otherwise stay on for as long as the
+ * clock had been off, so it ends now.
+ */
 export function expireMutes(prefs, now = Date.now()) {
   let changed = false;
   for (const p of Object.values(prefs || {})) {
-    if (p?.muted && p.mutedUntil && p.mutedUntil <= now) { delete p.muted; delete p.mutedUntil; changed = true; }
+    if (p?.muted && p.mutedUntil && muteOver(p.mutedUntil, now)) { delete p.muted; delete p.mutedUntil; changed = true; }
   }
   return changed;
 }
@@ -69,7 +76,7 @@ export function muteLabel(p, now = Date.now()) {
   if (!p?.muted) return '';
   if (!p.mutedUntil) return 'Muted';
   const left = p.mutedUntil - now;
-  if (left <= 0) return '';
+  if (muteOver(p.mutedUntil, now)) return '';
   if (left < 3600e3) return `Muted for ${Math.ceil(left / 60e3)} min`;
   if (left < 864e5) return `Muted for ${Math.ceil(left / 3600e3)} h`;
   return `Muted for ${Math.ceil(left / 864e5)} d`;

@@ -10,6 +10,8 @@ const $ = (id) => document.getElementById(id);
 const E164 = /^\+[1-9]\d{6,14}$/;
 const TOKEN_REFRESH_MS = 50 * 60_000; // tokens last an hour
 
+const KEEP_TRUNK_ZERO = new Set(['+39', '+378', '+379']);
+
 /** "+1 (555) 123-4567", "555 123 4567" (for +1) → "+15551234567", or null. */
 export function toE164(input, defaultCountry = '+1') {
   const s = String(input || '').trim();
@@ -20,6 +22,10 @@ export function toE164(input, defaultCountry = '+1') {
   else if (s.startsWith('00')) n = '+' + digits.slice(2);
   else if (defaultCountry === '+1' && digits.length === 10) n = '+1' + digits;
   else if (defaultCountry === '+1' && digits.length === 11 && digits.startsWith('1')) n = '+' + digits;
+  else if (defaultCountry === '+7' && digits.length === 11 && /^[78]/.test(digits)) n = '+7' + digits.slice(1); // 8 916… / 7 916…
+  // a national number's trunk 0 (07700 900123 in the UK) is not part of the international number;
+  // Italy, San Marino and the Vatican keep it
+  else if (digits.startsWith('0') && !KEEP_TRUNK_ZERO.has(defaultCountry)) n = defaultCountry + digits.slice(1);
   else n = defaultCountry + digits;
   return E164.test(n) ? n : null;
 }

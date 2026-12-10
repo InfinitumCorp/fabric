@@ -23,7 +23,12 @@
     const headers = { Accept: "application/json" };
     if (path !== "/v1/catalog") headers.Authorization = `Bearer ${token() || ""}`;
     if (body) headers["Content-Type"] = "application/json";
-    const res = await fetch(`${BASE}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    // a request that hangs must fail (as the app's do after 20 s), not leave the button busy for good
+    const signal = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+    let res;
+    try {
+      res = await fetch(`${BASE}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined, signal });
+    } catch { throw new Error("Billing is not available right now."); }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error((data.error && data.error.message) || `Billing request failed (${res.status})`);
     return data;
@@ -52,7 +57,17 @@
     show($("error"), "");
     try {
       const c = await call("GET", "/v1/catalog");
-      plans = (c.plans || []).filter((p) => p.product === "fabric" && p.channel !== "contract");
+      // as the apps do (app/src/core/revenue.ts fabricPlans): a plan without an id or name, with a price
+      // that isn't whole non-negative cents or an interval other than month/year is left out (it would
+      // read "$NaN / undefined"), and one entry per id
+      const seen = new Set();
+      plans = (Array.isArray(c.plans) ? c.plans : []).filter((p) => {
+        if (!p || typeof p !== "object" || p.product !== "fabric" || p.channel === "contract") return false;
+        if (typeof p.id !== "string" || !p.id || typeof p.name !== "string" || seen.has(p.id)) return false;
+        if (!Number.isInteger(p.priceCents) || p.priceCents < 0 || (p.interval !== "month" && p.interval !== "year")) return false;
+        seen.add(p.id);
+        return true;
+      });
     } catch { show($("error"), "Plans could not be loaded."); }
     let current = null;
     if (token()) {
@@ -78,7 +93,10 @@
     button.textContent = label;
     show($("error"), "");
     try {
-      location.assign(await getUrl());
+      const url = await getUrl();
+      // only a web address leaves this page: a javascript: or other URL from the API is refused
+      if (typeof url !== "string" || !/^https:\/\/[^\s/]/i.test(url)) throw new Error("Billing is not available right now.");
+      location.assign(url);
     } catch (err) {
       show($("error"), err.message || "Billing is not available right now.");
       button.disabled = false;

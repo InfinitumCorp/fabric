@@ -238,6 +238,8 @@ private fun parseIpv6(value: String): ByteArray? {
         return groupsToBytes(full)
     }
     if (value.indexOf("::", marker + 2) >= 0) return null
+    // an embedded IPv4 part comes last: "1.2.3.4::1" is not an address (same as the Expo app's parseIp)
+    if (value.substring(0, marker).contains(".")) return null
     val head = parseIpv6Side(value.substring(0, marker)) ?: return null
     val tail = parseIpv6Side(value.substring(marker + 2)) ?: return null
     val missing = 8 - head.size - tail.size

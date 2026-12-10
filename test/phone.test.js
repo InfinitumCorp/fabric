@@ -26,6 +26,7 @@ test('phone config needs every Twilio setting', () => {
   const cfg = phoneFromEnv(env);
   assert.equal(cfg.publicUrl, 'https://a.test');
   assert.deepEqual(cfg.countries, ['+1']);
+  assert.deepEqual(phoneFromEnv({ ...env, FABRIC_PHONE_COUNTRIES: '+1, +44,+,44,+0,+1x,' }).countries, ['+1', '+44'], 'calling codes only');
   assert.equal(phoneFromEnv({ ...env, TWILIO_AUTH_TOKEN: '' }), null);
 });
 
@@ -65,6 +66,13 @@ test('webhook signatures follow Twilio’s scheme; numbers are checked before di
   assert.equal(toE164('+44 7700 900123'), '+447700900123');
   assert.equal(toE164('0044 7700 900123'), '+447700900123');
   assert.equal(toE164('123'), null);
+  // national numbers in the relay's first country: the trunk prefix is dropped
+  assert.equal(toE164('07700 900123', '+44'), '+447700900123');
+  assert.equal(toE164('7700 900123', '+44'), '+447700900123');
+  assert.equal(toE164('8 916 123-45-67', '+7'), '+79161234567');
+  assert.equal(toE164('7 916 123 45 67', '+7'), '+79161234567');
+  assert.equal(toE164('916 123 45 67', '+7'), '+79161234567');
+  assert.equal(toE164('06 6982 1234', '+39'), '+390669821234', 'Italy keeps its leading 0');
   assert.equal(formatNumber('+15551234567'), '+1 (555) 123-4567');
 });
 

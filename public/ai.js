@@ -44,7 +44,13 @@ function createOpenModels() {
   async function available() {
     if (usable !== null) return usable;
     if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return (usable = false);
-    try { usable = Boolean((await (await fetch('/api/models')).json()).available); } catch { usable = false; }
+    // a failed check (offline, relay restarting) is not remembered: the next use asks again,
+    // instead of leaving open models off until the page is reloaded
+    try {
+      const r = await fetch('/api/models');
+      if (!r.ok) return false;
+      usable = Boolean((await r.json()).available);
+    } catch { return false; }
     return usable;
   }
 

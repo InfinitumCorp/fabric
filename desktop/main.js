@@ -379,8 +379,14 @@ function makeTray() {
 }
 
 let dndTimer = null;
+// muted for an hour at most: an end further ahead was set while the clock ran ahead (then corrected)
+// and would otherwise keep notifications off for as long as the clock had been off
+function dndOn() {
+  const left = settings.dndUntil - Date.now();
+  return left > 0 && left <= 3600e3;
+}
 function trayMenu() {
-  const dnd = settings.dndUntil > Date.now();
+  const dnd = dndOn();
   // when the hour is up the menu goes back to "Mute notifications for 1 hour" by itself
   clearTimeout(dndTimer);
   dndTimer = dnd ? setTimeout(() => { if (tray) tray.setContextMenu(trayMenu()); }, Math.min(settings.dndUntil - Date.now() + 1000, 2 ** 31 - 1)) : null;
@@ -442,7 +448,7 @@ function overlayImage() {
 
 function setUnread(n) {
   if (n === unread) return;
-  if (n > unread && settings.flashFrame && !win.isFocused() && settings.dndUntil <= Date.now()) win.flashFrame(true);
+  if (n > unread && settings.flashFrame && !win.isFocused() && !dndOn()) win.flashFrame(true);
   unread = n;
   const label = n ? `${n} unread` : '';
   win.setTitle(n ? `(${n}) ${TITLE}` : TITLE);

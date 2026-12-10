@@ -32,7 +32,7 @@ import { isPublicAddress, pinnedRequest } from './linkpreview.js';
 const apiMarkup = (rm) => { try { return markupFromApi(rm); } catch (e) { throw new ApiError(400, `Bad Request: ${e.message}`); } };
 import { newBotState, createBotDevice } from './bot-device.js';
 import { createForge } from './bot-forge.js';
-import { readBody } from './body.js';
+import { readBody, parseJson } from './body.js';
 
 /** obj[key] only when it is the object's own entry: a chat id like 'constructor' is not a group. */
 const own = (obj, key) => (obj && Object.hasOwn(obj, key) ? obj[key] : undefined);
@@ -329,9 +329,12 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
 
   function allowedFrom(v) {
     let list = v;
-    if (typeof v === 'string') { try { list = JSON.parse(v); } catch { list = v.split(','); } }
+    if (typeof v === 'string') { try { list = parseJson(v); } catch { list = v.split(','); } }
     if (!Array.isArray(list) || !list.length) return null;
-    return list.map(String).filter((t) => UPDATE_TYPES.includes(t));
+    // a list naming no type this relay sends means every type, as an empty list does: a typo
+    // (or ['messages']) would otherwise leave the bot getting nothing, silently
+    const known = list.map(String).filter((t) => UPDATE_TYPES.includes(t));
+    return known.length ? known : null;
   }
 
   // ---------- webhooks ----------
@@ -538,7 +541,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     },
     setMyCommands(r, q) {
       let list = q.commands;
-      if (typeof list === 'string') { try { list = JSON.parse(list); } catch { throw bad('commands is not valid JSON'); } }
+      if (typeof list === 'string') { try { list = parseJson(list); } catch { throw bad('commands is not valid JSON'); } }
       try { update(r.meta.handle, { commands: list }); } catch (e) { throw bad(e.message); }
       return true;
     },
@@ -563,7 +566,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     if (!body) return q;
     const type = String(req.headers['content-type'] || '');
     if (type.includes('application/x-www-form-urlencoded')) return { ...q, ...Object.fromEntries(new URLSearchParams(body)) };
-    try { return { ...q, ...JSON.parse(body) }; } catch { throw bad('body is not valid JSON'); }
+    try { return { ...q, ...parseJson(body) }; } catch { throw bad('body is not valid JSON'); }
   }
 
   /** HTTP: /bot<token>/<method>. Returns false when the path is not the Bot API. */

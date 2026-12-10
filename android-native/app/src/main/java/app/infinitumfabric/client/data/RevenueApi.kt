@@ -24,20 +24,35 @@ class RevenueApi(
     /** Public catalog, FABRIC plans only. Contract plans are not offered in the app. */
     fun catalog(): List<BillingPlan> {
         val plans = request("GET", "/v1/catalog", token = null).optJSONArray("plans") ?: return emptyList()
+        // Same checks as the Expo app (app/src/core/revenue.ts fabricPlans): a plan without an id or
+        // name, with a price that isn't whole non-negative cents ("800" read as 0, -100) or another
+        // interval is left out, and one entry per id (checkout by an empty or repeated id fails).
+        val seen = HashSet<String>()
         return buildList {
             for (i in 0 until plans.length()) {
                 val p = plans.optJSONObject(i) ?: continue
                 if (p.optString("product") != PRODUCT) continue
                 val channel = p.optString("channel")
                 if (channel == "contract") continue
+                val id = p.opt("id") as? String
+                val name = p.opt("name") as? String
+                if (id.isNullOrEmpty() || name == null) continue
+                val cents = when (val v = p.opt("priceCents")) {
+                    is Number -> v.toDouble().let { d -> if (d >= 0 && d == Math.floor(d) && d <= Int.MAX_VALUE) d.toInt() else -1 }
+                    else -> -1
+                }
+                if (cents < 0) continue
+                val interval = p.optString("interval", "month")
+                if (interval != "month" && interval != "year") continue
+                if (!seen.add(id)) continue
                 val kinds = p.optJSONArray("allowedKinds")
                 add(
                     BillingPlan(
-                        id = p.optString("id"),
-                        name = p.optString("name"),
+                        id = id,
+                        name = name,
                         channel = channel,
-                        priceCents = p.optInt("priceCents"),
-                        interval = p.optString("interval", "month"),
+                        priceCents = cents,
+                        interval = interval,
                         perSeat = p.optBoolean("perSeat"),
                         businessOnly = kinds != null && (0 until kinds.length()).none { kinds.optString(it) == "individual" },
                     ),

@@ -164,7 +164,7 @@ and missed calls go to voicemail. It runs through a Twilio account owned by the 
 | `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | signs browser access tokens, sends texts, fetches voicemail |
 | `TWILIO_TWIML_APP_SID` | the TwiML App from step 1 |
 | `FABRIC_PUBLIC_URL` | the relay's public URL exactly as Twilio calls it (used to check signatures) |
-| `FABRIC_PHONE_COUNTRIES` | optional, calling codes users may call and text (default `+1`). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
+| `FABRIC_PHONE_COUNTRIES` | optional, comma-separated calling codes users may call and text (default `+1`, for example `+1,+44`); anything that isn't `+` and 1 to 3 digits is ignored. The first one is the country of numbers typed without a code in the app (its trunk prefix, such as the UK's leading 0 or Russia's 8, is dropped). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
 | `FABRIC_PHONE_NUMBERS` | optional, `{"+15551234567":"@ana.veil"}` assigned at start |
 
 3. Assign numbers to accounts: `POST /api/phone/numbers {"number":"+15551234567","handle":"@ana.veil"}` with the
@@ -612,7 +612,8 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_BURNER_POOL`, `FABRIC_BURNER_COOLDOWN_DAYS`, `FABRIC_BURNER_CHECKOUT_URL` | Burner numbers, when on (see Burner numbers). |
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
-| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_HRVST_URL`, `FABRIC_EDITION` | HRVST usage sharing (`server/hrvst.js`): the https origin of the operator's HRVST server; unset = off. Refused (off) when `FABRIC_EDITION` (or `EXPO_PUBLIC_EDITION`) starts with `mil`, `defense` or `veil`. |
+| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes, at most 10080: a week). |
 
 ### Supabase backend
 

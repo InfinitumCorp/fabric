@@ -34,7 +34,7 @@ import { isPhoneBox, sealToDevices } from '../shared/sealbox.js';
 import { Buckets } from './limits.js';
 import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
-import { readBody } from './body.js';
+import { readBody, parseJson } from './body.js';
 
 // Calls to Twilio's REST API give up after this long instead of hanging a request.
 const TWILIO_TIMEOUT_MS = 20_000;
@@ -55,7 +55,9 @@ export function phoneFromEnv(env = process.env) {
     apiSecret: env.TWILIO_API_KEY_SECRET,
     appSid: env.TWILIO_TWIML_APP_SID,
     publicUrl: env.FABRIC_PUBLIC_URL?.replace(/\/+$/, ''),
-    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter(Boolean),
+    // calling codes only: a bare '+' (or '1' without it) would let calls and texts reach every
+    // country, or none, and the app takes the first one as the country of numbers typed without a code
+    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c)),
     numbers: {},
     burner: {
       enabled: env.FABRIC_BURNERS === '1',
@@ -280,7 +282,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     if (buckets.burnIp.take(ip)) return out(429, { error: 'too many tries: wait an hour' });
     let body;
     try {
-      body = JSON.parse(await readBody(req, 2048));
+      body = parseJson(await readBody(req, 2048));
     } catch (e) { if (e.status === 413) return out(413, { error: 'body too large' }); return out(400, { error: 'send JSON: {"handle", "code"}' }); }
     const handle = String(body?.handle || '').trim().toLowerCase();
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';
@@ -290,7 +292,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     const saved = store.burnCode(h);
     const a = Buffer.from(saved?.hash || ''); const b = Buffer.from(hash);
     if (!saved?.hash || a.length !== b.length || !timingSafeEqual(a, b)) return out(403, { error: 'that handle and code do not match' });
-    store.setBurnCode(h, '', Date.now()); // one use
+    // one use. The code's own signed time stays: an old message still can't bring the code back, and
+    // a new code from a device whose clock is behind the relay's isn't refused as a replay
+    store.setBurnCode(h, '', saved.at);
     const burned = burnAll(h);
     log(`[phone] emergency burn for ${h}: ${burned} burner number(s)`);
     pushStatus(h);

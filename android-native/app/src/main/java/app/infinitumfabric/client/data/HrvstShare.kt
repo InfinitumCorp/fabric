@@ -23,7 +23,8 @@ fun hrvstRelayTrusted(relayBase: String): Boolean =
 /** The endpoint the relay named, when it is a plain https origin (no user info, no spaces). */
 fun hrvstEndpoint(raw: String): String? {
     val uri = try { java.net.URI(raw) } catch (_: Exception) { return null }
-    if (uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.rawUserInfo != null) return null
+    // paths are appended to it, so a query or fragment would swallow them
+    if (uri.scheme != "https" || uri.host.isNullOrEmpty() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
     return raw.trimEnd('/')
 }
 
@@ -44,7 +45,9 @@ fun shareHrvst(relayBase: String, token: String) {
         .header("Authorization", "Bearer $token")
         .post(body.toString().toRequestBody(json))
         .build()
-    http.newCall(authed("/consents", JSONObject().put("app", app))).execute().close()
+    // no event without the consent on record (as in the Expo app's hrvst.ts)
+    val consented = http.newCall(authed("/consents", JSONObject().put("app", app))).execute().use { it.isSuccessful }
+    if (!consented) return
     val event = JSONObject().put("name", "app.open").put("at", Instant.now().toString())
     http.newCall(authed("/events", JSONObject().put("app", app).put("events", JSONArray().put(event)))).execute().close()
 }

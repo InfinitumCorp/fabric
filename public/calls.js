@@ -3,7 +3,7 @@
 // per-sender keys rotated on join, leave and every 10 minutes. The SFU only forwards frames it
 // can't decrypt.
 import {
-  parseCallSignal, inviteExpired, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
+  parseCallSignal, inviteExpired, ringLeft, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
   CALL_RING_MS, MEDIA_KEY_BYTES, MAX_CALL_DEVICES, MAX_SFU_DEVICES, SFU_FROM, ROTATE_MS,
 } from '/shared/callproto.js';
 import { b64, unb64, newMessageId } from '/shared/crypto.js';
@@ -230,15 +230,20 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
   let iceCache = null;
   async function relayInfo(c) {
     if (iceCache && (!iceCache.expires || iceCache.expires - Date.now() > iceCache.ttl / 2)) return (c.ice = iceCache.info);
-    const info = await fetch('/api/ice').then((r) => r.json()).catch(() => ({ iceServers: [] }));
+    // a failed fetch or TURN login serves this call as well as it can but is not kept: kept, it had
+    // no expiry, so every later call this session went without STUN/TURN (and the SFU)
+    let keep = true;
+    const info = await fetch('/api/ice').then((r) => { if (!r.ok) throw new Error(`ice ${r.status}`); return r.json(); })
+      .catch(() => { keep = false; return { iceServers: [] }; });
     let entry = { info, expires: null, ttl: 0 };
+    if (info.turn && !relay) keep = false;
     if (info.turn && relay) {
       try {
         const r = await relay.request({ type: 'ice' });
         entry = { info: { ...info, iceServers: r.iceServers }, expires: r.expires, ttl: r.expires - Date.now() };
-      } catch (e) { console.warn('TURN login', e); }
+      } catch (e) { keep = false; console.warn('TURN login', e); }
     }
-    iceCache = entry;
+    if (keep) iceCache = entry;
     return (c.ice = entry.info);
   }
   const iceServers = async (c) => (await relayInfo(c)).iceServers || [];
@@ -925,7 +930,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       }
     }
     const n = call = newCall({ id: m.id, peer: env.from, from, dir: 'in', video: m.video, state: 'ringing', invite: m });
-    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), Math.max(5000, CALL_RING_MS - (Date.now() - env.ts)));
+    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), ringLeft(env.ts));
     render();
   }
 

@@ -75,6 +75,12 @@ test('relay: burn all from a device, and the emergency code from /burn.html', as
   assert.equal(pushed.burners.burnCode, false, 'used once');
   assert.equal((await ben.ask({ type: 'phone_status' }, 'phone_status')).burners.lines.length, 1);
   assert.equal((await burn({ handle: '+ana', code })).status, 403, 'the code works once');
+  // the old signed message still can't put the used code back
+  await assert.rejects(ana.ask({ type: 'burner_code_set', ...signed, ref: undefined }, 'burner_code_saved'), /replayed/);
+  // a new code from a device whose clock is behind the relay's (within the allowed skew) is taken
+  // right after the burn, not refused as 'replayed' until the device's clock passes the burn time
+  const again = await signBurnCode(ana.account.privateJwk, { handle: '@ana.veil', hash: await burnCodeHash(newBurnCode()), at: signed.at + 1 });
+  assert.equal((await ana.ask({ type: 'burner_code_set', ...again }, 'burner_code_saved')).burners.burnCode, true);
 
   // burn all from a signed-in device
   const all = await ben.ask({ type: 'burner_burn_all' }, 'burner_burned_all');

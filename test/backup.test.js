@@ -37,7 +37,7 @@ test('backup: env validation', () => {
   assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'http://x.supabase.co/functions/v1/fabric-store' }), /https/);
   const ok = backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x.supabase.co/functions/v1/fabric-store', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: randomBytes(32).toString('base64url') });
   assert.equal(ok.name, 'relay');
-  for (const bad of ['abc', '-1', 'Infinity']) {
+  for (const bad of ['abc', '-1', 'Infinity', '50000']) { // 50000 min is past setInterval's limit: a 1 ms timer
     assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x/', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: randomBytes(32).toString('base64url'), FABRIC_BACKUP_MINUTES: bad }), /positive number/);
   }
   assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x/', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: 'short' }), /32 bytes/);

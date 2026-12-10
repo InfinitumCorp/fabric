@@ -89,7 +89,7 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
   async function onText(from, text) {
     let cmd = parseCommand(text);
     const s = steps.get(from);
-    let active = s && now() - s.at < STEP_TTL_MS ? s : null;
+    let active = s && within(now() - s.at, STEP_TTL_MS) ? s : null;
     // A command list ("/start - Say hello") or a description is data, and so is the /empty the
     // prompt offers; only /cancel leaves those steps.
     const takesText = active && (active.step === 'commands' || active.step === 'about');
@@ -188,7 +188,7 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
     if (within(now() - swept, 60_000)) return;
     swept = now();
     limit.sweep();
-    for (const [k, s] of steps) if (now() - s.at >= STEP_TTL_MS) steps.delete(k);
+    for (const [k, s] of steps) if (!within(now() - s.at, STEP_TTL_MS)) steps.delete(k);
   }
 
   async function onMessage({ from, payload }) {

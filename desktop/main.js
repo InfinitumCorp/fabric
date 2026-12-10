@@ -57,7 +57,17 @@ const DEFAULTS = {
 const settingsFile = () => path.join(app.getPath('userData'), 'desktop-settings.json');
 let settings = { ...DEFAULTS };
 function loadSettings() {
-  try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { settings = { ...DEFAULTS }; }
+  settings = { ...DEFAULTS };
+  let saved;
+  try { saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return; }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  // only known keys of the right type: a hand-edited or damaged file must not break applySettings
+  for (const k of Object.keys(DEFAULTS)) {
+    const v = saved[k];
+    if (k === 'spellLanguages') { if (Array.isArray(v)) settings[k] = v.filter((l) => typeof l === 'string').slice(0, 5); }
+    else if (k === 'dndUntil') { if (Number.isFinite(v)) settings[k] = v; }
+    else if (typeof v === 'boolean') settings[k] = v;
+  }
 }
 function saveSettings() {
   try { fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch { /* read-only profile: keep in memory */ }
@@ -368,8 +378,12 @@ function makeTray() {
   tray.on('click', () => (win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
 }
 
+let dndTimer = null;
 function trayMenu() {
   const dnd = settings.dndUntil > Date.now();
+  // when the hour is up the menu goes back to "Mute notifications for 1 hour" by itself
+  clearTimeout(dndTimer);
+  dndTimer = dnd ? setTimeout(() => { if (tray) tray.setContextMenu(trayMenu()); }, Math.min(settings.dndUntil - Date.now() + 1000, 2 ** 31 - 1)) : null;
   return Menu.buildFromTemplate([
     { label: 'Open FabriC++', click: showWindow },
     { label: 'Saved messages', click: () => { showWindow(); command('saved'); } },

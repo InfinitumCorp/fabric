@@ -222,13 +222,14 @@ test('Create a Cumulus://ID: register can open the sign-up page; other purposes 
 
 // A stand-in for Cumulus://ID behind a throttled main host: discovery on the mirror names the main
 // host's endpoints (as the real mirror does), and `down` lists hosts that never answer.
-function fakeCid({ down = [] } = {}) {
+function fakeCid({ down = [], blockPage = [] } = {}) {
   const ISS = 'https://id.cumuluscloud.app/realms/cumulus';
   const calls = [];
   const fetchImpl = async (url) => {
     const u = new URL(url);
     calls.push(u.origin + u.pathname);
     if (down.includes(u.origin)) throw new TypeError('fetch failed');
+    if (blockPage.includes(u.origin)) return new Response('<html>Access restricted</html>', { status: 200, headers: { 'content-type': 'text/html' } });
     if (u.pathname.endsWith('/.well-known/openid-configuration')) {
       return new Response(JSON.stringify({
         issuer: ISS, authorization_endpoint: `${ISS}/protocol/openid-connect/auth`,
@@ -266,6 +267,14 @@ test('Cumulus://ID mirror: when the main host never answers, the relay talks to 
     'https://id.cumuluscloud.app/realms/cumulus/.well-known/openid-configuration',
     'https://ru.id.cumuluscloud.app/realms/cumulus/.well-known/openid-configuration',
   ]);
+});
+
+test('Cumulus://ID mirror: a block page (HTML, not CID) on the main host also moves the relay to the mirror', async () => {
+  const f = fakeCid({ blockPage: ['https://id.cumuluscloud.app'] });
+  const cid = createCid({ issuer: f.ISS, clientId: 'fabric', redirectUri: 'https://relay.example/cid-callback.html', secret: 's', fetchImpl: f.fetchImpl });
+  const c = await cid.discover();
+  assert.equal(c.via, 'https://ru.id.cumuluscloud.app');
+  assert.equal(c.issuer, f.ISS);
 });
 
 test('Cumulus://ID mirror: FABRIC_CID_MIRRORS sets or turns off the mirrors; other issuers get none', async () => {

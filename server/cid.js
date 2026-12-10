@@ -106,7 +106,7 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     u.protocol = o.protocol; u.host = o.host;
     return u.toString();
   };
-  // A request that never got an answer (timeout, reset): worth trying again on another host.
+  // A request that never got an answer from CID (timeout, reset, a block page): worth trying again on another host.
   const unreachable = (e) => e?.unreachable === true;
   checkUrl(redirectUri, 'the CID redirect address');
   let config = null;
@@ -122,7 +122,9 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     }
     const text = await r.text();
     let body;
-    try { body = JSON.parse(text); } catch { throw new Error(`CID answered ${r.status} without JSON`); }
+    // not JSON: a block page or a proxy's challenge page stood in for CID (seen on throttled
+    // networks), so CID itself never got the request; another host is worth a try
+    try { body = JSON.parse(text); } catch { throw Object.assign(new Error(`CID answered ${r.status} without JSON`), { unreachable: true }); }
     if (!r.ok) throw new Error(`CID: ${body.error_description || body.error || r.status}`);
     return body;
   }

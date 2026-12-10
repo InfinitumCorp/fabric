@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
-import { isPrivateAddress } from '../server/bots.js';
+import { isPrivateAddress, MAX_BOTS_PER_OWNER } from '../server/bots.js';
+import { botRows } from '../server/bot-forge.js';
 import {
   markupOf, markupFromApi, parseCommand, concernsBot, parseBotLink, commandsFrom, callbackOf, FORGE_HANDLE, isBotHandle,
 } from '../shared/bots.js';
@@ -26,6 +27,16 @@ test('markup: inline buttons, reply keyboards and removal are checked and malfor
   assert.throws(() => markupFromApi({ nope: 1 }), /inline_keyboard/);
   // a null row is the developer's mistake to be told about, not a TypeError from inside
   assert.throws(() => markupFromApi({ inline_keyboard: [null] }), /reply_markup is malformed/);
+});
+
+test('forge /mybots: every bot an owner may have gets a button the app will show', () => {
+  const buttons = (n) => Array.from({ length: n }, (_, i) => ({ text: `+b${i}bot`, data: `bot:@b${i}bot.veil` }));
+  for (let n = 1; n <= MAX_BOTS_PER_OWNER; n++) {
+    const rows = botRows(buttons(n));
+    assert.equal(rows.flat().length, n, `${n} bots`);
+    assert.equal(markupOf({ markup: { inline: rows } })?.inline.flat().length, n, `${n} bots: the app shows them all`);
+  }
+  assert.deepEqual(botRows(buttons(4)).map((r) => r.length), [2, 2], 'two to a row while they fit');
 });
 
 test('commands, mentions, deep links, handles', () => {

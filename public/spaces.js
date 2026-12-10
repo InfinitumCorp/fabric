@@ -757,7 +757,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- sponsored slot in Status/Updates (free plan only) ----------
   async function loadStatusAd() {
     if (!plan?.plan?.ads || statusAdHidden) { statusAd = null; return; }
-    if (Date.now() - statusAdAt < 30 * 60_000) return;
+    const adAge = Date.now() - statusAdAt; // negative after the clock is set back: refetch then too
+    if (adAge >= 0 && adAge < 30 * 60_000) return;
     statusAdAt = Date.now();
     try { statusAd = (await request({ type: 'ads_fetch', placement: 'status' })).ad; } catch { statusAd = null; }
     const ul = $('contacts'); if (ul) renderStatusAd(ul);

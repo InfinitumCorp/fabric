@@ -24,7 +24,8 @@ export function installBots(x) {
   // ---------- profiles ----------
   function cached(h) {
     const c = infos.get(h);
-    return c && Date.now() - c.at < (c.failed ? FAILED_TTL_MS : INFO_TTL_MS) ? c.info : null;
+    const age = c ? Date.now() - c.at : -1; // an entry stamped ahead of the clock is stale
+    return c && age >= 0 && age < (c.failed ? FAILED_TTL_MS : INFO_TTL_MS) ? c.info : null;
   }
   async function infoOf(h) {
     const c = cached(h);

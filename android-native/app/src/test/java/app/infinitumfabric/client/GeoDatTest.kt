@@ -6,6 +6,7 @@ import app.infinitumfabric.client.domain.GeoLists
 import app.infinitumfabric.client.domain.GeoRoutingSettings
 import app.infinitumfabric.client.domain.MemoryKeyValue
 import app.infinitumfabric.client.domain.geoFeatureEnabled
+import app.infinitumfabric.client.domain.parseIp
 import app.infinitumfabric.client.domain.signInNotice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,15 @@ class GeoDatTest {
         val sites = GeoLists.decode(byteArrayOf(), lenField(1, site))
         assertEquals(listOf("example"), sites.categoriesOf("a.example.com"))
         assertEquals(emptyList<String>(), sites.categoriesOf("notexample.com"))
+    }
+
+    @Test
+    fun dottedPartOnlyAtTheEndOfAnIpv6Address() {
+        assertNull(parseIp("1.2.3.4::1"))
+        assertNull(parseIp("1.2.3.4:1::"))
+        assertEquals(16, parseIp("::ffff:1.2.3.4")?.size)
+        assertEquals(16, parseIp("::1")?.size)
+        assertEquals(4, parseIp("1.2.3.4")?.size)
     }
 
     @Test

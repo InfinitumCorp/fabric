@@ -293,7 +293,8 @@ setInterval(() => {
   // ahead (then corrected) and would hold the counts back until the clock caught up: send them now
   const wait = (db?.tallyAt || 0) - Date.now();
   if (!registered || !db.tally || (wait > 0 && wait <= 3 * TALLY_MIN_MS)) return;
-  wsSend({ type: 'tally', n: db.tally });
+  // the relay refuses a count above its daily cap (2000) outright, and caps the day anyway: send at most that
+  wsSend({ type: 'tally', n: Math.min(db.tally, 2000) });
   db.tally = 0;
   db.tallyAt = null;
   persist();

@@ -22,6 +22,14 @@ import { eventOf, applyRsvp } from './events.js';
 export const MAX_TEXT = 4000;
 export const MAX_QUOTE = 200;
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+/** Does the text hold an https link to this host? */
+function linksTo(text, site) {
+  for (const [u] of String(text).matchAll(/https:\/\/[^\s<>"']+/g)) {
+    try { if (new URL(u.replace(/[).,]+$/, '')).hostname.toLowerCase() === String(site || '').toLowerCase()) return true; } catch { /* not a URL */ }
+  }
+  return false;
+}
+
 const ACTS = new Set(['edit', 'delete', 'react', 'pin', 'vote', 'close', 'rsvp', 'cancel']);
 export const MAX_POLL_OPTIONS = 10;
 export const MAX_POLL_Q = 300;
@@ -185,6 +193,9 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
     m.text = text;
     m.edited = ts;
     delete m.tr; delete m.sentTr; // an old translation no longer matches
+    // the link card stays only while the text still links to its site: an edit that took the link
+    // out must not keep showing it to everyone
+    if (m.preview && !linksTo(text, m.preview.site)) delete m.preview;
     return m;
   }
   // delete for everyone: keep a tombstone so the conversation still reads in order

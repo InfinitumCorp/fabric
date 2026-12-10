@@ -28,6 +28,8 @@ class HrvstShareTest {
         assertNull(hrvstEndpoint("https://user:pw@hrvst.example/v1/usage"))
         assertNull(hrvstEndpoint("https:///v1/usage"))
         assertNull(hrvstEndpoint("https://hrvst.example/a b"))
+        assertNull(hrvstEndpoint("https://hrvst.example/v1/usage?x=1"))
+        assertNull(hrvstEndpoint("https://hrvst.example/v1/usage#x"))
     }
 
     @Test

@@ -47,3 +47,16 @@ test("a missing FABRIC entitlement is an error, not a guessed plan", async () =>
     fetch: fakeFetch({ "GET /v1/me/entitlements": { products: [] } }, []) });
   await assert.rejects(rc.fabricPlan(), /no_fabric_entitlement/);
 });
+
+test("a hung billing host times out; a body without products is no entitlement, not a TypeError", async () => {
+  const hang = createRevenueClient({
+    baseUrl: "http://rev.test", token: async () => "t1", paymentsEnabled: false, timeoutMs: 50,
+    fetch: ((_u: string, init?: RequestInit) => new Promise((_r, rej) => init?.signal?.addEventListener("abort", () => rej(new Error("aborted"))))) as typeof fetch,
+  });
+  await assert.rejects(hang.earnings(), /revenue_timeout/);
+  const empty = createRevenueClient({
+    baseUrl: "http://rev.test", token: async () => "t1", paymentsEnabled: false,
+    fetch: (async () => new Response("null", { status: 200 })) as typeof fetch,
+  });
+  await assert.rejects(empty.fabricPlan(), /no_fabric_entitlement/);
+});

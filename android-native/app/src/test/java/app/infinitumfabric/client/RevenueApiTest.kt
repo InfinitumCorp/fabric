@@ -52,6 +52,28 @@ class RevenueApiTest {
     private fun json(body: String, code: Int = 200) = MockResponse().setResponseCode(code).setHeader("Content-Type", "application/json").setBody(body)
 
     @Test
+    fun catalogDropsMalformedAndRepeatedPlans() {
+        routes["GET /v1/catalog"] = json(
+            """{"plans":[
+              {"id":"fabric_personal","product":"fabric","name":"FABRIC Personal","channel":"self_serve","priceCents":0,"interval":"month"},
+              {"id":"fabric_personal","product":"fabric","name":"Again","channel":"self_serve","priceCents":100,"interval":"month"},
+              {"id":"","product":"fabric","name":"No id","channel":"self_serve","priceCents":100,"interval":"month"},
+              {"id":"fabric_noname","product":"fabric","channel":"self_serve","priceCents":100,"interval":"month"},
+              {"id":"fabric_text","product":"fabric","name":"Text price","channel":"self_serve","priceCents":"800","interval":"month"},
+              {"id":"fabric_neg","product":"fabric","name":"Negative","channel":"self_serve","priceCents":-100,"interval":"month"},
+              {"id":"fabric_frac","product":"fabric","name":"Fraction","channel":"self_serve","priceCents":1.5,"interval":"month"},
+              {"id":"fabric_week","product":"fabric","name":"Weekly","channel":"self_serve","priceCents":100,"interval":"week"},
+              {"id":"fabric_business","product":"fabric","name":"FABRIC Business","channel":"self_serve","priceCents":800,"interval":"year"}
+            ]}""",
+        )
+        val plans = api().catalog()
+        assertEquals(listOf("fabric_personal", "fabric_business"), plans.map { it.id })
+        assertEquals("FABRIC Personal", plans[0].name)
+        assertEquals(800, plans[1].priceCents)
+        assertEquals("year", plans[1].interval)
+    }
+
+    @Test
     fun catalogKeepsFabricPlansAndDropsContractPlans() {
         routes["GET /v1/catalog"] = json(
             """{"plans":[

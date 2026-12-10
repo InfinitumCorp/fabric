@@ -248,7 +248,8 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       const cbGroup = payload.gid !== undefined ? own(st.groups, String(payload.gid)) : undefined;
       const chat = cbGroup ? { id: `#${payload.gid}`, type: 'group', title: cbGroup.name } : { id: from, type: 'private' };
       r.cbs.set(cb.qid, { from, at: now() });
-      for (const [q, c] of r.cbs) if (now() - c.at > CB_TTL_MS) r.cbs.delete(q);
+      // (either way: one stamped ahead of a clock that was set back would otherwise stay for good)
+      for (const [q, c] of r.cbs) if (Math.abs(now() - c.at) > CB_TTL_MS) r.cbs.delete(q);
       return push(r, 'callback_query', { id: cb.qid, from: who, message: { message_id: cb.target, chat }, data: cb.data });
     }
 

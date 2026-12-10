@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,7 @@ import { allowedModelFile } from '../shared/models.js';
 const PATH_RE = /^\/models\/([A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,96})\/resolve\/main\/([A-Za-z0-9_./-]{1,128})$/;
 const MAX_FILE = 1.5e9;
 const MAX_PER_IP = 6; // downloads at once
+const MAX_FILLS = Number(process.env.FABRIC_MODEL_MAX_FILLS) || 12; // uncached downloads at once, all addresses
 const STALL_MS = 60_000; // a download with no bytes either way this long is dropped
 
 const PINS_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'model-pins.json');
@@ -93,10 +95,29 @@ export function nodeFetch(url, { method = 'GET', headers = {} } = {}, hops = 0) 
   });
 }
 
+/** At most `limit` bytes of a body (web or node stream); the rest is never read. */
+export async function readUpTo(body, limit) {
+  if (!body) return Buffer.alloc(0);
+  const stream = body.getReader ? Readable.fromWeb(body) : body;
+  const parts = [];
+  let n = 0;
+  try {
+    for await (const c of stream) {
+      parts.push(c);
+      n += c.length;
+      if (n >= limit) break;
+    }
+  } finally {
+    if (n >= limit) stream.destroy();
+  }
+  return Buffer.concat(parts).subarray(0, limit);
+}
+
 const cancelBody = (body) => { try { if (body?.cancel) body.cancel().catch(() => {}); else body?.destroy?.(); } catch { /* gone */ } };
 
 export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFetch, log = () => {} }) {
   const busy = new Map(); // ip → downloads running
+  let filling = 0; // uncached downloads running, all addresses together (each can be 1.5 GB of disk)
   const verified = new Map(); // cached file → "size:mtime" it was checked at
   const stamp = (st) => `${st.size}:${st.mtimeMs}`;
 
@@ -149,12 +170,12 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
         if (start >= size || end < start) { res.writeHead(416, { 'content-range': `bytes */${size}` }); res.end(); return true; }
         res.writeHead(206, { ...headers(end - start + 1), 'content-range': `bytes ${start}-${end}/${size}` });
         if (req.method === 'HEAD') { res.end(); return true; }
-        fs.createReadStream(local, { start, end }).pipe(res);
+        fs.createReadStream(local, { start, end }).on('error', () => res.destroy()).pipe(res);
         return true;
       }
       res.writeHead(200, headers(size));
       if (req.method === 'HEAD') { res.end(); return true; }
-      fs.createReadStream(local).pipe(res);
+      fs.createReadStream(local).on('error', () => res.destroy()).pipe(res);
       return true;
     }
     if (range) {
@@ -167,7 +188,7 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
           cancelBody(up.body); // a source that ignores ranges: don't read the whole file for one byte
           res.writeHead(up.status === 404 ? 404 : up.ok ? 416 : 502); res.end(); return true;
         }
-        const buf = Buffer.from(await up.arrayBuffer()).subarray(0, want + 1);
+        const buf = await readUpTo(up.body, want + 1); // a source sending more than asked is cut off, not buffered
         const cr = up.headers.get('content-range');
         res.writeHead(206, { ...headers(buf.length), ...(cr ? { 'content-range': cr } : {}) });
         res.end(req.method === 'HEAD' ? undefined : buf);
@@ -177,7 +198,9 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
       return true;
     }
     if ((busy.get(ip) || 0) >= MAX_PER_IP) { res.writeHead(429, { 'retry-after': '5' }); res.end('too many downloads at once'); return true; }
+    if (filling >= MAX_FILLS) { res.writeHead(503, { 'retry-after': '30' }); res.end('busy, try again shortly'); return true; }
     busy.set(ip, (busy.get(ip) || 0) + 1);
+    filling += 1;
     const tmp = `${local}.${randomBytes(6).toString('hex')}.part`;
     try {
       const up = await fetchUpstream(`${source}/${id}/resolve/${pin?.revision || 'main'}/${file}`, req.method === 'HEAD' ? 'HEAD' : 'GET');
@@ -196,6 +219,9 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
       // to the browser and into the cache at once; the cache file appears only when complete
       fs.mkdirSync(path.dirname(local), { recursive: true });
       const out = fs.createWriteStream(tmp);
+      // a full disk or a removed directory: fail this download, never the whole relay
+      let outError = null;
+      out.on('error', (e) => { outError = e; });
       const hash = createHash('sha256');
       let got = 0;
       let gone = false;
@@ -218,6 +244,7 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
           if (gone) throw new Error('client went away');
           got += chunk.length;
           if (got > MAX_FILE || (pin && got > pin.size)) throw new Error('model file too large');
+          if (outError) throw outError;
           hash.update(chunk);
           out.write(chunk);
           // the last bytes wait for the hash check, so a device never gets a whole file that is wrong
@@ -238,7 +265,9 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
       }
       if (pin && got !== pin.size) throw new Error(`ended at ${got} bytes, pinned ${pin.size}; not cached`);
       res.end();
-      await new Promise((r) => out.end(r));
+      out.end();
+      await finished(out); // rejects if the file could not be written (the end callback alone may not)
+      if (outError) throw outError;
       if (!size || got === size) {
         fs.renameSync(tmp, local);
         if (pin) verified.set(local, stamp(fs.statSync(local)));
@@ -248,6 +277,7 @@ export function createModelProxy({ source, dir, pins = null, fetchImpl = nodeFet
       log(`[models] ${id}/${file}: ${e.message || e}${e.cause ? ` (${e.cause.code || e.cause.message})` : ""}`);
       if (!res.headersSent) { res.writeHead(502); res.end('model source unavailable'); } else res.destroy();
     } finally {
+      filling -= 1;
       fs.rm(tmp, { force: true }, () => {});
       const n = (busy.get(ip) || 1) - 1;
       if (n) busy.set(ip, n); else busy.delete(ip);

@@ -27,6 +27,11 @@ const TASKS_PER_WINDOW = 20;    // per account
 const TASK_WINDOW_MS = 10 * 60_000;
 const REMINDER_TICK_MS = 5_000;
 const LIST_TTL_MS = 10 * 60_000; // re-check a contact's device list this often
+// Envelopes name their sender before anything is verified, so a forced directory lookup for an
+// unknown sender is capped: once per handle a minute, and at most this many handles a minute
+// (the relay's lookup budget is shared with our own sends).
+const FORCE_GAP_MS = 60_000;
+const FORCE_MAX = 30;
 
 export function scalvsFromEnv(env = process.env, dataFile = null) {
   if (env.FABRIC_SCALVS === '0') return null;
@@ -81,11 +86,31 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
   const pending = new Map(); // ref -> { resolve, reject, timer }
   const windows = new Map(); // handle -> [timestamps]
   let work = Promise.resolve(); // envelopes are handled one at a time, in order
+  /** Run `fn` on the serial chain (decrypt, ratchet, send); a failure is logged and the chain goes on. */
+  const serial = (fn) => {
+    const p = work.then(fn);
+    work = p.catch((e) => log(`[scalvs] ${e.message}`));
+    return p;
+  };
+  // tasks (AI calls take seconds or minutes) run one at a time per person, beside the serial chain,
+  // so one slow answer doesn't hold up everyone else's messages and reminders
+  const userWork = new Map(); // handle -> the last task queued for them
+  const perUser = (handle, fn) => {
+    const p = (userWork.get(handle) || Promise.resolve()).then(fn).catch((e) => log(`[scalvs] ${e.message}`));
+    userWork.set(handle, p);
+    p.then(() => { if (userWork.get(handle) === p) userWork.delete(handle); });
+    return p;
+  };
   const readyWaiters = [];
 
   const sm = new SessionManager({
     handle: me.handle, deviceId: me.deviceId, identity: state.device.keys, store: state.sessions,
     fetchBundle: async (addr) => (await request({ type: 'bundle', addr }, 'bundle')).bundle,
+    identityOf: async (addr) => {
+      const i = addr.lastIndexOf('#');
+      const d = findDevice(await listOf(addr.slice(0, i)), addr.slice(i + 1));
+      return d && { dh: d.dh, sig: d.sig };
+    },
     onChange: save, // ratchet state is on disk before any ciphertext made from it leaves
   });
 
@@ -104,7 +129,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
 
   // ---------- contacts: signed device lists, account key pinned on first contact ----------
   async function listOf(handle, { force = false } = {}) {
-    const c = state.contacts[handle];
+    const c = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : undefined;
     if (c && !force && now() - c.checkedAt < LIST_TTL_MS) return c.list.payload;
     const { list } = await request({ type: 'lookup', handle }, 'directory');
     const payload = await verifyDeviceList(list, { handle, account: c?.account ?? null, minVersion: c?.list.payload.version ?? 0 });
@@ -113,9 +138,19 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     return payload;
   }
 
+  const forced = new Map(); // handle → when its list was last fetched because a device was missing
+  function mayForce(handle) {
+    const t = now();
+    for (const [k, at] of forced) if (t - at >= FORCE_GAP_MS) forced.delete(k);
+    if (forced.has(handle) || forced.size >= FORCE_MAX) return false;
+    forced.set(handle, t);
+    return true;
+  }
+
   async function deviceOf(handle, deviceId) {
-    let dev = state.contacts[handle] && findDevice(state.contacts[handle].list.payload, deviceId);
-    if (!dev) dev = findDevice(await listOf(handle, { force: true }), deviceId);
+    const known = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : null;
+    let dev = known && findDevice(known.list.payload, deviceId);
+    if (!dev && mayForce(handle)) dev = findDevice(await listOf(handle, { force: true }), deviceId);
     return dev;
   }
 
@@ -164,15 +199,19 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     await sendTo(msg.from, receiptPayload([msg.id])).catch(() => {});
     if (!allowTask(msg.from)) return reply(msg.from, 'You\'re sending tasks faster than I can take them. Try again in a few minutes.');
     await sendTo(msg.from, { kind: 'typing' }).catch(() => {});
-    const result = await runTask(text, {
-      handle: msg.from,
-      now: now(),
-      ai: ai ? (t) => ai.ask(msg.from, t) : null,
-      aiNote: ai?.note,
-      reminders: remindersFor(msg.from),
+    const from = msg.from;
+    const at = now();
+    perUser(from, async () => {
+      const result = await runTask(text, {
+        handle: from,
+        now: at,
+        ai: ai ? (t) => ai.ask(from, t) : null,
+        aiNote: ai?.note,
+        reminders: remindersFor(from),
+      });
+      log(`[scalvs] task ${result.kind}`); // never the text or who asked
+      await serial(() => reply(from, result.reply));
     });
-    log(`[scalvs] task ${result.kind}`); // never the text or who asked
-    await reply(msg.from, result.reply);
   }
 
   function allowTask(handle) {
@@ -222,7 +261,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     if (!due.length) return;
     state.reminders = state.reminders.filter((r) => r.at > now());
     save();
-    for (const r of due) work = work.then(() => reply(r.handle, `⏰ Reminder: ${r.text}`));
+    for (const r of due) serial(() => reply(r.handle, `⏰ Reminder: ${r.text}`));
   }, REMINDER_TICK_MS);
   reminderTimer.unref();
 
@@ -254,7 +293,7 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
         deliveryKey = m.key;
         return;
       case 'deliver':
-        work = work.then(() => onDeliver(m.envelope)).catch((e) => log(`[scalvs] ${e.message}`));
+        serial(() => onDeliver(m.envelope));
         return;
       case 'error':
         // a new address costs a little work (shared/pow.js): once per connection
@@ -301,7 +340,15 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
       return new Promise((r) => readyWaiters.push(r));
     },
     /** Wait for the envelopes received so far to be handled (tests). */
-    idle: () => work,
+    /** Settles once envelopes, tasks and their replies are all done (tests). */
+    idle: async () => {
+      for (;;) {
+        const w = work;
+        const tasks = [...userWork.values()];
+        await Promise.all([w, ...tasks]);
+        if (w === work && !userWork.size) return;
+      }
+    },
     stop() {
       stopped = true;
       clearInterval(reminderTimer);

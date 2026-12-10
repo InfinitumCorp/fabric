@@ -149,3 +149,23 @@ test("seat count and billing notice", () => {
   assert.equal(billingNotice("?billing=cancelled"), "Checkout cancelled. No charge was made.");
   assert.equal(billingNotice(""), null);
 });
+
+test("Checkout and portal addresses must be https", async () => {
+  for (const url of ["http://billing.stripe.com/x", "javascript:alert(1)", "intent://x#Intent;end", "https:// evil", ""]) {
+    await assert.rejects(client({ "POST /v1/billing/portal": { url } }, []).billingPortal("https://infinitumfabric.app/account"), /no_portal_url/);
+    await assert.rejects(client({ "POST /v1/subscriptions/checkout": { url } }, []).startCheckout("fabric_business", 1, "https://infinitumfabric.app/account"), /no_checkout_url/);
+  }
+});
+
+test("a hung billing request fails after the timeout instead of hanging", async () => {
+  const hang = ((_u: string, init?: RequestInit) =>
+    new Promise((_r, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as unknown as typeof fetch;
+  const rc = createRevenueClient({ baseUrl: "https://rev.test", token: async () => "t1", paymentsEnabled: false, fetch: hang, timeoutMs: 50 });
+  await assert.rejects(rc.catalog(), (e: unknown) => e instanceof RevenueError && e.code === "timeout");
+});
+
+test("a null entitlements body is a missing entitlement, not a crash", async () => {
+  const nullFetch = (async () => ({ ok: true, status: 200, json: async () => null })) as unknown as typeof fetch;
+  const rc = createRevenueClient({ baseUrl: "https://rev.test", token: async () => "t1", paymentsEnabled: false, fetch: nullFetch });
+  await assert.rejects(rc.fabricPlan(), /no_fabric_entitlement/);
+});

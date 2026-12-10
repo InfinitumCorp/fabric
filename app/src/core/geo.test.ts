@@ -86,6 +86,10 @@ test("synthetic dat fixtures resolve country and category", () => {
   assert.equal(lists.countryOf("2001:db9::1"), null);
   assert.equal(lists.countryOf("10.9.8.7"), null);
   assert.deepEqual(lists.matches("10.9.8.7"), ["PRIVATE", "ZZ"]);
+  // dual-stack sockets report IPv4 peers as IPv4-mapped IPv6
+  assert.equal(lists.countryOf("::ffff:198.51.100.9"), "US");
+  assert.equal(lists.countryOf("[::ffff:203.0.113.10]"), "DE");
+  assert.deepEqual(lists.matches("::ffff:10.9.8.7"), ["PRIVATE", "ZZ"]);
   assert.deepEqual(lists.matches("9.9.9.9"), []);
   assert.deepEqual(lists.matches("192.0.2.5"), ["ZZ"]);
   assert.equal(lists.countryOf("192.0.2.5"), null);

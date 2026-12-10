@@ -62,6 +62,9 @@ android {
     buildTypes {
         debug {
             isDebuggable = true
+            // Installs beside a release build (com.infinitum.fabric) instead of failing as a downgrade
+            // or overwriting its keys; -PfabricDebugSameId=true keeps the release id.
+            if (findProperty("fabricDebugSameId") != "true") applicationIdSuffix = ".debug"
         }
         release {
             isMinifyEnabled = true

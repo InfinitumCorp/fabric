@@ -56,7 +56,10 @@ export function dialLink(sfu, { url, room, token, peer }) {
     u.searchParams.set('room', room);
     u.searchParams.set('token', token);
     const ws = new WebSocket(u, { perMessageDeflate: false, handshakeTimeout: 5000 });
-    ws.once('open', () => { wireLink(sfu, room, ws, peer); resolve(); });
+    ws.once('open', () => {
+      try { wireLink(sfu, room, ws, peer); } catch (e) { ws.close(); reject(e); return; }
+      resolve();
+    });
     ws.once('error', (e) => reject(e));
   });
 }

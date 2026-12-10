@@ -294,6 +294,11 @@ test('operator endpoints and metadata', async (t) => {
     assert.deepEqual((await ok.json()).allocations, { [a.handle]: 7000 });
     assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, '{bad')).status, 400);
     assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, 'x'.repeat(20_000))).status, 413);
+    for (const body of ['null', '[1]', '42']) {
+      assert.equal((await post({ authorization: `Bearer ${operatorToken}` }, body)).status, 400, `${body} is not an object`);
+      const g = await fetch(`${base}/api/plus/grants`, { method: 'POST', headers: { authorization: `Bearer ${operatorToken}` }, body });
+      assert.equal(g.status, 400, `grants: ${body}`);
+    }
   });
 
   await t.test('public endpoints show totals, not who earns what', async () => {
@@ -369,4 +374,35 @@ test('TLS with HSTS', { skip: !hasOpenssl && 'openssl not installed' }, async (t
   assert.match(res.headers['strict-transport-security'], /max-age=31536000/);
   res.resume();
   assert.ok(relay.url.startsWith('https://'));
+});
+
+test('relay: a malformed WebSocket frame closes that socket and leaves the relay up', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const url = `ws://127.0.0.1:${relay.port}/ws`;
+  const headers = { origin: `http://127.0.0.1:${relay.port}` };
+  const bad = new WebSocket(url, { headers });
+  await new Promise((r, j) => { bad.once('open', r); bad.once('error', j); });
+  // a masked text frame (FIN, opcode 1) whose one byte is not UTF-8: the relay's parser rejects it
+  const closed = new Promise((r) => bad.once('close', (code) => r(code)));
+  bad.on('error', () => {});
+  bad._socket.write(Buffer.from([0x81, 0x81, 0, 0, 0, 0, 0xff]));
+  assert.equal(await closed, 1007);
+  // the process is still serving
+  const ok = new WebSocket(url, { headers });
+  const hello = await new Promise((r, j) => { ok.once('message', (m) => r(JSON.parse(m))); ok.once('error', j); });
+  assert.equal(hello.type, 'hello');
+  ok.close();
+});
+
+test('relay: malformed %-escapes in a path are a client error, not a logged server error', async (t) => {
+  const logs = [];
+  const relay = await createRelay({ port: 0, dataFile: null, log: (m) => logs.push(m), bots: { stateDir: null } });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  assert.equal((await fetch(`${base}/api/channels/%E0%A4`)).status, 400);
+  const bot = await fetch(`${base}/bot%E0%A4:x/getMe`);
+  assert.equal(bot.status, 401);
+  assert.equal((await bot.json()).ok, false);
+  assert.ok(!logs.some((m) => /URIError/.test(m)), logs.join('\n'));
 });

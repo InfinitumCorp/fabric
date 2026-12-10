@@ -37,6 +37,9 @@ test('backup: env validation', () => {
   assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'http://x.supabase.co/functions/v1/fabric-store' }), /https/);
   const ok = backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x.supabase.co/functions/v1/fabric-store', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: randomBytes(32).toString('base64url') });
   assert.equal(ok.name, 'relay');
+  for (const bad of ['abc', '-1', 'Infinity']) {
+    assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x/', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: randomBytes(32).toString('base64url'), FABRIC_BACKUP_MINUTES: bad }), /positive number/);
+  }
   assert.throws(() => backupFromEnv({ FABRIC_SUPABASE_STORE: 'https://x/', FABRIC_SUPABASE_KEY: 'k'.repeat(40), FABRIC_BACKUP_KEY: 'short' }), /32 bytes/);
 });
 
@@ -70,5 +73,23 @@ test('backup: push only when changed, restore on a fresh host', async () => {
 
   const bad = createBackup({ ...cfg, gatewayKey: 'x'.repeat(40) });
   await assert.rejects(bad.restoreIfMissing(path.join(dir, 'c.db')), /401/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('backup: a hung upload is abandoned, so later backups still run', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-backup-'));
+  let hang = true;
+  const logs = [];
+  const fetchImpl = (url, init = {}) => (hang
+    ? new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)))
+    : Promise.resolve(new Response('{"ok":true}')));
+  const b = createBackup({ url: 'https://x.supabase.co/functions/v1/fabric-store', gatewayKey: 'g'.repeat(40), key: randomBytes(32), name: 'relay', fetchImpl, uploadTimeoutMs: 50, log: (m) => logs.push(m) });
+  const store = openStore(path.join(dir, 'h.db'));
+  store.db.exec('CREATE TABLE IF NOT EXISTS probe (v TEXT)');
+  assert.equal(await b.push(store, { force: true }), false, 'the stalled upload gives up');
+  assert.ok(logs.some((m) => /backup/.test(m)));
+  hang = false;
+  assert.equal(await b.push(store, { force: true }), true, 'the next push is not stuck behind it');
+  store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

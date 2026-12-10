@@ -39,6 +39,15 @@ export function parseIp(input: string): Uint8Array | null {
   return parseIpv6(value);
 }
 
+/** A looked-up address: IPv4-mapped IPv6 (::ffff:a.b.c.d, as dual-stack sockets report IPv4 peers) becomes plain IPv4. */
+function lookupIp(input: string): Uint8Array | null {
+  const bytes = parseIp(input);
+  if (bytes?.length === 16 && bytes.subarray(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return bytes.slice(12);
+  }
+  return bytes;
+}
+
 function parseIpv4(value: string): Uint8Array | null {
   const parts = value.split(".");
   if (parts.length !== 4) return null;
@@ -350,7 +359,7 @@ export function loadGeoLists(geoip: Uint8Array, geosite: Uint8Array): GeoLists {
 
   return {
     countryOf(ip: string): string | null {
-      const bytes = parseIp(ip);
+      const bytes = lookupIp(ip);
       if (!bytes) return null;
       // the longest prefix wins; on a tie, the entry listed first
       let best: { code: string; prefix: number } | null = null;
@@ -362,7 +371,7 @@ export function loadGeoLists(geoip: Uint8Array, geosite: Uint8Array): GeoLists {
       return best ? best.code : null;
     },
     matches(ip: string): string[] {
-      const bytes = parseIp(ip);
+      const bytes = lookupIp(ip);
       if (!bytes) return [];
       const codes: string[] = [];
       for (const entry of ipEntries) {

@@ -204,6 +204,24 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.equal(badMarkup.error_code, 400);
   });
 
+  await t.test('a poller whose offset is ahead (relay restarted) still gets new updates', async () => {
+    const far = 100000;
+    await api(token, 'getUpdates', { offset: far });
+    await amy.tell(BOT, { kind: 'text', text: 'after restart' });
+    const ups = (await api(token, 'getUpdates', { offset: far, timeout: 5 })).result;
+    const u = ups.find((x) => x.message?.text === 'after restart');
+    assert.ok(u, JSON.stringify(ups));
+    assert.ok(u.update_id >= far);
+    await api(token, 'getUpdates', { offset: ups.at(-1).update_id + 1 });
+  });
+
+  await t.test('chat ids named like Object methods are not chats', async () => {
+    for (const chat_id of ['#hasOwnProperty', '#isPrototypeOf', 'constructor', '__proto__', 'toString']) {
+      const r = await api(token, 'sendMessage', { chat_id, text: 'x' });
+      assert.equal(r.error_code, 403, `${chat_id}: ${JSON.stringify(r)}`);
+    }
+  });
+
   await t.test('commands are public on the profile', async () => {
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'echo', description: 'Say it back' }] })).ok, true);
     await api(token, 'setMyDescription', { description: 'Echoes what you send.' });

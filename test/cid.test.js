@@ -307,4 +307,9 @@ test('ID tokens: signature, algorithm, issuer, audience, time and nonce are all 
   await assert.rejects(verifyIdToken(make({ ...good, exp: t - 120 }), opts), /expired/);
   await assert.rejects(verifyIdToken(make({ ...good, nonce: 'n2' }), opts), /nonce/);
   await assert.rejects(verifyIdToken(make({ ...good, sub: '' }), opts), /no subject/);
+  // header or claims that are JSON but not objects are a malformed token, not a TypeError
+  await assert.rejects(verifyIdToken(`${enc(null)}.${enc(good)}.AAAA`, opts), /malformed token/);
+  await assert.rejects(verifyIdToken(`${enc({ alg: 'ES256', kid: 'k1' })}.${enc(null)}.AAAA`, opts), /malformed token/);
+  await assert.rejects(verifyIdToken(`${enc([1])}.${enc(good)}.AAAA`, opts), /malformed token/);
+  await assert.rejects(verifyIdToken(make(good, { header: { alg: 'toString', kid: 'k1' } }), opts), /not allowed/);
 });

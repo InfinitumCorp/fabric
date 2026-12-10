@@ -226,3 +226,22 @@ test('SessionManager: reset by handle drops every device of that contact', async
   await ma.reset(B);
   assert.deepEqual(Object.keys(ma.store.sessions), []);
 });
+
+test('SessionManager: a bundle whose identity is not on the signed device list is refused', async () => {
+  const ids = { [A]: await generateUserIdentity(), [B]: await generateUserIdentity() };
+  const mb = new SessionManager({ handle: B, deviceId: DEV[B], identity: ids[B], store: emptyStore(), fetchBundle: async () => {} });
+  const pub = await mb.maintainPreKeys(0);
+  // the relay's own identity, with a prekey it signed itself
+  const relayId = await generateUserIdentity();
+  const relayBox = new SessionManager({ handle: B, deviceId: DEV[B], identity: relayId, store: emptyStore(), fetchBundle: async () => {} });
+  const forged = await relayBox.maintainPreKeys(0);
+  const mk = (bundle) => new SessionManager({
+    handle: A, deviceId: DEV[A], identity: ids[A], store: emptyStore(),
+    fetchBundle: async () => bundle,
+    identityOf: async (peer) => (peer === addr(B) ? publicIdentity(ids[B]) : null),
+  });
+  await assert.rejects(mk({ identity: publicIdentity(relayId), spk: forged.spk, opk: null }).encrypt(addr(B), { text: 'secret' }), /does not match the signed device list/);
+  await assert.rejects(mk({ identity: publicIdentity(ids[B]), spk: pub.spk, opk: null }).encrypt(`${B}#dddddddddddddddd`, { text: 'x' }), /does not match/, 'device not on the list');
+  const ok = await mk({ identity: publicIdentity(ids[B]), spk: pub.spk, opk: null }).encrypt(addr(B), { text: 'hi' });
+  assert.equal((await mb.decrypt(ok, publicIdentity(ids[A]))).text, 'hi');
+});

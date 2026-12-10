@@ -79,7 +79,10 @@ export function base64urlToBytes(text: string): Uint8Array {
 
 const decodeJson = (part: string): Record<string, unknown> => {
   const bytes = base64urlToBytes(part);
-  return JSON.parse(decodeURIComponent(Array.from(bytes, (b) => `%${b.toString(16).padStart(2, "0")}`).join(""))) as Record<string, unknown>;
+  const value: unknown = JSON.parse(decodeURIComponent(Array.from(bytes, (b) => `%${b.toString(16).padStart(2, "0")}`).join("")));
+  // a JWT header and claims set are JSON objects; null, arrays or strings are a malformed token
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(VERIFY_FAILED);
+  return value as Record<string, unknown>;
 };
 
 const VERIFY_FAILED = "That sign-in couldn't be verified. Please try again.";

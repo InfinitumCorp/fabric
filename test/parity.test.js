@@ -90,3 +90,12 @@ test('link previews: addresses that reach the relay itself or private networks o
   }
   for (const ip of ['2606:4700:4700::1111', '64:ff9b::808:808', '::ffff:8.8.8.8']) assert.equal(isPublicAddress(ip), true, ip);
 });
+
+test('cleanSlow and locOf: null, empty and arrays are invalid, not zero', () => {
+  for (const bad of [null, '', [], true, '1e2', ' 5']) assert.equal(cleanSlow(bad), null, JSON.stringify(bad));
+  assert.equal(cleanSlow(0), 0);
+  assert.equal(cleanSlow('30'), 30);
+  for (const bad of [null, '', []]) assert.equal(locOf({ loc: { lat: bad, lon: bad } }), null, JSON.stringify(bad));
+  assert.deepEqual(locOf({ loc: { lat: 0, lon: 0 } }), { lat: 0, lon: 0 });
+  assert.equal(locOf({ loc: { lat: '51.5', lon: '-0.12' } }).lat, 51.5);
+});

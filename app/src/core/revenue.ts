@@ -95,18 +95,42 @@ export function billingNotice(search: string): string | null {
   return null;
 }
 
-export function createRevenueClient(opts: Opts) {
+/** How long one billing request may take before it fails instead of leaving the screen busy. */
+export const REVENUE_TIMEOUT_MS = 20_000;
+
+/** A Checkout or portal address from the revenue API, opened in a browser: HTTPS only. */
+function httpsUrl(value: unknown, code: string): string {
+  if (typeof value !== "string" || !/^https:\/\/[^\s/]/i.test(value)) throw new Error(code);
+  return value;
+}
+
+export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
   const base = opts.baseUrl.replace(/\/+$/, "");
   async function call(method: string, path: string, body?: unknown, auth = true) {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (auth) headers.Authorization = `Bearer ${await opts.token()}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await opts.fetch(`${base}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
+    // AbortController + setTimeout rather than AbortSignal.timeout, which Hermes lacks
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? REVENUE_TIMEOUT_MS);
+    let res: Response;
+    let parsed: unknown;
+    try {
+      res = await opts.fetch(`${base}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: abort.signal,
+      });
+      parsed = await res.json().catch(() => ({}));
+    } catch (e) {
+      if (abort.signal.aborted) throw new RevenueError(0, "timeout", "Billing request failed (timeout)");
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+    // a body of null, a number or a list is no answer at all
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as Record<string, any>;
     if (!res.ok) {
       const err = (data as { error?: { code?: string; message?: string } })?.error ?? {};
       throw new RevenueError(res.status, err.code ?? `http_${res.status}`, err.message ?? `Billing request failed (${res.status})`);
@@ -121,7 +145,7 @@ export function createRevenueClient(opts: Opts) {
     },
     async fabricPlan(): Promise<FabricPlan> {
       const data = await call("GET", "/v1/me/entitlements");
-      const fabric = data.products?.find((p: any) => p.product === PRODUCT);
+      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p.product === PRODUCT);
       if (!fabric) throw new Error("no_fabric_entitlement");
       return {
         plan: fabric.plan,
@@ -139,8 +163,7 @@ export function createRevenueClient(opts: Opts) {
     /** Stripe Checkout URL for a plan. */
     async startCheckout(planId: string, quantity: number, returnUrl: string): Promise<string> {
       const data = await call("POST", "/v1/subscriptions/checkout", { planId, quantity: seatCount(quantity), returnUrl });
-      if (typeof data.url !== "string") throw new Error("no_checkout_url");
-      return data.url;
+      return httpsUrl(data.url, "no_checkout_url");
     },
     /** Upgrade to FABRIC Business: switch to a business org, then Checkout with the seat count. */
     async upgradeToBusiness(seats: number, returnUrl: string, orgName?: string): Promise<string> {
@@ -150,8 +173,7 @@ export function createRevenueClient(opts: Opts) {
     /** Stripe customer-portal URL. */
     async billingPortal(returnUrl: string): Promise<string> {
       const data = await call("POST", "/v1/billing/portal", { returnUrl });
-      if (typeof data.url !== "string") throw new Error("no_portal_url");
-      return data.url;
+      return httpsUrl(data.url, "no_portal_url");
     },
     async grantDataConsent(): Promise<void> {
       await call("POST", "/v1/consents", { product: PRODUCT, purpose: "data_licensing" });

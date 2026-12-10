@@ -265,8 +265,9 @@ test('sfu cluster: separate node processes, a room spilling onto a second node',
 
 test('sfu node control socket: replies, unknown and broken messages, a replaced or dropped relay', async () => {
   const node = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: quiet });
-  const url = `ws://127.0.0.1:${node.port}/ctl?token=${nodeToken(SECRET, 'ctl')}`;
-  const open = () => new Promise((resolve, reject) => { const ws = new WebSocket(url); ws.on('open', () => resolve(ws)); ws.on('error', reject); });
+  // each control token opens one connection: a reconnecting relay signs a new one (a second later)
+  const url = (later = 0) => `ws://127.0.0.1:${node.port}/ctl?token=${nodeToken(SECRET, 'ctl', '', Date.now() + later)}`;
+  const open = (later = 0) => new Promise((resolve, reject) => { const ws = new WebSocket(url(later)); ws.on('open', () => resolve(ws)); ws.on('error', reject); });
   const ask = (ws, m) => new Promise((resolve) => {
     const on = (raw) => { const r = JSON.parse(raw); if (r.id === m.id) { ws.off('message', on); resolve(r.r); } };
     ws.on('message', on);
@@ -284,7 +285,7 @@ test('sfu node control socket: replies, unknown and broken messages, a replaced 
     assert.equal(node.sfu.stats().members, 1);
     // a second control connection replaces the first, which is closed with 4000
     const closed = new Promise((resolve) => a.on('close', (code) => resolve(code)));
-    const b = await open();
+    const b = await open(1000);
     assert.equal(await closed, 4000);
     assert.equal(await ask(b, { id: 4, t: 'nonsense' }), 'unknown', 'the new one is served');
     // the relay going away ends the members it signalled for

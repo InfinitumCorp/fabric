@@ -236,3 +236,47 @@ test('relay without phone config says so and serves no SDK', async (t) => {
   assert.equal((await c.ask({ type: 'phone_status' }, 'phone_status')).enabled, false);
   await assert.rejects(c.ask({ type: 'phone_token' }, 'phone_token'), /not configured/);
 });
+
+test('relay: a voicemail too big to seal is deleted from Twilio; one whose fetch failed is kept there', async (t) => {
+  const sent = [];
+  let mode = 'fail';
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, init });
+    if (url.endsWith('.mp3')) {
+      if (mode === 'fail') return new Response('busy', { status: 503 });
+      return new Response(new Uint8Array(8), { status: 200, headers: { 'content-length': String(5 * 1024 * 1024) } });
+    }
+    if (init?.method === 'DELETE') return new Response('', { status: 204 });
+    return new Response('{}', { status: 404 });
+  };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (const [m, sid] of [['fail', 'RE' + 'a'.repeat(32)], ['huge', 'RE' + 'b'.repeat(32)]]) {
+    mode = m;
+    await webhook(port, '/api/phone/recording?n=%2B15550001111&peer=%2B15557654321', { RecordingStatus: 'completed', RecordingSid: sid, RecordingDuration: '5' });
+    const deleted = sent.some((s) => s.init?.method === 'DELETE' && s.url.endsWith(`/Recordings/${sid}.json`));
+    assert.equal(deleted, m === 'huge', `${m}: deleted from Twilio only when it can never be sealed`);
+  }
+});
+
+test('relay: a flood of incoming texts does not grow an account history without bound', async (t) => {
+  const fetchImpl = async () => new Response('{}', { status: 404 });
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (let i = 0; i < 70; i++) {
+    const r = await webhook(port, '/api/phone/sms', { To: '+15550001111', From: '+15557654321', Body: `spam ${i}` });
+    assert.equal(r.status, 200, 'Twilio still gets an answer');
+  }
+  const { events } = await ana.ask({ type: 'phone_log' }, 'phone_log');
+  assert.equal(events.length, 60);
+});

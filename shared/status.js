@@ -54,6 +54,7 @@ export function applyStatus(store, from, st, ts, now = Date.now()) {
   if (i >= 0) return false;
   list.push({ ...st, ts });
   list.sort((a, b) => a.ts - b.ts);
+  if (list.length > MAX_STATUSES) list.splice(0, list.length - MAX_STATUSES); // one contact can't fill the vault
   return true;
 }
 

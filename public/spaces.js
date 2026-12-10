@@ -441,7 +441,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     li.append(head, el('strong', 'sp-ad-title', ad.headline));
     if (ad.body) li.append(el('div', 'sp-ad-body small', ad.body));
     const go = btn('ghost sp-ad-cta', `${ad.cta} ↗`, async () => {
-      try { const r = await request({ type: 'ads_click', id: ad.id }); window.open(r.url, '_blank', 'noopener,noreferrer'); } catch (e) { toast(e.message); }
+      try { const r = await request({ type: 'ads_click', id: ad.id }); if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That link is not an https address.'); window.open(r.url, '_blank', 'noopener,noreferrer'); } catch (e) { toast(e.message); }
     });
     li.append(go);
     return li;
@@ -726,6 +726,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       const r = await request({ type: 'plus_checkout' });
       if (r.stub) { toast('FabriC++ Plus is on (test activation, no payment)'); return; }
       $('pl-msg').textContent = 'Opened the Stripe test-mode checkout. Plus turns on here when Stripe confirms the test payment.';
+      if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That checkout link is not an https address.');
       window.open(r.url, '_blank', 'noopener,noreferrer');
     } catch (e) { $('pl-msg').textContent = e.message; }
   };

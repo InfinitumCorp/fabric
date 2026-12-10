@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
 import { runTask, calc, parseDuration, fmtDuration, MAX_REMINDERS } from '../server/scalvs-tasks.js';
 import Anthropic from '@anthropic-ai/sdk';
-import { createAi, aiFromEnv, DEFAULT_MODEL } from '../server/scalvs-ai.js';
+import { createAi, aiFromEnv, DEFAULT_MODEL, idleSweeper } from '../server/scalvs-ai.js';
 import { SCALVS_HANDLE } from '../server/scalvs.js';
 import { generateUserIdentity, generateSigningKey, ownershipProof } from '../shared/crypto.js';
 import { SessionManager, emptyStore } from '../shared/session.js';
@@ -31,7 +31,7 @@ test('calc: arithmetic without eval, precedence, functions, nothing else', () =>
   assert.equal(calc('1,000 * 3'), 3000);
   assert.equal(calc('6 × 7 ÷ 2'), 21);
   assert.ok(Math.abs(calc('pi') - Math.PI) < 1e-12);
-  for (const bad of ['process.exit()', '2+', '(1', 'constructor', '1/0', 'alert(1)', '']) assert.throws(() => calc(bad), bad);
+  for (const bad of ['process.exit()', '2+', '(1', 'constructor', '1/0', 'alert(1)', '', 'constructor(5)+1', 'toString(1)', '__proto__']) assert.throws(() => calc(bad), bad);
   assert.throws(() => calc('('.repeat(150) + '1' + ')'.repeat(150)), 'deep nesting is refused');
 });
 
@@ -299,6 +299,27 @@ test('Scalvs end to end: text +scalvs, it runs the task and replies, end-to-end 
   });
 });
 
+test('Scalvs: one slow AI answer does not hold up other people', { timeout: 30_000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-'));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ai = { ask: async (_handle, text) => { await gate; return `AI did: ${text}`; } };
+  const relay = await createRelay({ port: 0, dataFile: path.join(dir, 'fabric.db'), log: () => {}, scalvs: { stateFile: path.join(dir, 'scalvs.json'), ai } });
+  t.after(async () => { release(); await relay.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await relay.scalvsReady;
+  const amy = await newAccount('@amyslow.veil');
+  amy.session = await signIn(relay.port, amy);
+  const ben = await newAccount('@benfast.veil');
+  ben.session = await signIn(relay.port, ben);
+  t.after(() => { amy.session.c.close(); ben.session.c.close(); });
+  const slow = textScalvs(relay.port, amy, 'write me a long poem');
+  await new Promise((r) => setTimeout(r, 300)); // amy's task is now waiting on the AI
+  const fast = await textScalvs(relay.port, ben, 'calc 6*7');
+  assert.equal(fast.text, '6*7 = 42', 'ben is answered while amy waits');
+  release();
+  assert.equal((await slow).text, 'AI did: write me a long poem');
+});
+
 test('Scalvs off: the handle stays reserved and the API says so', async (t) => {
   const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
   t.after(() => relay.close());
@@ -406,4 +427,18 @@ test('open-model files are pinned: the pinned commit, and nothing kept or loaded
     if (qwen.files[f]) assert.equal(p.sha256, qwen.files[f].sha256, f);
   }
   assert.throws(() => localPins({ models: {} }), /no commit/);
+});
+
+test('AI chats idle past the limit and quota counters from earlier days are dropped', () => {
+  let t = Date.UTC(2026, 11, 10, 12);
+  const chats = new Map([['old', { at: t - 2 * 3600_000 }], ['fresh', { at: t - 60_000 }]]);
+  const used = new Map([['old', { day: '2026-12-09', n: 3 }], ['fresh', { day: '2026-12-10', n: 1 }]]);
+  const sweep = idleSweeper(chats, used, () => t, 3600_000);
+  sweep();
+  assert.deepEqual([...chats.keys()], ['fresh']);
+  assert.deepEqual([...used.keys()], ['fresh']);
+  chats.set('x', { at: 0 }); t += 1000; sweep();
+  assert.ok(chats.has('x'), 'at most one sweep a minute');
+  t += 60_000; sweep();
+  assert.ok(!chats.has('x'));
 });

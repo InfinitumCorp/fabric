@@ -79,7 +79,7 @@ need. If a node goes down, its members get `sfu_closed` and their clients rejoin
 | Variable | Where | Meaning |
 |---|---|---|
 | `FABRIC_SFU_NODES` | relay | Comma-separated node origins, such as `wss://sfu1.example.com:8800`. When set, the relay forwards no media itself. |
-| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket and the node↔node links, each link token bound to one room. |
+| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket (each opens one control connection; a replayed copy is refused) and the node↔node links, each link token bound to one room. |
 | `FABRIC_SFU_NODE_CAP` | relay | Members of one room per node before the room spills onto another node (default 25). |
 | `FABRIC_SFU_NODES` regions | relay | A node may carry a region: `eu=wss://sfu1.example.com:8800,us=wss://sfu2.example.com:8800`. Then a device joining a large call sends its time zone (`Europe/Berlin`; only then, only to its own relay, never stored or passed to the node) and goes to a node in its region: one already in the room if it has room, else a fresh one there linked to the others. People far apart each talk to a node near them; only the node-to-node link crosses the distance. |
 | `FABRIC_SFU_REGION_ZONES` | relay | Which time zones belong to which region, longest prefix first: `eu:Europe/,Africa/;ru:Europe/Moscow,Asia/Yekaterinburg;us:America/`. Default: `eu` = Europe/ and Africa/, `us` = America/, `asia` = Asia/, Australia/ and Pacific/. |
@@ -182,7 +182,10 @@ in FabriC++ call history). Browsers and tablets without a SIM don't show the but
 
 Toll-fraud guards: only allowed calling codes, no US premium-rate numbers (900/976), outgoing calls capped at
 30 an hour and texts at 60 an hour per account, a 4-hour call limit, and caller ID is always the account's own number
-or one of its own burners.
+or one of its own burners. Incoming texts and calls are written to an account's history at up to 600 an hour (60 at
+once); past that, calls still ring but no history row is kept. Voicemail audio is deleted from Twilio once it is sealed
+to the account's devices, or when it never can be (no device keys, over 4 MB); if fetching it fails, Twilio's copy is
+kept.
 
 ### Burner numbers (add-on, paused)
 
@@ -204,7 +207,7 @@ In the Phone tab, each one-tap action does one thing:
 - **Emergency burn code** (primary device only) is for a lost or taken phone. It is 32 letters and digits, shown once. With your handle, it burns every burner number from any browser at `/burn.html`, without signing in.
   - The relay keeps only a hash of the code. It accepts that hash only in a message signed by the account key, so a linked device or a stolen session can't set a code of its own.
   - The code works once. A wrong handle and a wrong code get the same answer.
-  - Tries are limited to 5 an hour per address and 10 a day per account.
+  - Tries are limited to 5 an hour per client address. There is no per-account cap: the code has 160 random bits, and a cap would let anyone lock the owner out.
 
 When a bundle runs out, the relay burns the lines it no longer covers.
 
@@ -419,6 +422,7 @@ WebAssembly can use several threads. Try it in Chrome with the built-in models h
 | `FABRIC_MODELS=0` | Turn the model pass-through off (browsers with a built-in model still have AI). |
 | `FABRIC_MODEL_SOURCE` | Where model files come from (default `https://huggingface.co`; any mirror with the same `/<org>/<repo>/resolve/main/<file>` layout). |
 | `FABRIC_MODEL_DIR` | Cache folder (default `data/models`). Files placed here by hand are served without asking the source. |
+| `FABRIC_MODEL_MAX_FILLS` | Uncached model downloads running at once across all clients (default 12; each can take up to 1.5 GB of disk). Past it a device gets 503 and retries. |
 
 ## Desktop app (Windows, macOS)
 
@@ -540,8 +544,11 @@ Accounts already over the device limit keep their devices; they just can't add m
   (`https://buy.stripe.com/test_…`); anything else is ignored. The app opens it with an opaque
   `client_reference_id` (Stripe never sees the `+name`). Point a test-mode webhook at
   `POST /api/plus/stripe` with `FABRIC_STRIPE_WEBHOOK_SECRET` (`whsec_…`):
-  `checkout.session.completed` grants 31 days, `invoice.paid` renews. Signatures are checked
-  (5-minute tolerance), events are processed once, and **any event with `livemode: true` is refused**.
+  `checkout.session.completed` grants 31 days once `payment_status` is `paid` (delayed methods
+  such as bank debits grant on `checkout.session.async_payment_succeeded`), `invoice.paid` renews
+  (every subscription on the account counts). Subscribe the webhook to those three events.
+  Signatures are checked (5-minute tolerance), events are processed once (a grant that fails is
+  rolled back, so Stripe's retry goes through), and **any event with `livemode: true` is refused**.
 - `live` is refused on purpose. Going live (live keys, tax, refunds, receipts, terms) is a decision
   for Infinitum, not a config flag.
 
@@ -583,7 +590,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement only works from the machine itself (no proxy). |
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
-| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy). |
+| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy): the last entry, the one your proxy added. With N proxies of yours in a row (a CDN, then nginx) set it to N. Entries further left are the client's own and are ignored. |
 | `FABRIC_HOST` | Address to listen on (default every interface). Behind a proxy on the same machine use `127.0.0.1`, so nobody reaches the relay around the proxy with a forged `X-Forwarded-For`. A reference systemd unit is in `deploy/fabric-relay.service`. |
 | `FABRIC_REGISTER_POW_BITS` | Work a new address costs (`shared/pow.js`): leading zero bits of SHA-256 over the connection's nonce, the handle and a counter. Default 16 (about 65,000 hashes, under a second in a browser); 0 turns it off; at most 28. Signing in to an existing address, or registering with a Cumulus://ID that has no address yet, costs nothing. |
 | `FABRIC_NEW_ADDRESSES_PER_DAY` | How many new addresses one network may make per day (default 50, refilled evenly; `0` = no cap). Set it with mobile carrier NAT in mind: many phones can share one address. A network is an IPv4 /24 or an IPv6 /48, so moving across neighbouring addresses doesn't help. Signing back in, and new addresses backed by a Cumulus://ID that has none yet, don't count. Loopback is exempt, so behind a proxy it only works with `FABRIC_TRUST_PROXY=1`. Counts are in memory and reset when the relay restarts. |

@@ -10,3 +10,9 @@ test("redacts user ids, tokens and bodies", () => {
   assert.ok(!out.includes("meet at 9"));
   assert.match(out, /\[user\]/);
 });
+
+test("tokens, secrets and bodies with escaped quotes are redacted", () => {
+  const out = redact('access_token=abc123secret body="a \\"b\\" hidden"');
+  assert.ok(!out.includes("abc123secret"), out);
+  assert.ok(!out.includes("hidden"), out);
+});

@@ -103,3 +103,10 @@ test("refuses an ID token with the wrong nonce, audience, issuer, expiry or key"
   await assert.rejects(check(await other.sign()));
   await assert.rejects(check("not-a-token"));
 });
+
+test("a token whose header or claims are not JSON objects is refused with the usual message", async () => {
+  const opts = { issuer: ISSUER, nonce: "nn", keys: [{ kty: "EC", crv: "P-256" }] as Jwk[], verify: async () => true };
+  for (const [h, c] of [[null, {}], [{ alg: "ES256" }, null], [[1], {}], [{ alg: "ES256" }, "x"]]) {
+    await assert.rejects(verifyIdToken(`${b64u(JSON.stringify(h))}.${b64u(JSON.stringify(c))}.AAAA`, opts), /couldn't be verified/);
+  }
+});

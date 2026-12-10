@@ -289,7 +289,13 @@ function setupScreenPicker(ses) {
   }, { useSystemPicker: true });
 }
 
+// One picker at a time: its IPC handlers are global, so a second request while one is open is
+// declined instead of throwing on the duplicate handler and leaving an orphaned window.
+let picking = false;
+
 function pickSource() {
+  if (picking) return Promise.resolve(null);
+  picking = true;
   return new Promise((resolve) => {
     let sources = [];
     const picker = new BrowserWindow({
@@ -309,7 +315,11 @@ function pickSource() {
     picker.setMenu(null);
     picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     picker.webContents.on('will-navigate', (e) => e.preventDefault());
+    let finished = false;
     const finish = (id) => {
+      if (finished) return;
+      finished = true;
+      picking = false;
       ipcMain.removeHandler('picker:sources');
       ipcMain.removeAllListeners('picker:choose');
       resolve(sources.find((s) => s.id === id) || null);
@@ -325,7 +335,7 @@ function pickSource() {
     ipcMain.on('picker:choose', (e, id) => { if (e.sender === picker.webContents) finish(id); });
     picker.on('closed', () => finish(null));
     picker.loadFile(path.join(__dirname, 'ui', 'picker.html'));
-  });
+  }).catch((e) => { picking = false; throw e; }); // the window could not be made: the next request may try again
 }
 
 // ---------- bot deep links: fabric://bot/<name>?start=<param> ----------

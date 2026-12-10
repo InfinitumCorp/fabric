@@ -54,7 +54,10 @@ export function pkce() {
 }
 
 function decodePart(part) {
-  try { return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
+  let v;
+  try { v = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('malformed token'); // header and claims are JSON objects
+  return v;
 }
 
 /**
@@ -66,7 +69,7 @@ export async function verifyIdToken(jwt, { issuer, clientId, nonce, keys, now = 
   if (parts.length !== 3) throw new Error('malformed token');
   const header = decodePart(parts[0]);
   const claims = decodePart(parts[1]);
-  const alg = ALGS[header.alg];
+  const alg = typeof header.alg === 'string' && Object.hasOwn(ALGS, header.alg) ? ALGS[header.alg] : null;
   if (!alg) throw new Error(`token algorithm ${header.alg} not allowed`);
   const jwk = await keys(header.kid);
   if (!jwk || jwk.kty !== alg.kty || (jwk.alg && jwk.alg !== header.alg) || (jwk.use && jwk.use !== 'sig')) throw new Error('unknown signing key');

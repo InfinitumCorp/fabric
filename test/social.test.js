@@ -62,3 +62,12 @@ test('reports: one row per reporter, target and category a day, and at most 50 a
   assert.ok(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'abuse' }).id, 'the next day works again');
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter = '@me_1.veil'").get().n, 51);
 });
+
+test('reports: the daily cap counts the last 24 hours up to now, not reports stamped ahead of a clock set back', () => {
+  const { social, tick } = setup();
+  tick(30 * 86_400_000); // the clock runs 30 days ahead...
+  for (let i = 0; i < 50; i++) social.report('@me_1.veil', { handle: `@target_${i}.veil`, category: 'spam' });
+  assert.throws(() => social.report('@me_1.veil', { handle: '@one_more.veil', category: 'spam' }), (e) => e.status === 429);
+  tick(-29 * 86_400_000); // ...and is set back
+  assert.match(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'spam' }).id, /^[A-Za-z0-9_-]{16}$/);
+});

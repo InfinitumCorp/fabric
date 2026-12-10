@@ -3027,7 +3027,7 @@ async function readQr(source) {
 function stopScan() {
   if (!scan) return;
   clearInterval(scan.timer);
-  for (const t of scan.stream.getTracks()) t.stop();
+  for (const t of scan.stream?.getTracks() || []) t.stop(); // no stream yet: still asking for the camera
   $('dev-video').srcObject = null;
   $('dev-scanner').classList.add('hidden');
   scan = null;
@@ -3037,15 +3037,21 @@ $('dev-scan').onclick = async () => {
   const msg = $('dev-msg');
   msg.className = 'small'; msg.textContent = '';
   if (scan) return;
+  // claimed before the camera prompt: a second tap while it is open must not start a second
+  // camera, and a camera that fails to play must still be stopped (it stayed on before)
+  const mine = { stream: null, timer: null };
+  scan = mine;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    if (scan !== mine) { for (const t of stream.getTracks()) t.stop(); return; } // stopped while asking
+    mine.stream = stream;
     const video = $('dev-video');
     video.srcObject = stream;
     await video.play();
+    if (scan !== mine) return;
     $('dev-scanner').classList.remove('hidden');
     let busy = false;
-    scan = {
-      stream,
+    Object.assign(mine, {
       timer: setInterval(async () => {
         if (busy) return;
         busy = true;
@@ -3056,9 +3062,10 @@ $('dev-scan').onclick = async () => {
           stopScan(); msg.className = 'error small'; msg.textContent = err.message;
         } finally { busy = false; }
       }, 250),
-    };
+    });
   } catch (err) {
-    stopScan();
+    if (scan === mine) stopScan();
+    else for (const t of mine.stream?.getTracks() || []) t.stop();
     msg.className = 'error small';
     msg.textContent = err.name === 'NotAllowedError' ? 'Camera access was refused. Paste the code instead.'
       : err.name === 'NotFoundError' ? 'No camera found. Paste the code instead.' : err.message;

@@ -3152,6 +3152,9 @@ $('restore-form').onsubmit = async (e) => {
       try { file = JSON.parse(await fileEl.files[0].text()); } catch { throw new Error('That is not a FabriC++ backup file.'); }
     }
     const content = await openBackup($('restore-key').value, file);
+    // the address outside the sealed box is not authenticated: the Cumulus link was checked
+    // against it, so the address inside must be the same one
+    if (cloudBackup && content.handle !== cloudBackup.handle) throw new Error('The backup from Cumulus is for another address.');
     const accountKey = content.account;
     // continue the account's signed device list (or start one if the relay forgot it)
     let base = { v: 3, handle: content.handle, version: 0, account: accountKey.publicJwk, devices: [] };

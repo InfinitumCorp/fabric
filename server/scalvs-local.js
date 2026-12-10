@@ -164,6 +164,9 @@ export function createLocalAi({ dir, source, pins = null, dailyPerUser = 50, gen
     if (!quota(handle)) throw Object.assign(new Error('quota'), { userMessage: `You've used today's ${dailyPerUser} AI tasks. Built-in tasks still work; AI tasks reset at midnight UTC.` });
     let g;
     try { g = await warm(); } catch {
+      // nothing ran: asking again while the model downloads must not use up the day's tasks
+      const u = used.get(handle);
+      if (u && u.n > 0) u.n--;
       throw Object.assign(new Error('model unavailable'), { userMessage: 'My AI model is still downloading or failed to load. Built-in tasks work meanwhile; try again in a few minutes.' });
     }
     let chat = chats.get(handle);

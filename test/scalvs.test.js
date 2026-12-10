@@ -349,6 +349,16 @@ test('open-model AI tasks: no key, short history per chat, daily cap, help says 
   assert.doesNotMatch(help, /Anthropic/);
 });
 
+test('open-model AI tasks: a task refused because the model is not ready does not count against the day', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'scalvs-noload-'));
+  const dir = path.join(tmp, 'not-a-dir');
+  fs.writeFileSync(dir, ''); // the model folder can't be made: loading fails at once
+  try {
+    const ai = createLocalAi({ dir, source: 'http://127.0.0.1:9', dailyPerUser: 2, log: () => {} });
+    for (let i = 0; i < 4; i++) await assert.rejects(ai.ask('@amy.veil', 'hi'), (e) => /still downloading/.test(e.userMessage), `try ${i + 1}`);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('open-model files: missing ones are fetched, a cut-off download resumes with a Range request', async (t) => {
   const body = Buffer.from('x'.repeat(10_000));
   const ranges = [];

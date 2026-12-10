@@ -452,3 +452,15 @@ test('AI chats idle past the limit and quota counters from earlier days are drop
   t += 60_000; sweep();
   assert.ok(!chats.has('x'));
 });
+
+test('AI chat sweep keeps running after the clock is set back, and drops chats stamped far ahead', () => {
+  let t = Date.UTC(2026, 11, 10, 12);
+  const chats = new Map([['ahead', { at: t + 2 * 3600_000 }], ['fresh', { at: t - 60_000 }]]);
+  const sweep = idleSweeper(chats, new Map(), () => t, 3600_000);
+  sweep();
+  assert.deepEqual([...chats.keys()], ['fresh']);
+  t -= 3 * 3600_000; // clock stepped back 3 h
+  chats.set('old', { at: t - 2 * 3600_000 });
+  sweep();
+  assert.ok(!chats.has('old'), 'a clock set back does not hold off the sweep');
+});

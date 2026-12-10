@@ -38,7 +38,7 @@ import {
 import { installDesk, SAVED, plainText } from '/desk.js';
 import { installBots } from '/bots-ui.js';
 import { isBotHandle } from '/shared/bots.js';
-import { avatarOf, isNewer, needsProfile, profilePayload, AVATAR_PX } from '/shared/profile.js';
+import { avatarOf, isNewer, needsProfile, nextVersion, profilePayload, AVATAR_PX } from '/shared/profile.js';
 import { waExtrasOf, dropFromBlocked, mentionsMe } from '/shared/wa.js';
 import { installWa } from '/wa.js';
 import { installStatus } from '/status.js';
@@ -783,7 +783,7 @@ async function broadcastProfile() {
 }
 
 async function setMyPhoto(data) {
-  db.profile = { data, v: Date.now(), ...(db.profile?.about ? { about: db.profile.about } : {}) };
+  db.profile = { data, v: nextVersion(db.profile), ...(db.profile?.about ? { about: db.profile.about } : {}) };
   db.profileSent = {};
   await persist();
   refreshAvatars();
@@ -793,7 +793,7 @@ async function setMyPhoto(data) {
 
 /** Crop a square (centre, zoomed by `zoom`, nudged by dx/dy in -1..1) and shrink it to AVATAR_PX. */
 async function setMyAbout(about) {
-  db.profile = { data: db.profile?.data || null, v: Date.now(), ...(about ? { about } : {}) };
+  db.profile = { data: db.profile?.data || null, v: nextVersion(db.profile), ...(about ? { about } : {}) };
   db.profileSent = {};
   await persist();
   toast(about ? 'About updated' : 'About removed');

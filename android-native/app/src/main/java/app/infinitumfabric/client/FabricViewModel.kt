@@ -341,6 +341,8 @@ class FabricViewModel(
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { revenue.entitlement(token) } }
                 .onSuccess {
+                    // signed out (or into another account) while this was loading: not this session's plan
+                    if (liveToken() != token) return@onSuccess
                     entitlement = it
                     billingOpen = false
                 }
@@ -367,6 +369,7 @@ class FabricViewModel(
             error = null
             try {
                 val url = withContext(Dispatchers.IO) { open(token) }
+                if (liveToken() != token) return@launch // signed out meanwhile: don't open that account's billing
                 billingOpen = true
                 browserUrl = url
             } catch (thrown: Throwable) {

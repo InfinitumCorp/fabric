@@ -329,7 +329,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
 
   function allowedFrom(v) {
     let list = v;
-    if (typeof v === 'string') { try { list = JSON.parse(v); } catch { list = v.split(','); } }
+    if (typeof v === 'string') { try { list = parseJson(v); } catch { list = v.split(','); } }
     if (!Array.isArray(list) || !list.length) return null;
     return list.map(String).filter((t) => UPDATE_TYPES.includes(t));
   }
@@ -538,7 +538,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     },
     setMyCommands(r, q) {
       let list = q.commands;
-      if (typeof list === 'string') { try { list = JSON.parse(list); } catch { throw bad('commands is not valid JSON'); } }
+      if (typeof list === 'string') { try { list = parseJson(list); } catch { throw bad('commands is not valid JSON'); } }
       try { update(r.meta.handle, { commands: list }); } catch (e) { throw bad(e.message); }
       return true;
     },

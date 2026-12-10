@@ -243,6 +243,9 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.deepEqual(info.commands, [{ command: 'echo', description: 'Say it back' }]);
     assert.equal(info.about, 'Echoes what you send.');
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'Bad Name', description: 'x' }] })).error_code, 400);
+    // a list given as text is parsed like a JSON body: an item {"toString": 1} is a bad item (400), not an internal error
+    assert.equal((await api(token, 'setMyCommands', { commands: '[{"command": {"toString": 1}, "description": "x"}]' })).error_code, 400);
+    assert.equal((await api(token, 'getUpdates', { allowed_updates: '[{"toString": 1}]', timeout: 0 })).ok, true);
   });
 
   await t.test('groups: privacy mode passes only commands, mentions and replies', async () => {

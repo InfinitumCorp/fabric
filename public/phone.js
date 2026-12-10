@@ -207,8 +207,9 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       const bytes = Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
+      audio.onended = audio.onerror = () => URL.revokeObjectURL(url);
+      // a refused play (autoplay blocked, unplayable audio) never ends: release the decrypted copy now
+      try { await audio.play(); } catch (e) { URL.revokeObjectURL(url); throw e; }
     } catch (e) {
       note(`Could not play the voicemail: ${e.message}`);
     } finally {

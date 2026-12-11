@@ -14,6 +14,9 @@
   const token = () => (window.CumulusBar && window.CumulusBar.token()) || null;
   let plans = [];
   let busy = false;
+  // load() runs at start and again when the account bar signs in; only the newest run may paint,
+  // or a slower signed-out run would overwrite the plan with "could not be loaded"
+  let loads = 0;
 
   const show = (el, text) => { el.textContent = text || ""; el.hidden = !text; };
   const price = (p) => p.priceCents === 0 ? "Free"
@@ -54,9 +57,11 @@
   }
 
   async function load() {
+    const run = ++loads;
     show($("error"), "");
     try {
       const c = await call("GET", "/v1/catalog");
+      if (run !== loads) return;
       // as the apps do (app/src/core/revenue.ts fabricPlans): a plan without an id or name, with a price
       // that isn't whole non-negative cents or an interval other than month/year is left out (it would
       // read "$NaN / undefined"), and one entry per id
@@ -68,13 +73,14 @@
         seen.add(p.id);
         return true;
       });
-    } catch { show($("error"), "Plans could not be loaded."); }
+    } catch { if (run !== loads) return; show($("error"), "Plans could not be loaded."); }
     let current = null;
     if (token()) {
       try {
         const e = await call("GET", "/v1/me/entitlements");
+        if (run !== loads) return;
         current = (e.products || []).find((p) => p.product === "fabric") || null;
-      } catch (err) { show($("error"), err.message); }
+      } catch (err) { if (run !== loads) return; show($("error"), err.message); }
     }
     const name = current && ((plans.find((p) => p.id === current.plan) || {}).name || current.plan);
     $("current").textContent = !token() ? "Sign in with your Cumulus://ID to see your plan and upgrade."

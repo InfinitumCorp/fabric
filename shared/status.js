@@ -10,7 +10,7 @@
 export const STATUS_TTL = 24 * 3600e3;
 export const MAX_STATUS_TEXT = 700;
 export const MAX_STATUSES = 30; // of mine at once
-export const STATUS_BGS = ['#111820', '#2454dd', '#1f6f5c', '#8a3b2e', '#5b4a8a', '#6b6f75'];
+export const STATUS_BGS = ['#111820', '#1c242c', '#232c36', '#2e3842', '#3a4450', '#4a5560'];
 const SID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const IMG_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -46,7 +46,7 @@ export function expireStatuses(store, now = Date.now()) {
 
 /** Add or remove a contact's status. Returns true when something changed. */
 export function applyStatus(store, from, st, ts, now = Date.now()) {
-  if (!st || now - ts >= STATUS_TTL) return false;
+  if (!st || !Number.isFinite(ts) || now - ts >= STATUS_TTL) return false; // NaN would pass the age check and never expire
   store.from ??= {};
   const list = (store.from[from] ??= []);
   const i = list.findIndex((s) => s.sid === st.sid);
@@ -54,6 +54,7 @@ export function applyStatus(store, from, st, ts, now = Date.now()) {
   if (i >= 0) return false;
   list.push({ ...st, ts });
   list.sort((a, b) => a.ts - b.ts);
+  if (list.length > MAX_STATUSES) list.splice(0, list.length - MAX_STATUSES); // one contact can't fill the vault
   return true;
 }
 

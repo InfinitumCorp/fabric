@@ -15,11 +15,13 @@
 
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { Buckets } from './limits.js';
+import { oprfKey, evaluate, entryFor, PREFIX_RE } from '../shared/numberlookup.js';
 
 export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const LINK_TTL_MS = 365 * 86_400_000;      // re-verify yearly: carriers recycle numbers
 export const MAX_LOOKUP = 50;                      // numbers per lookup request
 export const CODE_RE = /^\d{4,10}$/;
+const VERIFY_TIMEOUT_MS = 10_000;                   // one Twilio Verify request
 const MAX_WRONG = 5;                               // wrong codes before an attempt is void
 const PENDING_TTL_MS = 10 * 60_000;
 
@@ -27,7 +29,7 @@ export const numberMac = (pepper, number) => createHmac('sha256', pepper).update
 
 export function linksFromEnv(env = process.env) {
   const pepper = env.FABRIC_NUMBER_PEPPER || '';
-  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+\d{1,3}$/.test(c));
+  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c));
   if (env.FABRIC_NUMBER_VERIFY === 'dev') return { mode: 'dev', pepper: pepper || null, countries };
   const user = env.TWILIO_API_KEY_SID || env.TWILIO_ACCOUNT_SID;
   const pass = env.TWILIO_API_KEY_SECRET || env.TWILIO_AUTH_TOKEN;
@@ -40,11 +42,18 @@ export function linksFromEnv(env = process.env) {
 export function twilioVerifier({ serviceSid, user, pass, fetchImpl = globalThis.fetch }) {
   const auth = 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
   const post = async (path, form) => {
-    const r = await fetchImpl(`https://verify.twilio.com/v2/Services/${serviceSid}/${path}`, {
-      method: 'POST', headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(form).toString(),
-    });
-    const body = await r.json().catch(() => ({}));
+    let r;
+    let body;
+    try {
+      // a hung connection must not hold the request (and the code the account just spent) forever
+      r = await fetchImpl(`https://verify.twilio.com/v2/Services/${serviceSid}/${path}`, {
+        method: 'POST', headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      });
+      body = await r.json().catch(() => ({}));
+    } catch {
+      return { ok: false, status: 504, body: {} };
+    }
     return { ok: r.ok, status: r.status, body };
   };
   return {
@@ -93,11 +102,15 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
   const pepper = cfg.pepper || store.secret('number-pepper'); // dev only: a pepper kept beside the data
   verifier ??= cfg.mode === 'dev' ? devVerifier(log) : twilioVerifier({ ...cfg, fetchImpl });
   const mac = (number) => numberMac(pepper, number);
+  // private lookup (shared/numberlookup.js): the OPRF key comes from the pepper, so like the pepper
+  // it stays out of the database, and a leaked database can't be used to compute tags
+  const oprfSk = oprfKey(createHmac('sha256', pepper).update('fabric-number-oprf').digest());
   const limits = {
     codeHour: new Buckets(3, 3 / 3600, { now }),       // code requests per account: 3 an hour
     codeDay: new Buckets(10, 10 / 86400, { now }),     // and 10 a day
     perNumber: new Buckets(1, 1 / 120, { now }),       // per number: one text, then 2 minutes' rest
     lookups: new Buckets(200, 200 / 86400, { now }),   // numbers looked up per account per day
+    buckets: new Buckets(400, 400 / 86400, { now }),   // private-lookup buckets fetched per account per day
   };
   const pending = new Map(); // handle -> { mac, number, wrong, expires }
 
@@ -138,15 +151,18 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         const code = String(msg.code || '').trim();
         if (!p || p.expires < now()) { pending.delete(me.handle); return fail('the code expired; send a new one'); }
         if (!CODE_RE.test(code)) return fail('enter the code from the text');
+        // one check at a time, or a burst of guesses would all pass the wrong-code count before it moves
+        if (p.checking) return fail('still checking the last code');
         let ok = false;
-        try { ok = await verifier.check(p.number, code); } catch (e) { return fail(e.message); }
+        p.checking = true;
+        try { ok = await verifier.check(p.number, code); } catch (e) { return fail(e.message); } finally { p.checking = false; }
         if (!ok) {
           if (++p.wrong >= MAX_WRONG) { pending.delete(me.handle); return fail('too many wrong codes; send a new one'); }
           return fail(`wrong code (${MAX_WRONG - p.wrong} tries left)`);
         }
         pending.delete(me.handle);
         const before = store.numberLinkOf(me.handle);
-        const prev = store.linkNumber(p.mac, me.handle, now(), before?.discoverable ?? false);
+        const prev = store.linkNumber(p.mac, me.handle, now(), before?.discoverable ?? false, await entryFor(oprfSk, p.number, me.handle));
         // a recycled number: whoever had it before loses the link, and is told
         if (prev && prev !== me.handle) notify(prev, { ...status(prev), reason: 'claimed' });
         notify(me.handle, status(me.handle)); // the account's other devices
@@ -181,10 +197,38 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         return reply({ type: 'number_lookup', results });
       }
 
+      // private lookup, step 1: evaluate blinded numbers (counted like plain lookups: this is the
+      // step that could be used to walk the number space)
+      case 'number_oprf': {
+        const list = Array.isArray(msg.blinded) ? msg.blinded : [];
+        if (!list.length || list.length > MAX_LOOKUP) return fail(`look up 1 to ${MAX_LOOKUP} numbers at a time`);
+        if (limits.lookups.take(me.handle, list.length)) return fail('too many lookups today; try again later');
+        const evaluated = list.map((b) => (typeof b === 'string' && b.length <= 64 ? evaluate(oprfSk, b) : null));
+        if (evaluated.includes(null)) return fail('malformed lookup');
+        return reply({ type: 'number_oprf', evaluated });
+      }
+
+      // step 2: the buckets those numbers fall in; entries are tags and sealed handles only
+      case 'number_bucket': {
+        const prefixes = Array.isArray(msg.prefixes) ? [...new Set(msg.prefixes.map(String))] : [];
+        if (!prefixes.length || prefixes.length > MAX_LOOKUP || !prefixes.every((x) => PREFIX_RE.test(x))) return fail(`ask for 1 to ${MAX_LOOKUP} buckets`);
+        if (limits.buckets.take(me.handle, prefixes.length)) return fail('too many lookups today; try again later');
+        const since = now() - LINK_TTL_MS;
+        const buckets = Object.fromEntries(prefixes.map((x) => [x, store.numberBucket(x, since)]));
+        return reply({ type: 'number_bucket', buckets, legacy: store.numberLegacyLinks(since) });
+      }
+
       default:
         return false;
     }
   }
 
-  return { ws, status, verifier };
+  /** Drop refilled limit buckets and expired code attempts (the relay calls this every minute). */
+  function sweep() {
+    for (const b of Object.values(limits)) b.sweep();
+    const t = now();
+    for (const [h, p] of pending) if (p.expires < t) pending.delete(h);
+  }
+
+  return { ws, status, verifier, sweep };
 }

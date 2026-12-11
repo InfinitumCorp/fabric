@@ -34,7 +34,7 @@ export function isPhoneBox(box) {
     box && box.v === 1 && isPublicJwk(box.ek)
     && typeof box.iv === 'string' && typeof box.ct === 'string'
     && Array.isArray(box.wraps) && box.wraps.length > 0
-    && box.wraps.every((w) => w && DEVICE_ID_RE.test(String(w.id || '')) && typeof w.iv === 'string' && typeof w.ct === 'string'),
+    && box.wraps.every((w) => w && typeof w.id === 'string' && DEVICE_ID_RE.test(w.id) && typeof w.iv === 'string' && typeof w.ct === 'string'),
   );
 }
 

@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS burn_codes (handle TEXT PRIMARY KEY, hash TEXT NOT NU
 CREATE INDEX IF NOT EXISTS burner_bundles_handle ON burner_bundles (handle);
 CREATE TABLE IF NOT EXISTS cid_links (key TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, linked_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_backups (handle TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tickets (id_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, handle TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_links (number_mac TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, verified_at INTEGER NOT NULL, discoverable INTEGER NOT NULL DEFAULT 0);
 `;
 
@@ -54,6 +55,11 @@ export function openStore(file = null, { importJson = null } = {}) {
   const db = new DatabaseSync(file || ':memory:');
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // private number lookup (shared/numberlookup.js): an OPRF tag and the handle sealed under it
+  if (!db.prepare('PRAGMA table_info(phone_links)').all().some((c) => c.name === 'tag')) {
+    db.exec('ALTER TABLE phone_links ADD COLUMN tag TEXT; ALTER TABLE phone_links ADD COLUMN sealed TEXT;');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS phone_links_tag ON phone_links (tag)');
   // databases made before the per-mailbox byte cap: add the size column and fill it in once
   if (!db.prepare('PRAGMA table_info(queue)').all().some((c) => c.name === 'bytes')) {
     db.exec('ALTER TABLE queue ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0; UPDATE queue SET bytes = length(CAST(envelope AS BLOB));');
@@ -224,6 +230,11 @@ export function openStore(file = null, { importJson = null } = {}) {
     },
     ack: (addr, id) => st.ack.run(addr, id).changes,
     expireQueues: (before) => st.expire.run(before).changes,
+    // ----- backup upload/download tickets: one use, shared by every relay process on this database -----
+    putTicket: (id, kind, handle, expires) => db.prepare('INSERT INTO tickets (id_hash, kind, handle, expires) VALUES (?, ?, ?, ?)').run(createHash('sha256').update(id).digest('hex'), kind, handle, expires),
+    /** Removes it as it reads it, so two processes can't both use one ticket. */
+    takeTicket: (id) => db.prepare('DELETE FROM tickets WHERE id_hash = ? RETURNING kind, handle, expires').get(createHash('sha256').update(String(id)).digest('hex')) || null,
+    sweepTickets: (now = Date.now()) => db.prepare('DELETE FROM tickets WHERE expires < ?').run(now).changes,
 
     // ----- economy -----
     getConsent: (handle) => parse(st.getConsent.get(handle), 'consent'),
@@ -289,15 +300,21 @@ export function openStore(file = null, { importJson = null } = {}) {
     numberLinkOf: (handle) => linkRow(db.prepare('SELECT * FROM phone_links WHERE handle = ?').get(String(handle))),
     numberLinkByMac: (mac) => linkRow(db.prepare('SELECT * FROM phone_links WHERE number_mac = ?').get(String(mac))),
     /** Links a number to an account; returns who had it before (a recycled number), if anyone. */
-    linkNumber(mac, handle, at, discoverable = false) {
+    linkNumber(mac, handle, at, discoverable = false, entry = null) {
       let prev = null;
       store.tx(() => {
         prev = db.prepare('SELECT handle FROM phone_links WHERE number_mac = ?').get(String(mac))?.handle || null;
         db.prepare('DELETE FROM phone_links WHERE number_mac = ? OR handle = ?').run(String(mac), String(handle));
-        db.prepare('INSERT INTO phone_links (number_mac, handle, verified_at, discoverable) VALUES (?, ?, ?, ?)').run(String(mac), String(handle), at, discoverable ? 1 : 0);
+        db.prepare('INSERT INTO phone_links (number_mac, handle, verified_at, discoverable, tag, sealed) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(String(mac), String(handle), at, discoverable ? 1 : 0, entry?.tag ?? null, entry?.sealed ?? null);
       });
       return prev;
     },
+    /** Private lookup: [tag, sealed] of discoverable links verified since `since`, in one 16-bit bucket. */
+    numberBucket: (prefix, since) => db.prepare('SELECT tag, sealed FROM phone_links WHERE tag >= ? AND tag < ? AND discoverable = 1 AND verified_at > ?')
+      .all(String(prefix), `${prefix}g`, since).map((r) => [r.tag, r.sealed]),
+    /** Whether a discoverable, live link predates private lookup (so it has no tag yet). */
+    numberLegacyLinks: (since) => Boolean(db.prepare('SELECT 1 FROM phone_links WHERE tag IS NULL AND discoverable = 1 AND verified_at > ? LIMIT 1').get(since)),
     unlinkNumber: (handle) => db.prepare('DELETE FROM phone_links WHERE handle = ?').run(String(handle)),
     setNumberDiscoverable: (handle, on) => db.prepare('UPDATE phone_links SET discoverable = ? WHERE handle = ?').run(on ? 1 : 0, String(handle)),
     // ----- phone (PSTN through a carrier; not end-to-end encrypted) -----

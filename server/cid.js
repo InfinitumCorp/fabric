@@ -54,7 +54,10 @@ export function pkce() {
 }
 
 function decodePart(part) {
-  try { return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
+  let v;
+  try { v = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new Error('malformed token'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('malformed token'); // header and claims are JSON objects
+  return v;
 }
 
 /**
@@ -66,7 +69,7 @@ export async function verifyIdToken(jwt, { issuer, clientId, nonce, keys, now = 
   if (parts.length !== 3) throw new Error('malformed token');
   const header = decodePart(parts[0]);
   const claims = decodePart(parts[1]);
-  const alg = ALGS[header.alg];
+  const alg = typeof header.alg === 'string' && Object.hasOwn(ALGS, header.alg) ? ALGS[header.alg] : null;
   if (!alg) throw new Error(`token algorithm ${header.alg} not allowed`);
   const jwk = await keys(header.kid);
   if (!jwk || jwk.kty !== alg.kty || (jwk.alg && jwk.alg !== header.alg) || (jwk.use && jwk.use !== 'sig')) throw new Error('unknown signing key');
@@ -103,7 +106,7 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     u.protocol = o.protocol; u.host = o.host;
     return u.toString();
   };
-  // A request that never got an answer (timeout, reset): worth trying again on another host.
+  // A request that never got an answer from CID (timeout, reset, a block page): worth trying again on another host.
   const unreachable = (e) => e?.unreachable === true;
   checkUrl(redirectUri, 'the CID redirect address');
   let config = null;
@@ -117,9 +120,14 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     } catch (e) {
       throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
     }
-    const text = await r.text();
+    let text;
+    try { text = await r.text(); } catch (e) { // the connection dropped mid-answer
+      throw Object.assign(new Error(`CID unreachable: ${e?.message || e}`), { unreachable: true });
+    }
     let body;
-    try { body = JSON.parse(text); } catch { throw new Error(`CID answered ${r.status} without JSON`); }
+    // not JSON: a block page or a proxy's challenge page stood in for CID (seen on throttled
+    // networks), so CID itself never got the request; another host is worth a try
+    try { body = JSON.parse(text); } catch { throw Object.assign(new Error(`CID answered ${r.status} without JSON`), { unreachable: true }); }
     if (!r.ok) throw new Error(`CID: ${body.error_description || body.error || r.status}`);
     return body;
   }
@@ -163,7 +171,10 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
   async function keyFor(kid) {
     const find = () => jwks.keys.find((k) => (kid ? k.kid === kid : true));
     if (find()) return find();
-    if (now() - jwks.at < 60_000) return null;
+    // (a key set fetched "in the future", before the clock was set back, is refetched: waiting for the
+    // clock to pass it would refuse every sign-in with a rotated key for as long as the clock was off)
+    const age = now() - jwks.at;
+    if (age >= 0 && age < 60_000) return null;
     const { jwks_uri: uri } = await discover();
     const set = await getJsonAnyHost(uri);
     jwks = { at: now(), keys: Array.isArray(set.keys) ? set.keys : [] };

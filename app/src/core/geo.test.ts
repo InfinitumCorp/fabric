@@ -24,6 +24,7 @@ import {
   encodeGeoIp,
   encodeGeoSite,
   loadGeoLists,
+  parseIp,
   syntheticGeoIp,
   syntheticGeoSite,
 } from "./geoDat.ts";
@@ -86,6 +87,10 @@ test("synthetic dat fixtures resolve country and category", () => {
   assert.equal(lists.countryOf("2001:db9::1"), null);
   assert.equal(lists.countryOf("10.9.8.7"), null);
   assert.deepEqual(lists.matches("10.9.8.7"), ["PRIVATE", "ZZ"]);
+  // dual-stack sockets report IPv4 peers as IPv4-mapped IPv6
+  assert.equal(lists.countryOf("::ffff:198.51.100.9"), "US");
+  assert.equal(lists.countryOf("[::ffff:203.0.113.10]"), "DE");
+  assert.deepEqual(lists.matches("::ffff:10.9.8.7"), ["PRIVATE", "ZZ"]);
   assert.deepEqual(lists.matches("9.9.9.9"), []);
   assert.deepEqual(lists.matches("192.0.2.5"), ["ZZ"]);
   assert.equal(lists.countryOf("192.0.2.5"), null);
@@ -166,6 +171,12 @@ test("lockfile pins the v2fly releases and rejects other sources", () => {
   assert.equal(lock.datasets[1].license, "MIT");
   assert.throws(() => assertV2flyUrl("https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/x/geoip.dat", "geoip"));
   assert.throws(() => assertV2flyUrl("https://github.com/SagerNet/sing-box/releases/download/x/geoip.dat", "geoip"));
+  // dot segments would leave v2fly once the URL is parsed; queries and fragments are not release assets
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/../../../../evil/x/releases/download/1/geoip.dat", "geoip"), /canonical/);
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/%2e%2e/%2e%2e/x/geoip.dat", "geoip"), /canonical/);
+  assert.throws(() => assertV2flyUrl("https://github.com/v2fly/geoip/releases/download/1/geoip.dat?x=1", "geoip"), /canonical/);
+  assert.doesNotThrow(() => assertV2flyUrl(lock.datasets[0].url, "geoip"));
+  assert.doesNotThrow(() => assertV2flyUrl(lock.datasets[1].sha256Url, "geosite"));
   assert.equal(parseSha256Sum(`${lock.datasets[1].sha256}  dlc.dat\n`, "dlc.dat"), lock.datasets[1].sha256);
 });
 
@@ -222,4 +233,22 @@ test("cli flag persists geo routing and defaults to off", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("addresses parse strictly: IPv4, IPv6 with :: and an IPv4 tail, nothing else", () => {
+  assert.deepEqual([...parseIp("10.0.0.1")!], [10, 0, 0, 1]);
+  assert.equal(parseIp("::ffff:1.2.3.4")?.length, 16);
+  assert.equal(parseIp("2001:db8::1")?.[15], 1);
+  for (const bad of ["1.2.3.4::1", "1.2.3.4::", "01.2.3.4", "1::2::3", "1:2:3:4:5:6:7:8:9", "256.0.0.1", "", "host"]) {
+    assert.equal(parseIp(bad), null, bad);
+  }
+});
+
+test("an unknown 64-bit varint field (negative int64) is skipped, not treated as a broken list", () => {
+  const big = [(9 << 3) | 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+  const cidr = lenField(1, [1, 2, 3, 0]).concat(varintField(2, 24));
+  const geoip = lenField(1, [0x55, 0x53]).concat(big, lenField(2, cidr));
+  const lists = loadGeoLists(Uint8Array.from(lenField(1, geoip)), Uint8Array.from([]));
+  assert.equal(lists.countryOf("1.2.3.4"), "US");
+  assert.throws(() => decodeGeoIp(Uint8Array.from([(9 << 3) | 0, 0xff, 0xff])), /truncated/);
 });

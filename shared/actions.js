@@ -13,12 +13,23 @@
 //
 // v0.21 adds events (an `event` field; `rsvp` by anyone in the chat, `cancel` by its author, see
 // shared/events.js) and stickers (an image message with `sticker: true`).
+//
+// v0.22 adds quiz mode to polls: an optional `quiz` field holding the index of the right option
+// (one answer only). Older clients ignore it and show the plain-text fallback, as with any poll.
 
 import { eventOf, applyRsvp } from './events.js';
 
 export const MAX_TEXT = 4000;
 export const MAX_QUOTE = 200;
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+/** Does the text hold an https link to this host? */
+function linksTo(text, site) {
+  for (const [u] of String(text).matchAll(/https:\/\/[^\s<>"']+/g)) {
+    try { if (new URL(u.replace(/[).,]+$/, '')).hostname.toLowerCase() === String(site || '').toLowerCase()) return true; } catch { /* not a URL */ }
+  }
+  return false;
+}
+
 const ACTS = new Set(['edit', 'delete', 'react', 'pin', 'vote', 'close', 'rsvp', 'cancel']);
 export const MAX_POLL_OPTIONS = 10;
 export const MAX_POLL_Q = 300;
@@ -73,12 +84,15 @@ export function pollOf(payload) {
   const q = clip(p.q, MAX_POLL_Q).trim();
   const options = p.options.slice(0, MAX_POLL_OPTIONS).map((o) => clip(o, MAX_POLL_OPTION).trim());
   if (!q || options.length < 2 || options.some((o) => !o) || new Set(options).size !== options.length) return null;
-  return { q, options, ...(p.multi === true ? { multi: true } : {}) };
+  // A quiz is a one-answer poll with a right option (Telegram's quiz mode). multi wins over a
+  // stray quiz index; an out-of-range index is dropped so the poll still works.
+  const quiz = Number.isInteger(p.quiz) && p.quiz >= 0 && p.quiz < options.length && p.multi !== true ? p.quiz : undefined;
+  return { q, options, ...(p.multi === true ? { multi: true } : {}), ...(quiz !== undefined ? { quiz } : {}) };
 }
 
 /** The text older clients show for a poll. */
 export function pollFallback(poll) {
-  return `📊 ${poll.q}\n${poll.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n(A poll: update FabriC++ to vote.)`;
+  return `📊 ${poll.q}\n${poll.options.map((o, i) => `${i + 1}. ${o}`).join('\n')}\n(A ${poll.quiz != null ? 'quiz' : 'poll'}: update FabriC++ to ${poll.quiz != null ? 'answer' : 'vote'}.)`;
 }
 
 /** Votes counted for display: { counts: [n per option], voters, mine: [indexes], closed }. */
@@ -89,7 +103,18 @@ export function pollSummary(m, me) {
     voters++;
     for (const i of choices) if (i < counts.length) counts[i]++;
   }
-  return { counts, voters, mine: m?.votes?.[me] || [], closed: Boolean(m?.pollClosed) };
+  const mine = m?.votes?.[me] || [];
+  const closed = Boolean(m?.pollClosed);
+  const quiz = Number.isInteger(m?.poll?.quiz) ? m.poll.quiz : null;
+  const answered = quiz !== null && mine.length > 0;
+  return {
+    counts, voters, mine, closed,
+    // Quiz extras: null for an ordinary poll. Your own result shows as soon as you answer;
+    // the right answer shows for everyone once the quiz ends (as in Telegram).
+    quiz,
+    quizCorrect: answered ? mine[0] === quiz : null,
+    quizRevealed: answered || closed ? quiz : null,
+  };
 }
 
 /** Disappearing messages whose time is up are removed. Returns the number removed. */
@@ -98,7 +123,12 @@ export function expireThread(thread, now = Date.now()) {
   let n = 0;
   for (let i = thread.length - 1; i >= 0; i--) {
     const m = thread[i];
-    if (isTtl(m.ttl) && m.ts + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
+    if (!isTtl(m.ttl)) continue;
+    // the timer runs from the sender's stamp, but never from later than this device got the message
+    // (`got`): a sender whose clock is ahead must not keep a disappearing message here longer
+    const ts = Number(m.ts);
+    const start = Number.isFinite(m.got) ? (Number.isFinite(ts) ? Math.min(ts, m.got) : m.got) : ts;
+    if (!Number.isFinite(start) || start + m.ttl * 1000 <= now) { thread.splice(i, 1); n++; }
   }
   return n;
 }
@@ -168,6 +198,9 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
     m.text = text;
     m.edited = ts;
     delete m.tr; delete m.sentTr; // an old translation no longer matches
+    // the link card stays only while the text still links to its site: an edit that took the link
+    // out must not keep showing it to everyone
+    if (m.preview && !linksTo(text, m.preview.site)) delete m.preview;
     return m;
   }
   // delete for everyone: keep a tombstone so the conversation still reads in order
@@ -176,6 +209,10 @@ export function applyAction(thread, actor, payload, ts = Date.now()) {
   delete m.tr; delete m.sentTr; delete m.reactions; delete m.edited;
   delete m.poll; delete m.votes; delete m.pollClosed; delete m.pinned;
   delete m.event; delete m.rsvp; delete m.evCancelled; delete m.sticker;
+  // what the message carried goes too, not just its text: the photo or file, a shared location or
+  // contact, the quote it replied to, a voice note's transcript, a link card (shared/wa.js fields)
+  delete m.media; delete m.loc; delete m.card; delete m.reply; delete m.transcript; delete m.preview;
+  delete m.emoji; delete m.once; delete m.note; delete m.opened;
   return m;
 }
 

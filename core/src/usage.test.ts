@@ -21,3 +21,11 @@ test("counts are numbers and a date only", () => {
   consented = false;
   assert.equal(u.flush("2026-11-08"), null);
 });
+
+test("a non-finite session length is ignored, not stored as NaN", () => {
+  const u = new UsageCounter(() => true);
+  u.addSession(NaN);
+  u.addSession(Infinity);
+  u.addSession(30);
+  assert.equal(u.flush("2026-12-10")?.sessionSeconds, 30);
+});

@@ -79,10 +79,11 @@ need. If a node goes down, its members get `sfu_closed` and their clients rejoin
 | Variable | Where | Meaning |
 |---|---|---|
 | `FABRIC_SFU_NODES` | relay | Comma-separated node origins, such as `wss://sfu1.example.com:8800`. When set, the relay forwards no media itself. |
-| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket and the node↔node links, each link token bound to one room. |
+| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket (each opens one control connection; a replayed copy is refused) and the node↔node links, each link token bound to one room. |
 | `FABRIC_SFU_NODE_CAP` | relay | Members of one room per node before the room spills onto another node (default 25). |
 | `FABRIC_SFU_NODES` regions | relay | A node may carry a region: `eu=wss://sfu1.example.com:8800,us=wss://sfu2.example.com:8800`. Then a device joining a large call sends its time zone (`Europe/Berlin`; only then, only to its own relay, never stored or passed to the node) and goes to a node in its region: one already in the room if it has room, else a fresh one there linked to the others. People far apart each talk to a node near them; only the node-to-node link crosses the distance. |
 | `FABRIC_SFU_REGION_ZONES` | relay | Which time zones belong to which region, longest prefix first: `eu:Europe/,Africa/;ru:Europe/Moscow,Asia/Yekaterinburg;us:America/`. Default: `eu` = Europe/ and Africa/, `us` = America/, `asia` = Asia/, Australia/ and Pacific/. |
+| `FABRIC_SFU_PROBE` | relay | `1` places members by measured latency (needs regions). The relay lists one probe per region (`https://<first node there>/probe`, an empty 204) in `/api/ice` and adds those origins to the page's `connect-src`. Before joining, a device times two fetches to each (1.5 s at most) and sends `rtt: {eu: 38, us: 121}` with `sfu_join`; the fastest region wins and the time zone is the fallback. Timings only pick the node: never stored or passed on. Off by default. |
 | `SFU_NODE_PORT` | node | Listening port (default 8800). |
 | `FABRIC_SFU_PUBLIC_IP`, `FABRIC_SFU_PORTS`, `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | node | As for the relay. Use TLS whenever a node is on another machine. |
 
@@ -163,7 +164,7 @@ and missed calls go to voicemail. It runs through a Twilio account owned by the 
 | `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | signs browser access tokens, sends texts, fetches voicemail |
 | `TWILIO_TWIML_APP_SID` | the TwiML App from step 1 |
 | `FABRIC_PUBLIC_URL` | the relay's public URL exactly as Twilio calls it (used to check signatures) |
-| `FABRIC_PHONE_COUNTRIES` | optional, calling codes users may call and text (default `+1`). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
+| `FABRIC_PHONE_COUNTRIES` | optional, comma-separated calling codes users may call and text (default `+1`, for example `+1,+44`); anything that isn't `+` and 1 to 3 digits is ignored. The first one is the country of numbers typed without a code in the app (its trunk prefix, such as the UK's leading 0 or Russia's 8, is dropped). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
 | `FABRIC_PHONE_NUMBERS` | optional, `{"+15551234567":"@ana.veil"}` assigned at start |
 
 3. Assign numbers to accounts: `POST /api/phone/numbers {"number":"+15551234567","handle":"@ana.veil"}` with the
@@ -181,7 +182,10 @@ in FabriC++ call history). Browsers and tablets without a SIM don't show the but
 
 Toll-fraud guards: only allowed calling codes, no US premium-rate numbers (900/976), outgoing calls capped at
 30 an hour and texts at 60 an hour per account, a 4-hour call limit, and caller ID is always the account's own number
-or one of its own burners.
+or one of its own burners. Incoming texts and calls are written to an account's history at up to 600 an hour (60 at
+once); past that, calls still ring but no history row is kept. Voicemail audio is deleted from Twilio once it is sealed
+to the account's devices, or when it never can be (no device keys, over 4 MB); if fetching it fails, Twilio's copy is
+kept.
 
 ### Burner numbers (add-on, paused)
 
@@ -203,7 +207,7 @@ In the Phone tab, each one-tap action does one thing:
 - **Emergency burn code** (primary device only) is for a lost or taken phone. It is 32 letters and digits, shown once. With your handle, it burns every burner number from any browser at `/burn.html`, without signing in.
   - The relay keeps only a hash of the code. It accepts that hash only in a message signed by the account key, so a linked device or a stolen session can't set a code of its own.
   - The code works once. A wrong handle and a wrong code get the same answer.
-  - Tries are limited to 5 an hour per address and 10 a day per account.
+  - Tries are limited to 5 an hour per client address. There is no per-account cap: the code has 160 random bits, and a cap would let anyone lock the owner out.
 
 When a bundle runs out, the relay burns the lines it no longer covers.
 
@@ -276,6 +280,8 @@ Built-in tasks never leave the relay host. Scalvs keeps the last few turns of a 
 | `FABRIC_SCALVS=0` | Don't run Scalvs. The handle stays reserved. |
 | `FABRIC_SCALVS_STATE` | Where Scalvs keeps its keys, ratchet state and pending reminders (default: `scalvs.json` next to `FABRIC_DB`). **Secret**, like the database: whoever holds it can read what people send Scalvs. |
 | `FABRIC_SCALVS_AI_KEY` | Anthropic API key: AI tasks go to Claude instead of the open model (falls back to `ANTHROPIC_API_KEY`). |
+| `AI_PROVIDERS_JSON` / `AI_PROVIDERS_FILE` / `AI_PROVIDER_ORDER` | Add any LLM by config (see "Add any LLM by config"). |
+| `GEMINI_API_KEY` | Google AI Studio key (free tier; also `GOOGLE_API_KEY`). When set, Scalvs AI tasks try Google Gemini **first**; Claude or the open model stay as the fallback. See "Google free AI models" below. |
 | `FABRIC_SCALVS_AI=0` | Don't use Claude even with a key set. |
 | `FABRIC_SCALVS_LOCAL=0` | No open model either: without a key, Scalvs runs built-in tasks only. |
 | `FABRIC_MODEL_DIR`, `FABRIC_MODEL_SOURCE` | Where the open model is cached and fetched from (shared with on-device AI). |
@@ -283,6 +289,46 @@ Built-in tasks never leave the relay host. Scalvs keeps the last few turns of a 
 | `FABRIC_SCALVS_AI_DAILY` | AI tasks per account per day, either route (default 50). |
 
 Each account gets 20 tasks per 10 minutes. `GET /api/scalvs` says whether Scalvs and AI tasks are on.
+
+### Google free AI models (Gemini free tier, Google first)
+
+With `GEMINI_API_KEY` set (an AI Studio key on the theinfinitumcorp@gmail.com project; never Vertex, never paid), Scalvs
+AI tasks go to Google first through the OpenAI-compatible endpoint (`server/google-ai.js`). The model is never
+hard-coded: the model list is fetched and cached about 6 hours, chat models are ranked newest first (best: Gemini 4, Flash, Pro,
+Gemma 31B, Flash-Lite, Gemma 26B; fast: Flash-Lite, Gemma 26B, Gemma 31B, Flash; stable over preview; TTS, image, audio, live and
+other non-chat models are never chosen; Gemma's leading thought block is stripped), and a model that answers 429, 403, 404, 5xx or times out
+is cooled down (Retry-After honoured; 503 about 60 s; a zero-quota 429 such as Pro on the free tier, 24 h) while the next one is tried. If every Google model fails, the request falls
+through to the existing route (Claude or the open model). Pin models with `GEMINI_SMART_MODEL` / `GEMINI_FAST_MODEL`;
+`GEMINI_MODELS_JSON` is a fallback list if the list call fails (default `gemini-flash-latest`, `gemini-flash-lite-latest`).
+
+- Only the relay holds the key; apps and desktop clients never see it.
+- The Gemini API does not serve Russia. A "User location is not supported" answer fails over and rests Google for an
+  hour; nothing routes around the block, so Russian mirrors simply use the other routes.
+- Free-tier quota is per Google project and shared by every Infinitum product. Google may use free-tier prompts to
+  improve its products. Only messages sent to +scalvs.veil as AI tasks are sent; end-to-end-encrypted chats, keys and
+  on-device AI never reach any model.
+
+### Add any LLM by config (`server/ai-providers.js`)
+
+`AI_PROVIDERS_JSON` (or a file named by `AI_PROVIDERS_FILE`) is a JSON array; each entry adds a provider with no code
+change. Fields: `name`, `kind` (`openai` = any OpenAI-compatible server such as OpenRouter, Groq, Together, DeepSeek,
+Mistral, xAI, vLLM, Ollama, LM Studio, OmniRoute or an Azure-style base URL; `anthropic` = Messages API; `gemini` =
+the Google provider above), `baseUrl`, `apiKeyEnv` (the *name* of the env var holding the key), `smart` / `fast`
+(models tried in order, or `"auto"` to discover them through `GET /models`), `priority` (Google is 10; lower goes
+first; default 50), `headers`, `enabled`. Entries that embed a literal key (a `key`/`apiKey` field, an
+`Authorization` header, a key in the URL or in `apiKeyEnv`) are rejected, and keys are never logged. A bad entry is
+skipped with one warning. Providers use the same cool-down and failover rules as Google; when all of them fail the
+request still falls through to the existing Claude or open-model route. `AI_PROVIDER_ORDER=name,name` overrides
+priority. AI tasks are plain chat turns here, so streaming and tool calls are not mapped.
+
+```sh
+# OpenAI-compatible host (Mistral); MISTRAL_API_KEY holds the key
+AI_PROVIDERS_JSON='[{"name":"mistral","kind":"openai","baseUrl":"https://api.mistral.ai/v1","apiKeyEnv":"MISTRAL_API_KEY","smart":["mistral-large-latest"],"fast":["mistral-small-latest"],"priority":20}]'
+# Anthropic (Messages API, default base https://api.anthropic.com/v1)
+AI_PROVIDERS_JSON='[{"name":"claude","kind":"anthropic","apiKeyEnv":"ANTHROPIC_API_KEY","smart":["claude-opus-5-5"],"fast":["claude-haiku-5-5"],"priority":30}]'
+# Local Ollama, no key, models discovered automatically, tried before Google
+AI_PROVIDERS_JSON='[{"name":"ollama","kind":"openai","baseUrl":"http://127.0.0.1:11434/v1","smart":"auto","fast":"auto","priority":5}]'
+```
 
 ## Bots and the Bot API
 
@@ -378,6 +424,7 @@ WebAssembly can use several threads. Try it in Chrome with the built-in models h
 | `FABRIC_MODELS=0` | Turn the model pass-through off (browsers with a built-in model still have AI). |
 | `FABRIC_MODEL_SOURCE` | Where model files come from (default `https://huggingface.co`; any mirror with the same `/<org>/<repo>/resolve/main/<file>` layout). |
 | `FABRIC_MODEL_DIR` | Cache folder (default `data/models`). Files placed here by hand are served without asking the source. |
+| `FABRIC_MODEL_MAX_FILLS` | Uncached model downloads running at once across all clients (default 12; each can take up to 1.5 GB of disk). Past it a device gets 503 and retries. |
 
 ## Desktop app (Windows, macOS)
 
@@ -415,7 +462,7 @@ FabriC++'s answer to what the big desktop messengers offer, checked feature by f
 - **Media.** A photo viewer with previous/next, zoom, save and "Show in chat"; per chat, a Shared media and files sheet (photos, files, voice, links); several files at once by drag-and-drop anywhere on the chat or by paste.
 - **Navigation.** Jump to date (`Ctrl+J`), previous/next chat (`Alt+↑/↓`), edit your last message (`↑` in an empty box), and the full list on `Ctrl+/`.
 - **Pinned messages.** Pin any message for everyone in the chat (right-click › Pin); a bar over the chat shows the latest pin and steps through the others.
-- **Polls.** New poll in the chat menu: a question, 2–10 options, one answer or several. Votes travel encrypted and everyone in the chat can see them; results show once you've voted, and the author can stop the poll. Older apps see the poll as text.
+- **Polls.** New poll in the chat menu: a question, 2–10 options, one answer or several, or a **quiz** with one right answer (your result shows as soon as you answer; ending it reveals the answer for everyone). Votes travel encrypted and everyone in the chat can see them; results show once you've voted, and the author can stop the poll. Older apps see the poll as text.
 - **Events.** Event in the attach sheet: a name, start and optional end, place and details. Everyone in the chat answers Going, Maybe or Can't go (encrypted, visible to the chat) and can save it to their calendar as an `.ics` file; the author can cancel it. Older apps see the event as text with the time in UTC.
 - **Stickers.** Sticker in the attach sheet opens your tray (up to 40, kept in your encrypted vault): make one from a photo (fitted into 320 px, WebP), or save one someone sends you from its menu. Stickers arrive as end-to-end encrypted images without a bubble; older apps show them as photos.
 - **Disappearing messages.** Per chat, from 1 hour to 1 month, set for both sides. Every FabriC++ device removes a message when its time is up; older apps keep them, and the app says so.
@@ -499,8 +546,11 @@ Accounts already over the device limit keep their devices; they just can't add m
   (`https://buy.stripe.com/test_…`); anything else is ignored. The app opens it with an opaque
   `client_reference_id` (Stripe never sees the `+name`). Point a test-mode webhook at
   `POST /api/plus/stripe` with `FABRIC_STRIPE_WEBHOOK_SECRET` (`whsec_…`):
-  `checkout.session.completed` grants 31 days, `invoice.paid` renews. Signatures are checked
-  (5-minute tolerance), events are processed once, and **any event with `livemode: true` is refused**.
+  `checkout.session.completed` grants 31 days once `payment_status` is `paid` (delayed methods
+  such as bank debits grant on `checkout.session.async_payment_succeeded`), `invoice.paid` renews
+  (every subscription on the account counts). Subscribe the webhook to those three events.
+  Signatures are checked (5-minute tolerance), events are processed once (a grant that fails is
+  rolled back, so Stripe's retry goes through), and **any event with `livemode: true` is refused**.
 - `live` is refused on purpose. Going live (live keys, tax, refunds, receipts, terms) is a decision
   for Infinitum, not a config flag.
 
@@ -509,9 +559,11 @@ Operator: `POST /api/plus/grants {handle, tier, days}` (`days: 0` ends a plan),
 
 ## Sponsored posts (ads)
 
-Free-plan accounts see sponsored posts in two places; Plus accounts never see any.
+Free-plan accounts see sponsored posts in two places; Plus accounts never see any. As in WhatsApp,
+ads stay out of the conversations: nothing is served in a 1:1 chat, a group or the chat list itself.
 
-- **Chat list:** one row, the same for every free account. Nothing about the person picks it.
+- **Status/Updates:** one card under the status strip, the same for every free account. Nothing about
+  the person picks it.
 - **Public channels:** one post in the feed, matched to the channel's topic (set by its owner from a
   fixed list). Channel owners can turn them off. Private channels and large groups never show ads.
 
@@ -527,7 +579,7 @@ open the advertiser's https URL directly, with no click id. Advertisers get tota
 Operator: campaigns at **`/ads-admin.html`** (needs `FABRIC_OPERATOR_TOKEN`, or a direct local
 request when no token is set), or the API: `GET/POST /api/ads/campaigns`,
 `GET/PATCH /api/ads/campaigns/<id>` with `name, advertiser, headline, body, url (https), cta,
-placement (chatlist|channel), topics, status (active|paused|ended), startsAt, endsAt,
+placement (status|channel), topics, status (active|paused|ended), startsAt, endsAt,
 maxImpressions, freqCap`. Code: `server/ads.js`.
 
 ## Running a relay
@@ -540,14 +592,15 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement only works from the machine itself (no proxy). |
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
-| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy). |
+| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy): the last entry, the one your proxy added. With N proxies of yours in a row (a CDN, then nginx) set it to N. Entries further left are the client's own and are ignored. |
+| `FABRIC_HOST` | Address to listen on (default every interface). Behind a proxy on the same machine use `127.0.0.1`, so nobody reaches the relay around the proxy with a forged `X-Forwarded-For`. A reference systemd unit is in `deploy/fabric-relay.service`. |
 | `FABRIC_REGISTER_POW_BITS` | Work a new address costs (`shared/pow.js`): leading zero bits of SHA-256 over the connection's nonce, the handle and a counter. Default 16 (about 65,000 hashes, under a second in a browser); 0 turns it off; at most 28. Signing in to an existing address, or registering with a Cumulus://ID that has no address yet, costs nothing. |
 | `FABRIC_NEW_ADDRESSES_PER_DAY` | How many new addresses one network may make per day (default 50, refilled evenly; `0` = no cap). Set it with mobile carrier NAT in mind: many phones can share one address. A network is an IPv4 /24 or an IPv6 /48, so moving across neighbouring addresses doesn't help. Signing back in, and new addresses backed by a Cumulus://ID that has none yet, don't count. Loopback is exempt, so behind a proxy it only works with `FABRIC_TRUST_PROXY=1`. Counts are in memory and reset when the relay restarts. |
 | `FABRIC_DATA_SALES` | `1` turns on the buyer side of the data economy (off by default). Licensed buyers can then download daily totals per purpose across the accounts that opted in, never anything per account. See `server/data-sales.js`. |
 | `FABRIC_DATA_K`, `FABRIC_DATA_EPSILON`, `FABRIC_DATA_CLIP` | Privacy settings for those totals. `K`: days with fewer contributors after noise are suppressed (default 20). `EPSILON`: differential-privacy budget per day and purpose (default 1, split between the contributor count and the total). `CLIP`: most one account adds to a day's total (default 50). Each day is noised once and stored, so asking again returns the same numbers. |
 | `GET`/`POST /api/data/buyers` | Operator: list buyers, or add one `{id, name, licence, purposes, expiresAt}` (the reply holds its token, shown once) or revoke one `{id, revoke: true}`. |
 | `GET /api/data/aggregate?purpose=&from=&to=` | Buyer (`Authorization: Bearer fdb_…`): released days in the range, at most 366. Every download, and every buyer added or revoked, is recorded in the ledger. |
-| `FABRIC_PEERS` | Several relay processes on one database: the other processes' base URLs, comma-separated (for example `http://127.0.0.1:8788`). All share `FABRIC_DB` on the same disk. When one process stores an envelope for a device connected to another, it tells that process, which delivers it at once. Keep these addresses private. Live calls, device-link mailboxes, backup tickets, Cumulus://ID sign-ins and rate limits stay per process, so put the processes behind sticky sessions (by client IP). See `server/peers.js`. |
+| `FABRIC_PEERS` | Several relay processes on one database: the other processes' base URLs, comma-separated (for example `http://127.0.0.1:8788`). All share `FABRIC_DB` on the same disk. When one process stores an envelope for a device connected to another, it tells that process, which delivers it at once. Keep these addresses private. Linking a new device and backup tickets work across processes too. Live calls, Cumulus://ID sign-ins and rate limits stay per process, so put the processes behind sticky sessions (by client IP). See `server/peers.js`. |
 | `FABRIC_PEER_SECRET` | Shared by all the processes in `FABRIC_PEERS`, at least 32 characters. **Secret**: anyone holding it can push messages to connected devices. |
 | `FABRIC_QUEUE_MAX_MB` | Most megabytes of undelivered envelopes kept for one device (default 100; also at most 1,000 envelopes). Past that, senders get `recipient queue full` until the device comes online and acknowledges. |
 | `FABRIC_ACCOUNT_QUEUE_MAX_MB` | Most megabytes of undelivered envelopes kept for all devices of one account together (default 250), so adding devices doesn't multiply the per-device cap. Past that, senders get `recipient queue full`. Settings → Storage on the relay shows each account what the relay keeps for it. |
@@ -561,7 +614,8 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_BURNER_POOL`, `FABRIC_BURNER_COOLDOWN_DAYS`, `FABRIC_BURNER_CHECKOUT_URL` | Burner numbers, when on (see Burner numbers). |
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
-| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_HRVST_URL`, `FABRIC_EDITION` | HRVST usage sharing (`server/hrvst.js`): the https origin of the operator's HRVST server; unset = off. Refused (off) when `FABRIC_EDITION` (or `EXPO_PUBLIC_EDITION`) starts with `mil`, `defense` or `veil`. |
+| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes, at most 10080: a week). |
 
 ### Supabase backend
 
@@ -640,7 +694,9 @@ shared/burner.js     burner number record (shared with ÆTHER), bundle sizes, ro
 server/models.js     model file pass-through: allowlist, disk cache, ranges
 server/scalvs.js     Scalvs: SCALVS.ai as the contact +scalvs.veil (its own device, keys and ratchet sessions)
 server/scalvs-tasks.js  Scalvs built-in tasks (calc, time, reminders, ...) and the AI hand-off
-server/scalvs-ai.js  Scalvs AI tasks through the Anthropic API
+server/scalvs-ai.js  Scalvs AI tasks through the Anthropic API (and Google-first wrapper)
+server/google-ai.js  Gemini free-tier provider: model ranking, failover, geo-block handling
+server/ai-providers.js  Provider registry: any LLM by AI_PROVIDERS_JSON (openai, anthropic, gemini kinds)
 server/scalvs-local.js  Scalvs AI tasks on an open model on the relay host (resumable model download)
 public/idb.js        IndexedDB backend for the vault
 public/calls.js      call engine (1:1, group mesh, SFU) and call screen
@@ -655,7 +711,7 @@ test/                node:test suites
 ## Crypto notes
 
 - Curve: P-256 everywhere, because WebCrypto has it in every browser. Signal uses X25519 with XEdDSA. Switching to X25519/Ed25519 touches only the key helpers in `shared/crypto.js`.
-- Post-quantum session setup (v3, after Signal's PQXDH): every signed prekey carries an ML-KEM-768 key, signed by the device for that prekey id. The initiator encapsulates to it and mixes the 32-byte shared secret into the same HKDF as the P-256 DHs, so recorded traffic can only be read by someone who breaks both P-256 and ML-KEM ("harvest now, decrypt later" is covered). The version is bound into the associated data, and the KEM ciphertext travels in the setup header, which is in every message's AAD, so a changed or stripped ciphertext fails to decrypt rather than making a weaker session. A PQ key that fails to verify is refused, never a reason to fall back. Peers on an older app (no PQ key in their bundle, or a setup without one) still get v2. Once a device has used v3 with you, it is pinned: setups without PQ are refused both ways, so a relay that strips PQ keys later gets an error, not a downgrade. The first contact with a device can't be protected that way. The Double Ratchet steps after setup are still P-256 only, as in PQXDH: a future quantum attacker who recorded everything could break later ratchet steps, so a PQ ratchet (Signal's SPQR) is the next step. ML-KEM comes from `@noble/post-quantum` (MIT; see THIRD_PARTY_NOTICES.md), served from `node_modules` at `/vendor/noble/`. The chat header shows "post-quantum" when every session with that contact is v3.
+- Post-quantum session setup (v3, after Signal's PQXDH): every signed prekey carries an ML-KEM-768 key, signed by the device for that prekey id. The initiator encapsulates to it and mixes the 32-byte shared secret into the same HKDF as the P-256 DHs, so recorded traffic can only be read by someone who breaks both P-256 and ML-KEM ("harvest now, decrypt later" is covered). The version is bound into the associated data, and the KEM ciphertext travels in the setup header, which is in every message's AAD, so a changed or stripped ciphertext fails to decrypt rather than making a weaker session. A PQ key that fails to verify is refused, never a reason to fall back. Peers on an older app (no PQ key in their bundle, or a setup without one) still get v2. Once a device has used v3 with you, it is pinned: setups without PQ are refused both ways, so a relay that strips PQ keys later gets an error, not a downgrade. The first contact with a device can't be protected that way. After setup, v3 sessions also take a post-quantum ratchet step (after Apple's PQ3 and Signal's SPQR): every 10 sending chains a device offers a fresh ML-KEM-768 key in its message headers, the other side encapsulates to it when it next starts a sending chain and mixes that secret into the root key along with the P-256 DH, and the secret key is deleted once used. So a quantum attacker who recorded everything loses access again after the next KEM step, not only after setup. The offer and the ciphertext are in each message's AAD, so stripping or changing them makes the message fail rather than skip the step. Apps without the step never offer a key and are never sent one. ML-KEM comes from `@noble/post-quantum` (MIT; see THIRD_PARTY_NOTICES.md), served from `node_modules` at `/vendor/noble/`. The chat header shows "post-quantum" when every session with that contact is v3.
 - Signal's optional header encryption isn't used, so the relay can see message counters and ratchet public keys, but nothing else.
 - If both sides start a session at the same moment, each keeps both sessions (up to 3 per contact) and tries them in turn. Tests cover this.
 - One-time prekeys are rate limited per requester and per target, so draining them takes many accounts and time. When they do run out, sessions fall back to 3-DH, which is still secure but loses the one-time key.
@@ -670,7 +726,7 @@ test/                node:test suites
 - Calls: if either browser lacks encoded transforms, the call falls back to DTLS-SRTP only, still authenticated through the ratchet, and the call screen says so. Frame IVs are random per frame (96-bit). Keys are new for every call and direction, so a long call stays far under the per-key limit. Group calls rotate sender keys on every join and leave and every 10 minutes. A new key is sent first and used one second later, so frames already in flight still open. In a mesh each pair also has its own DTLS link, so someone who left loses the media path anyway; the rotation matters most once a media server forwards frames. ICE candidates are gathered before the offer or answer is sent (about one round trip, up to 3 s), rather than trickled. The relay can still see *that* two devices exchange call-sized messages, and once connected, the media's IP addresses are visible to each other (as in any P2P call). A TURN relay hides them but sees encrypted media only.
 - Large calls: the SFU sees RTP metadata (who is in which room, packet sizes and timing, who speaks when through the audio level, and which videos each device views), but not the media. A relay that forwards the wrong stream into a slot only causes decryption failures, because each slot's frames must open with the key of the member it's labeled as. Removed members get no new keys, and the SFU stops forwarding to them. Chrome drops a sender's encoded transform when its connection is renegotiated, and then sends video in the clear. So the sending connection is set up once and never renegotiated, and the client never calls `setParameters` on it. A browser test checks that every frame decrypts.
 - On-device AI: messages go to the browser's built-in model on this device and nowhere else; `public/ai.js` makes no network requests (the browser itself downloads the model). Translations are saved with the message in the encrypted vault. Prompts name the two sides "You" and "Them", never handles. A contact's message can try to steer the model ("ignore that and suggest…"), so the prompt marks the conversation as content, output is stripped of control and bidi characters and clipped, everything is shown as plain text, and a suggested reply only fills the composer: nothing is sent without pressing Send. Each suggestion runs in a fresh clone of the session, so one chat can't color another. To try the flow in a browser without a model: `?media=test&ai=fake` installs an obviously fake stand-in.
-- Open models: text still never leaves the device; the worker only loads model files from this relay. The relay does learn **which** models a device downloads, so which languages someone translates between (not what). Model files are pinned by SHA-256 in `server/model-pins.json` (regenerate with `node tools/pin-models.mjs`). A file that does not match is cut off before the device receives the whole thing and is never cached. `FABRIC_MODEL_PINS=0` turns the check off. An outgoing translation carries the original (`orig`, `ol`, `tl`) inside the end-to-end-encrypted payload, so the other side can read what you actually wrote.
+- Open models: text still never leaves the device; the worker only loads model files from this relay. The relay does learn **which** models a device downloads, so which languages someone translates between (not what). Model files are pinned by SHA-256 in `server/model-pins.json` (regenerate with `node tools/pin-models.mjs`). A file that does not match is cut off before the device receives the whole thing and is never cached. Scalvs' open model on the relay host is pinned the same way (it is never loaded unless it matches). `FABRIC_MODEL_PINS=0` turns the check off for both. An outgoing translation carries the original (`orig`, `ol`, `tl`) inside the end-to-end-encrypted payload, so the other side can read what you actually wrote.
 - Burner numbers: the relay maps each burner to its account, nothing more; labels and who-uses-which live in the vault. Burning deletes the relay's history for that number in the same transaction that stops routing it. The pool lends numbers only after a cooldown, so a burned number's old callers can't reach its next owner for 90 days. Since burner traffic is ordinary phone traffic, the carrier and the relay can see who called whom and read texts, as with the main number.
 - Cumulus://ID: CID proves who owns an address. It never sees a message key, the account key or the recovery key, so a compromised CID (or relay) gets only an encrypted backup, and 160 random bits of recovery key are out of reach of guessing. Someone who takes over your CID and also has your recovery key can restore your account, just as with a backup file and its key: keep the recovery key apart. Signing in with CID on a new device makes it the primary, so contacts keep the same safety number. The development stand-in has no passwords and listens on 127.0.0.1 only. It is for testing, never for real accounts.
 - Changing the passphrase briefly decrypts the identity keys in memory to re-encrypt them under the new storage key.
@@ -682,16 +738,16 @@ Current status and the open question about this branch versus the Matrix build o
 [docs/strategy.md](docs/strategy.md). Linking real phone numbers is in [docs/number-linking.md](docs/number-linking.md)
 (Phase 1 built, Phase 2 in progress).
 
-0. **Number linking, Phase 3 remainder**: opt-in contact-book matching (private set intersection if the user base grows). Phase 2 (sealed history and voicemail) is built. History rows already mark a discoverable FabriC++ number.
+0. **Number linking, Phase 3 remainder**: opt-in contact-book matching. Private lookup is built: devices find opted-in numbers through an OPRF without sending the numbers to the relay (`shared/numberlookup.js`). Phase 2 (sealed history and voicemail) is built. History rows already mark a discoverable FabriC++ number.
 
 1. **Cumulus://ID beyond sign-in**: connect the real CID service (client registration, passkey sign-in on its side), send Earn payouts to the CID's FIRM Wallet, and store backups in FIRM Vault.
-2. **Calls at scale, further**: placing members by measured latency (regions by time zone are built: `region=` on `FABRIC_SFU_NODES`), node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast.
-3. **On-device AI, further**: the missing pairs (English→Korean/Turkish/Polish, Portuguese — those Xenova ONNX repos are not published), translation on WebGPU, and a smaller assistant for phones. SHA-256 pinning of model files is built.
+2. **Calls at scale, further**: node links over QUIC or SRTP instead of TCP, and VP9/AV1 SVC instead of simulcast. Regions by time zone and by measured latency (`FABRIC_SFU_PROBE=1`) are built.
+3. **On-device AI, further**: English→Korean (no ONNX conversion from a known publisher; Portuguese, Romanian and Catalan both ways, English→Turkish/Polish, and ten more languages into English are built through the multilingual Opus-MT models), translation on WebGPU, and a smaller assistant for phones. SHA-256 pinning of model files is built.
 4. **$FAB on Solana**: SPL token, payouts to FIRM Wallet, settlement hashes anchored on Firmament.
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: built behind `FABRIC_DATA_SALES=1` (licensed buyers, noised and suppressed daily totals, every release in the ledger). Still to do: the buyer contract itself, and finer breakdowns (by country or app version) under the same budget.
 7. **Relay scale & privacy**: stronger sybil resistance than the registration work, the per-network cap on new addresses and `FABRIC_CID_REQUIRED` already give, and relays on several hosts (Postgres). Several relay processes on one host sharing one database are built (`FABRIC_PEERS`). Per-account storage caps are built: posts in large groups and channels by plan, and envelopes waiting for all of an account's devices together (`FABRIC_ACCOUNT_QUEUE_MAX_MB`).
-8. **Burner numbers, further**: real checkout and billing (Stripe or the Infinitum plan) wired to `/api/phone/bundles`, Numbers outside +1 are built, and buying pool numbers from Twilio when the pool runs low (`FABRIC_BURNER_AUTOBUY`, off by default): pools by country, picked per burner.
+8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low (`FABRIC_BURNER_AUTOBUY`, off by default). Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
 
 ## Repository layout: two client lines
 
@@ -700,13 +756,13 @@ This repository holds two FABRIC client lines, kept side by side:
 | Folder | What it is | Build |
 |---|---|---|
 | `server/relay.js`, `public/`, `shared/` | The FabriC++ relay (PQXDH v3, sealed sends) and the web client every app below loads | `npm start`, `npm test` |
-| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, no Gradle. This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
+| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, built with Gradle (`android/shell`, so AdMob and the consent SDK can link). This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
 | `desktop/` | FabriC++ for Windows and macOS (Electron shell) | see `desktop/` |
 | `android-native/` | The native Kotlin Android client from the Matrix track (merged into `main` in #11), with Sign in with Cumulus://ID (#17) | `cd android-native && ./gradlew assembleDebug`; see `android-native/README.md` |
 | `app/` | The Expo (React Native) mobile app from the same track (#8) | see `app/` |
 | `server/docker-compose.yml` | Local Synapse dev server for the Matrix track | see `PROGRESS.md` |
 | `landing/` | Public landing page (#12) | Wrangler |
 
-CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` builds `android-native/`.
+CI (`.github/workflows/`): `relay.yml` runs `npm test`; `android.yml` lints, tests and builds `android-native/` and lints and builds the `android/` WebView shell; `app-core.yml` runs the app's core tests and typecheck, checks the landing scripts parse and scans client code for Stripe keys; `core.yml` tests and typechecks `core/`; `desktop.yml` runs the desktop smoke test against a throwaway relay; `unsigned-apple.yml` makes unsigned macOS and iOS builds (pushes touching `desktop/` or `app/` only); `auto-deploy.yml` deploys the landing page once every check on a `main` commit is green.
 
 No licence file has been added. Infinitum Corporation has not chosen a licence for this repository.

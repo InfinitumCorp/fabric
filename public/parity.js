@@ -2,6 +2,7 @@
 // Dialogs use the same house-style controls as the rest of the page.
 import { LIVE_MS, numberList, mayRevealPresence, privacyOf, PRIVACY } from '/shared/parity.js';
 import { locFallback } from '/shared/wa.js';
+import { privateLookup } from '/shared/numberlookup.js';
 
 export function installParity(api) {
   const { $, el, toast } = api;
@@ -28,9 +29,12 @@ export function installParity(api) {
       const loc = { lat: Math.round(pos.coords.latitude * 1e6) / 1e6, lon: Math.round(pos.coords.longitude * 1e6) / 1e6, live: true, until };
       api.sendText(locFallback(loc), null, { loc }, to);
     };
+    // sharing again restarts the 8 hours: the earlier watch stops here (left running, it kept
+    // sending this location past its end, and no timer would ever clear it)
+    if (lives.has(to)) navigator.geolocation.clearWatch(lives.get(to));
     const watch = navigator.geolocation.watchPosition(send, () => toast('Couldn’t follow your location.'), { enableHighAccuracy: true, maximumAge: 15000 });
     lives.set(to, watch);
-    setTimeout(() => { const id = lives.get(to); if (id != null) navigator.geolocation.clearWatch(id); lives.delete(to); }, LIVE_MS);
+    setTimeout(() => { navigator.geolocation.clearWatch(watch); if (lives.get(to) === watch) lives.delete(to); }, LIVE_MS);
     toast('Live location is on for 8 hours.');
   }
 
@@ -39,7 +43,8 @@ export function installParity(api) {
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: true }); } catch { toast('Camera isn’t available.'); return; }
     const mime = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-    const mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    let mr;
+    try { mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined); } catch { stream.getTracks().forEach((t) => t.stop()); toast('Camera isn’t available.'); return; }
     const chunks = [];
     mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     const stop = () => { if (mr.state !== 'inactive') mr.stop(); };
@@ -142,7 +147,7 @@ export function installParity(api) {
         if (!numbers.length) { toast('Type phone numbers, with the country code.'); return; }
         out.replaceChildren();
         try {
-          const r = await api.request({ type: 'number_lookup', numbers });
+          const r = await privateLookup(api.request, numbers);
           for (const n of numbers) {
             const h = r.results?.[n];
             const li = el('li');

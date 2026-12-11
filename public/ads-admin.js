@@ -45,16 +45,23 @@ form.onsubmit = async (e) => {
   } catch (err) { $('new-err').textContent = err.message; }
 };
 
+let loads = 0;
 async function load() {
+  const mine = ++loads;
   $('list-err').textContent = '';
   const rows = $('rows'); rows.replaceChildren();
   let list;
-  try { list = (await api('/api/ads/campaigns')).campaigns; } catch (e) { $('list-err').textContent = e.message; return; }
+  try { list = (await api('/api/ads/campaigns')).campaigns; } catch (e) { if (mine === loads) $('list-err').textContent = e.message; return; }
+  // a newer load started while this one waited (save, then pause): only the newest fills the table,
+  // or both would append their rows and every campaign would show twice
+  if (mine !== loads) return;
+  rows.replaceChildren();
+  if (!Array.isArray(list)) { $('list-err').textContent = 'Unexpected answer from the relay.'; return; }
   if (!list.length) { const tr = el('tr'); const td = el('td', 'muted', 'No campaigns yet.'); td.colSpan = 6; tr.append(td); rows.append(tr); }
   for (const c of list) {
     const tr = el('tr');
     const name = el('td'); name.append(el('strong', '', c.name), el('div', 'muted small', `${c.advertiser} · ${c.headline}`));
-    const place = c.placement === 'chatlist' ? 'Chat list' : `Channels${c.topics.length ? `: ${c.topics.join(', ')}` : ' (any topic)'}`;
+    const place = c.placement === 'status' ? 'Status/Updates' : `Channels${c.topics.length ? `: ${c.topics.join(', ')}` : ' (any topic)'}`;
     const act = el('td');
     const toggle = el('button', 'ghost small', c.status === 'active' ? 'Pause' : 'Start');
     toggle.type = 'button';

@@ -1,13 +1,13 @@
 # FabriC++ progress
 
-Status on 2026-11-18. The full feature list, settings and layout are in [README.md](README.md).
+Status on 2026-12-02. The full feature list, settings and layout are in [README.md](README.md).
 
 ## Where FabriC++ runs
 
 | Piece | Where | Notes |
 |---|---|---|
 | Relay and web client | `https://relay.infinitumfabric.app` on the Yandex Cloud server `fabric-russia` | DNS only, no Cloudflare proxy, so it is reachable in Russia without a VPN. nginx terminates HTTPS (Let's Encrypt) in front of the `fabric-relay` systemd unit. |
-| Landing page | `https://infinitumfabric.app` (Cloudflare) | `.github/workflows/auto-deploy.yml` deploys `main` every 30 minutes once CI is green. Cumulus ID and billing return links live here as Android App Links. |
+| Landing page | `https://infinitumfabric.app` (Cloudflare) | `.github/workflows/auto-deploy.yml` deploys `main` when CI on it finishes green (no schedule). Cumulus ID and billing return links live here as Android App Links. |
 | Android (WebView shell) | `android/` | Loads the relay web client. Release builds are signed with the FabriC++ release key. |
 | Android (native) | `android-native/` | Kotlin app with Cumulus ID sign-in (Russia mirror fallback), plans and billing, Amplitude. Talks to the relay host. |
 | Desktop | `desktop/` | Electron app for Windows and macOS. Loads the relay web client. Builds are unsigned. |
@@ -18,6 +18,28 @@ Status on 2026-11-18. The full feature list, settings and layout are in [README.
 - Sign-in is Cumulus ID everywhere, with "Create a Cumulus ID" in the same flow, and a mirror (`ru.id.cumuluscloud.app`) where Cloudflare is throttled.
 - Amplitude: page views and sessions only (Browser SDK 2.49.2 vendored, Android SDK 1.37.1). Off: autocapture of clicks and forms, session replay, remote config, diagnostics, IP tracking; on Android also city, DMA, location and advertising IDs. On the web it waits for a clean URL, so sign-in secrets in the URL never reach a page view.
 - The repository is public until launch: no keys, passwords or `.env` files in git.
+
+## Done in the 2026-12-02 session
+
+- Burner bundles can be bought in the app in Stripe test mode: `FABRIC_BURNER_CHECKOUT_LINKS` maps each bundle (`1:month`, `5:year`, …) to a test-mode Payment Link; `burner_checkout` returns it with an opaque reference; the existing signed webhook (`/api/plus/stripe`) adds the bundle and extends it on each paid invoice. Tests: `test/burner-checkout.test.js`.
+- Post-quantum ratchet step for v3 sessions (`shared/ratchet.js`): periodic ML-KEM-768 offers (`kp`) answered with an encapsulation (`kc`/`kk`) mixed into the root KDF; backward compatible with apps that don't offer. Tests: `test/pq-ratchet.test.js`.
+- Expo app: minimatch 11.0.10 under `@expo/fingerprint` (two high advisories); `npm audit` is clean in every package.
+- Desktop CI (`.github/workflows/desktop.yml`): the end-to-end smoke test (message, reply, settings bridge, scheduled send, voice call, navigation guard) runs against a throwaway relay under xvfb, then an unpacked Linux package is built.
+- Desktop packaged builds have hardened Electron fuses: no `ELECTRON_RUN_AS_NODE`, no `NODE_OPTIONS`, no `--inspect`, app loaded only from its asar with integrity checked. Verified on a Windows build and in the unsigned macOS build.
+- Android WebView shell: `dataExtractionRules` keep the WebView's keys out of Android 12+ device-to-device transfer (`allowBackup=false` alone does not); the shell is now linted and built in the Android CI job.
+- Number change (Phase 3): verifying a new number moves the link and keeps the account and the discoverable choice; tested.
+- On-device AI: the open assistant (~0.5 GB) is not offered on phones reporting under 4 GB of memory, so it can't crash the page; summaries fall back to the extractive one there. Tested (`assistantFits`).
+- Relay: clean shutdown on SIGTERM/SIGINT even without backups (tested on Linux CI); `FABRIC_HOST=127.0.0.1` binds to loopback behind nginx; hardened reference unit `deploy/fabric-relay.service`. **To do on fabric-russia once SSH works:** compare the live unit with it and set `FABRIC_HOST=127.0.0.1`.
+- **Private number lookup** (Phase 3): the web client (dialer history badges, search by number, "Find by number") no longer sends phone numbers to the relay. RFC 9497 OPRF over ristretto255: the relay evaluates blinded numbers and serves 16-bit buckets of tags and AES-GCM-sealed handles; it learns only a 16-bit prefix per lookup. Older untagged links are still found the old way until re-verified. Tests: `test/number-private-lookup.test.js`; checked in Chrome.
+- On-device translation: **Portuguese** both ways (`Xenova/opus-mt-ROMANCE-en`, `Xenova/opus-mt-en-ROMANCE`, ~113 MB each way, pinned by SHA-256). The worker puts the `>>pt<<` target token in front itself, because this Transformers.js version would split it into ordinary pieces. Checked in Chrome: "Bom dia. Ainda nos encontramos amanhã no escritório?" and back. **English→Turkish and English→Polish** through `Xenova/opus-mt-en-mul` (`>>tur<<`, `>>pol<<`), also checked in Chrome. **Romanian and Catalan** both ways through the same Romance models (`>>ro<<`, `>>ca<<`), with words and letters for both in the fallback detector; checked in Chrome. Galician is left out (the model mixes in Portuguese). **Into English from Czech, Finnish, Croatian, Serbian, Slovenian, Bulgarian, Lithuanian, Estonian, Hebrew and Thai** through `Xenova/opus-mt-mul-en` (pinned), and on through English; each checked on real sentences, and the languages where it changed the meaning (Slovak, Danish, Norwegian, Latvian, Greek, Hungarian, Persian, Swahili) are left out. Fix: two-step routes split into sentences again between the steps, so the second model no longer drops a sentence the first one produced. English→Korean is still missing (no trusted ONNX model). `tools/pin-models.mjs <id>…` pins only new models.
+- Tests for `server/social.js` (`test/social.test.js`): reports keep only a category and a clipped note; last seen is stored only for "everyone" and deleted when the choice narrows.
+- CI runs less: Android only when `android/` or `android-native/` change; the unsigned macOS/iOS builds use a push path filter (a pull-request filter is checked against the whole PR, so it re-ran on every commit).
+- Bot Forge fix: while it waits for a command list or a description, slash lines are data. Before, the `/empty` its own prompt offers answered "I don't know /empty", and a list starting `/start - …` showed the help text instead of saving. New end-to-end test drives every menu button (commands, description, privacy, new token, delete) and checks that someone else's presses change nothing.
+- Spaces fixes, each with a test that failed first: accepting a join request into a **channel** told every subscriber who joined (subscriber lists are private; now only the new subscriber is told); accepting a request ignored the group's plan cap and an existing ban; deleting a space left its pending requests, its community links, other channels' discussion link, and (for an announcement channel) the whole community behind.
+- Scalvs' open model on the relay host is pinned like the browser's models: fetched from the commit in `server/model-pins.json` (not the moving `main`), and a file is kept or loaded only when its size and SHA-256 match. The 8-bit build only Scalvs uses has its own pin, checked against a full download. A changed file in the cache is fetched again. `FABRIC_MODEL_PINS=0` turns pinning off for both.
+- Link previews (relay-side fetch) hardened against server-side request forgery: the name is resolved and checked once and the page is fetched from that same address (DNS rebinding could pass the check with a public answer and connect to loopback); IPv6 checks now catch `::`, IPv4-compatible, NAT64, 6to4, Teredo, documentation and multicast addresses that embed or reach private ones; at most 64 KB of a page is read. Tests fail on the old code. Bot webhooks get the same treatment: the address checked at delivery is the one the update is POSTed to (`pinnedRequest`), and the IPv6 check is shared with link previews.
+- SFU media nodes shut down cleanly on SIGTERM/SIGINT (peer connections and sockets closed, so devices rejoin through the relay at once); tests for the node's control socket (unknown and malformed messages, a replaced relay connection, members dropped when the relay goes).
+- Checked green: relay `npm test`, `app` core tests and typecheck, `core` tests and typecheck, desktop smoke test, `android-native` lint, unit tests and debug build.
 
 ## Open
 

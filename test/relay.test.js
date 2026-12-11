@@ -227,7 +227,15 @@ test('relay v3 end to end', async (t) => {
 
   await t.test('removing a device kicks it, drops its prekeys and keeps it out', async () => {
     const v3 = await signDeviceList(alice.acct.privateJwk, nextDeviceList(v2.payload, { remove: [aPhone.id] }));
+    // the removed phone doesn't read the close (a stolen phone can ignore it for the close timeout):
+    // whatever it still sends on that socket must not act for the account
+    dPhone.c.ws._socket.pause();
     await da.c.ask({ type: 'update_devices', list: v3 }, 'devices_updated');
+    const keyBefore = relay.store.getDeliveryKey(A);
+    dPhone.c.send({ type: 'rotate_delivery_key', ref: 'late' });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(relay.store.getDeliveryKey(A), keyBefore, 'a removed device rotated the delivery key');
+    dPhone.c.ws._socket.resume();
     assert.equal(await dPhone.c.closedWith(), 4001);
     assert.equal(relay.store.getSpk(deviceAddr(A, aPhone.id)), null);
     assert.equal(relay.store.opkCount(deviceAddr(A, aPhone.id)), 0);
@@ -274,4 +282,30 @@ test('relay v3 end to end', async (t) => {
   });
 
   dp.c.close(); dd.c.close();
+});
+
+test('a message whose type or room is not text costs that message, not the relay', async (t) => {
+  // {"type": {"toString": 1}} threw where the type was printed, also inside the error handler:
+  // an unhandled rejection, which ends a node process
+  const unhandled = [];
+  const onUnhandled = (e) => unhandled.push(e);
+  process.on('unhandledRejection', onUnhandled);
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => { process.off('unhandledRejection', onUnhandled); return relay.close(); });
+  const acct = await newAccount('@oddtype.veil', ['Phone']);
+  const { c } = await online(relay.port, acct, acct.devices[0]);
+  const hostile = { toString: 1 };
+  for (const type of [hostile, ['sfu_join'], 7, null]) {
+    c.send({ type, ref: 'odd' });
+    const r = await c.next((m) => m.ref === 'odd');
+    assert.deepEqual([r.type, r.error], ['error', 'unknown type'], JSON.stringify(type));
+  }
+  await assert.rejects(c.ask({ type: 'sfu_join', room: hostile }, 'sfu_joined'), /^Error: bad room$/);
+  // the same object in any other field is plain data once parsed: a normal answer, not an internal error
+  assert.equal((await c.ask({ type: 'presence_get', handle: hostile }, 'presence_get')).visible, false);
+  await assert.rejects(c.ask({ type: 'tally', n: hostile }, 'tally'), /^Error: bad count$/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(unhandled.map(String), []);
+  assert.equal((await c.ask({ type: 'presence_get', handle: '@oddtype.veil' }, 'presence_get')).type, 'presence_get', 'still serving');
+  c.close();
 });

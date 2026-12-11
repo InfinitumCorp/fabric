@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectLanguage } from '../shared/langdetect.js';
-import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS } from '../shared/models.js';
+import { translationRoute, allowedModelFile, modelKind, ASSISTANT_MODEL, TRANSLATION_LANGS, assistantFits, targetToken, routeTokens, sentences } from '../shared/models.js';
 import { translateFrom } from '../shared/ai.js';
 import { createHash } from 'node:crypto';
 import { modelsFromEnv, pinMap } from '../server/models.js';
@@ -15,6 +15,11 @@ import { MODEL_IDS, modelFiles } from '../shared/models.js';
 import { createRelay } from '../server/relay.js';
 
 const top = (t) => detectLanguage(t)[0];
+/** The cache is written after the response ends; under load that can take a moment. */
+async function appears(file, ms = 5000) {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (fs.existsSync(file)) return true;
+  return fs.existsSync(file);
+}
 
 test('language detection without a built-in detector', () => {
   const cases = {
@@ -27,6 +32,10 @@ test('language detection without a built-in detector', () => {
     'Merhaba, nasılsın? Yarın görüşürüz': 'tr',
     'Cześć, jak się masz? Do zobaczenia jutro': 'pl',
     'Xin chào, bạn có khỏe không? Hẹn gặp lại ngày mai': 'vi',
+    'Bună, ce mai faci? Ne vedem mâine': 'ro',
+    'Mulțumesc pentru ajutor, pe mâine': 'ro',
+    'Hola, com estàs? Ens veiem demà': 'ca',
+    'Bon dia, gràcies per tot. Fins aviat': 'ca',
     'Привет, как дела? Увидимся завтра': 'ru',
     'Привіт, як справи? Побачимося завтра, їжак': 'uk',
     '你好，我们明天见': 'zh',
@@ -34,6 +43,8 @@ test('language detection without a built-in detector', () => {
     '안녕하세요, 내일 봐요': 'ko',
     'مرحبا، كيف حالك؟': 'ar',
     'नमस्ते, आप कैसे हैं?': 'hi',
+    'שלום, מה שלומך? נתראה מחר': 'he',
+    'สวัสดีครับ พรุ่งนี้เจอกัน': 'th',
   };
   for (const [text, lang] of Object.entries(cases)) {
     const r = top(text);
@@ -109,8 +120,7 @@ test('relay: model files passed through and cached, only listed ones; WebAssembl
   assert.equal(first.status, 200);
   assert.equal(Buffer.from(await first.arrayBuffer()).length, body.length);
   assert.deepEqual(fetched[0], ['https://models.example.test/Xenova/opus-mt-es-en/resolve/main/onnx/encoder_model_quantized.onnx', 'GET']);
-  await new Promise((r) => setTimeout(r, 50));
-  assert.ok(fs.existsSync(path.join(dir, 'Xenova/opus-mt-es-en/onnx/encoder_model_quantized.onnx')), 'cached on disk');
+  assert.ok(await appears(path.join(dir, 'Xenova/opus-mt-es-en/onnx/encoder_model_quantized.onnx')), 'cached on disk');
   const again = await fetch(onnx);
   assert.equal(Buffer.from(await again.arrayBuffer()).length, body.length);
   assert.equal(fetched.length, 1, 'second device served from the cache');
@@ -179,8 +189,7 @@ test('relay: model files pinned by SHA-256; anything else is cut off and never c
   // the pinned bytes: served, cached, then served from the cache
   const enc = 'onnx/encoder_model_quantized.onnx';
   assert.deepEqual(Buffer.from(await (await fetch(url(enc))).arrayBuffer()), good);
-  await settle();
-  assert.ok(fs.existsSync(cached(enc)));
+  assert.ok(await appears(cached(enc)), 'cached');
   assert.equal(Buffer.from(await (await fetch(url(enc))).arrayBuffer()).length, good.length);
   assert.equal(fetched.length, 1);
   assert.equal(fetched[0], `https://models.example.test/${id}/resolve/${rev}/${enc}`, 'from the pinned commit');
@@ -209,4 +218,55 @@ test('relay: model files pinned by SHA-256; anything else is cut off and never c
   assert.deepEqual(Buffer.from(await again.arrayBuffer()), good);
   await settle();
   assert.deepEqual(fs.readFileSync(cached(enc)), good, 'the good bytes replaced it');
+});
+
+test('the open assistant is only offered where it fits in memory', () => {
+  for (const gb of [0.25, 0.5, 1, 2]) assert.equal(assistantFits(gb), false, `${gb} GB`);
+  for (const gb of [4, 8]) assert.equal(assistantFits(gb), true, `${gb} GB`);
+  // unknown (Firefox, Safari, hidden): try, as before
+  for (const v of [undefined, null, 0, NaN, '2']) assert.equal(assistantFits(v), true, String(v));
+});
+
+test('Portuguese both ways through the Romance models, with the target token only where needed', async () => {
+  assert.deepEqual(translationRoute('pt', 'en'), ['Xenova/opus-mt-ROMANCE-en']);
+  assert.deepEqual(translationRoute('en', 'pt'), ['Xenova/opus-mt-en-ROMANCE']);
+  assert.deepEqual(translationRoute('ru', 'pt'), ['Xenova/opus-mt-ru-en', 'Xenova/opus-mt-en-ROMANCE']);
+  assert.ok(TRANSLATION_LANGS.includes('pt'));
+  assert.equal(targetToken('Xenova/opus-mt-en-ROMANCE', 'pt'), '>>pt<<');
+  assert.equal(targetToken('Xenova/opus-mt-ROMANCE-en', 'en'), null);
+  assert.equal(targetToken('Xenova/opus-mt-en-de', 'de'), null);
+  assert.deepEqual(routeTokens('ru', 'pt'), [null, '>>pt<<']);
+  assert.deepEqual(routeTokens('pt', 'de'), [null, null]);
+  assert.deepEqual(routeTokens('en', 'ro'), ['>>ro<<']);
+  assert.deepEqual(routeTokens('ca', 'de'), [null, null]);
+  assert.deepEqual(translationRoute('ro', 'en'), ['Xenova/opus-mt-ROMANCE-en']);
+  assert.ok(TRANSLATION_LANGS.includes('ro') && TRANSLATION_LANGS.includes('ca') && !TRANSLATION_LANGS.includes('gl'));
+  // pinned like every other model, and only the files a translation needs
+  const pins = JSON.parse(fs.readFileSync(new URL('../server/model-pins.json', import.meta.url), 'utf8')).models;
+  // English into Turkish and Polish through the English-to-many model, which needs a token each
+  assert.deepEqual(translationRoute('en', 'tr'), ['Xenova/opus-mt-en-mul']);
+  assert.deepEqual(routeTokens('en', 'tr'), ['>>tur<<']);
+  assert.deepEqual(routeTokens('de', 'pl'), [null, '>>pol<<']);
+  assert.deepEqual(translationRoute('tr', 'en'), ['Xenova/opus-mt-tr-en'], 'the other way keeps its own model');
+  // into English only through the many-to-English model, then on through English
+  assert.deepEqual(translationRoute('cs', 'en'), ['Xenova/opus-mt-mul-en']);
+  assert.deepEqual(translationRoute('he', 'de'), ['Xenova/opus-mt-mul-en', 'Xenova/opus-mt-en-de']);
+  assert.deepEqual(routeTokens('th', 'pt'), [null, '>>pt<<']);
+  assert.equal(translationRoute('en', 'cs'), null, 'no model into Czech');
+  assert.equal(translationRoute('sk', 'en'), null, 'left out: wrong meanings');
+  for (const id of ['Xenova/opus-mt-ROMANCE-en', 'Xenova/opus-mt-en-ROMANCE', 'Xenova/opus-mt-en-mul', 'Xenova/opus-mt-mul-en']) {
+    assert.match(pins[id].revision, /^[0-9a-f]{40}$/);
+    assert.ok(pins[id].files['onnx/encoder_model_quantized.onnx'] && pins[id].files['onnx/decoder_model_merged_quantized.onnx'], id);
+    assert.equal(modelKind(id), 'translation');
+  }
+});
+
+test('the translator gets one sentence at a time', () => {
+  assert.deepEqual(sentences('Good morning. See you tomorrow?'), ['Good morning.', 'See you tomorrow?']);
+  assert.deepEqual(sentences('He said "stop!" Then left.\nNew line'), ['He said "stop!"', 'Then left.', 'New line']);
+  assert.deepEqual(sentences('你好。明天见！'), ['你好。', '明天见！']);
+  assert.deepEqual(sentences('Wait... what?!'), ['Wait...', 'what?!']);
+  assert.deepEqual(sentences('no punctuation at all'), ['no punctuation at all']);
+  assert.deepEqual(sentences(''), ['']);
+  assert.equal(sentences('a. '.repeat(100)).length, 40, 'at most 40');
 });

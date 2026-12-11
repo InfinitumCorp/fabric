@@ -17,6 +17,11 @@ import { peekSealed, openSealed, isDeliveryKey } from '../shared/sealed.js';
 
 const SEEN_KEEP = 2000;
 const LIST_TTL_MS = 10 * 60_000; // re-check a contact's device list this often
+// Envelopes name their sender before anything is verified, so a forced directory lookup for an
+// unknown sender is capped: once per handle a minute, and at most this many handles a minute
+// (the relay's lookup budget is shared with our own sends).
+const FORCE_GAP_MS = 60_000;
+const FORCE_MAX = 30;
 
 /** Fresh keys for a bot account (account key + one device), as a plain object to persist. */
 export async function newBotState(handle, name) {
@@ -60,6 +65,11 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
   const sm = new SessionManager({
     handle: me.handle, deviceId: me.deviceId, identity: state.device.keys, store: state.sessions,
     fetchBundle: async (addr) => (await request({ type: 'bundle', addr }, 'bundle')).bundle,
+    identityOf: async (addr) => {
+      const i = addr.lastIndexOf('#');
+      const d = findDevice(await listOf(addr.slice(0, i)), addr.slice(i + 1));
+      return d && { dh: d.dh, sig: d.sig };
+    },
     onChange: save,
   });
 
@@ -76,8 +86,10 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
 
   // ---------- contacts: signed device lists, account key pinned on first contact ----------
   async function listOf(handle, { force = false } = {}) {
-    const c = state.contacts[handle];
-    if (c && !force && now() - c.checkedAt < LIST_TTL_MS) return c.list.payload;
+    const c = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : undefined;
+    // a check stamped ahead of the clock (clock set back since) is stale, not fresh until it catches up
+    const age = c ? now() - c.checkedAt : NaN;
+    if (c && !force && age >= 0 && age < LIST_TTL_MS) return c.list.payload;
     const { list } = await request({ type: 'lookup', handle }, 'directory');
     const payload = await verifyDeviceList(list, { handle, account: c?.account ?? null, minVersion: c?.list.payload.version ?? 0 });
     state.contacts[handle] = { ...c, account: payload.account, list, checkedAt: now() };
@@ -85,9 +97,19 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
     return payload;
   }
 
+  const forced = new Map(); // handle → when its list was last fetched because a device was missing
+  function mayForce(handle) {
+    const t = now();
+    for (const [k, at] of forced) if (!(t - at >= 0 && t - at < FORCE_GAP_MS)) forced.delete(k);
+    if (forced.has(handle) || forced.size >= FORCE_MAX) return false;
+    forced.set(handle, t);
+    return true;
+  }
+
   async function deviceOf(handle, deviceId) {
-    let dev = state.contacts[handle] && findDevice(state.contacts[handle].list.payload, deviceId);
-    if (!dev) dev = findDevice(await listOf(handle, { force: true }), deviceId);
+    const known = Object.hasOwn(state.contacts, handle) ? state.contacts[handle] : null;
+    let dev = known && findDevice(known.list.payload, deviceId);
+    if (!dev && mayForce(handle)) dev = findDevice(await listOf(handle, { force: true }), deviceId);
     return dev;
   }
 
@@ -228,7 +250,7 @@ export function createBotDevice({ state, save, onMessage, log = console.log, now
       // queue behind incoming envelopes so a reply never overtakes the message it answers
       const run = async () => {
         if (typeof chat === 'string' && chat.startsWith('#')) {
-          const g = state.groups[chat.slice(1)];
+          const g = Object.hasOwn(state.groups, chat.slice(1)) ? state.groups[chat.slice(1)] : undefined;
           if (!g || !g.members.includes(me.handle)) throw new Error('the bot is not in that group');
           const body = payload.kind === 'text' ? { ...payload, group: { id: g.id, name: g.name, members: g.members } } : { ...payload, gid: g.id };
           return sendToMany(g.members, withDk(body), opts);

@@ -57,7 +57,17 @@ const DEFAULTS = {
 const settingsFile = () => path.join(app.getPath('userData'), 'desktop-settings.json');
 let settings = { ...DEFAULTS };
 function loadSettings() {
-  try { settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch { settings = { ...DEFAULTS }; }
+  settings = { ...DEFAULTS };
+  let saved;
+  try { saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { return; }
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  // only known keys of the right type: a hand-edited or damaged file must not break applySettings
+  for (const k of Object.keys(DEFAULTS)) {
+    const v = saved[k];
+    if (k === 'spellLanguages') { if (Array.isArray(v)) settings[k] = v.filter((l) => typeof l === 'string').slice(0, 5); }
+    else if (k === 'dndUntil') { if (Number.isFinite(v)) settings[k] = v; }
+    else if (typeof v === 'boolean') settings[k] = v;
+  }
 }
 function saveSettings() {
   try { fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2)); } catch { /* read-only profile: keep in memory */ }
@@ -289,7 +299,13 @@ function setupScreenPicker(ses) {
   }, { useSystemPicker: true });
 }
 
+// One picker at a time: its IPC handlers are global, so a second request while one is open is
+// declined instead of throwing on the duplicate handler and leaving an orphaned window.
+let picking = false;
+
 function pickSource() {
+  if (picking) return Promise.resolve(null);
+  picking = true;
   return new Promise((resolve) => {
     let sources = [];
     const picker = new BrowserWindow({
@@ -309,7 +325,11 @@ function pickSource() {
     picker.setMenu(null);
     picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     picker.webContents.on('will-navigate', (e) => e.preventDefault());
+    let finished = false;
     const finish = (id) => {
+      if (finished) return;
+      finished = true;
+      picking = false;
       ipcMain.removeHandler('picker:sources');
       ipcMain.removeAllListeners('picker:choose');
       resolve(sources.find((s) => s.id === id) || null);
@@ -325,7 +345,7 @@ function pickSource() {
     ipcMain.on('picker:choose', (e, id) => { if (e.sender === picker.webContents) finish(id); });
     picker.on('closed', () => finish(null));
     picker.loadFile(path.join(__dirname, 'ui', 'picker.html'));
-  });
+  }).catch((e) => { picking = false; throw e; }); // the window could not be made: the next request may try again
 }
 
 // ---------- bot deep links: fabric://bot/<name>?start=<param> ----------
@@ -358,8 +378,18 @@ function makeTray() {
   tray.on('click', () => (win.isVisible() && win.isFocused() ? win.hide() : showWindow()));
 }
 
+let dndTimer = null;
+// muted for an hour at most: an end further ahead was set while the clock ran ahead (then corrected)
+// and would otherwise keep notifications off for as long as the clock had been off
+function dndOn() {
+  const left = settings.dndUntil - Date.now();
+  return left > 0 && left <= 3600e3;
+}
 function trayMenu() {
-  const dnd = settings.dndUntil > Date.now();
+  const dnd = dndOn();
+  // when the hour is up the menu goes back to "Mute notifications for 1 hour" by itself
+  clearTimeout(dndTimer);
+  dndTimer = dnd ? setTimeout(() => { if (tray) tray.setContextMenu(trayMenu()); }, Math.min(settings.dndUntil - Date.now() + 1000, 2 ** 31 - 1)) : null;
   return Menu.buildFromTemplate([
     { label: 'Open FabriC++', click: showWindow },
     { label: 'Saved messages', click: () => { showWindow(); command('saved'); } },
@@ -418,7 +448,7 @@ function overlayImage() {
 
 function setUnread(n) {
   if (n === unread) return;
-  if (n > unread && settings.flashFrame && !win.isFocused() && settings.dndUntil <= Date.now()) win.flashFrame(true);
+  if (n > unread && settings.flashFrame && !win.isFocused() && !dndOn()) win.flashFrame(true);
   unread = n;
   const label = n ? `${n} unread` : '';
   win.setTitle(n ? `(${n}) ${TITLE}` : TITLE);

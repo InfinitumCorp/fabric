@@ -62,6 +62,9 @@ android {
     buildTypes {
         debug {
             isDebuggable = true
+            // Installs beside a release build (com.infinitum.fabric) instead of failing as a downgrade
+            // or overwriting its keys; -PfabricDebugSameId=true keeps the release id.
+            if (findProperty("fabricDebugSameId") != "true") applicationIdSuffix = ".debug"
         }
         release {
             isMinifyEnabled = true
@@ -83,8 +86,11 @@ android {
     }
 }
 
-tasks.matching { it.name == "assembleRelease" }.configureEach {
+// The same checks for an App Bundle (bundleRelease, what Play takes) as for the APK: without them an
+// AAB could carry Google's sample ad units, no release key, or the localhost relay of a non-release run.
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
     doFirst {
+        check(release) { "Release builds need -PfabricRelease=true (FABRIC_RELEASE=1 bash android/build.sh sets it); without it BuildConfig.RELEASE is false" }
         check(canSign) { "Release builds need an existing FABRIC_KEYSTORE and FABRIC_KS_PASS_FILE. This script does not create a key." }
         check(findProperty("fabricAllowTestAds") == "true" || (admobAppId != admobTestAppId && admobBannerId != admobTestBannerId)) {
             "Release builds need FabriC++ AdMob IDs: -PfabricAdmobAppId=... -PfabricAdmobBannerId=... (or FABRIC_ADMOB_APP_ID / FABRIC_ADMOB_BANNER_ID)"

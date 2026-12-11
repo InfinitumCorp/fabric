@@ -17,8 +17,17 @@ test("the base64 scaffold is never imported", () => {
 test("brand tokens match the spec", () => {
   assert.deepEqual(
     [theme.paper, theme.ink, theme.muted, theme.line, theme.accent, theme.name],
-    ["#ffffff", "#111820", "#52606b", "#d6dce1", "#2454dd", "FabriC++"],
+    ["#ffffff", "#111820", "#52606b", "#d6dce1", "#111820", "FabriC++"],
   );
+  assert.deepEqual(
+    [theme.subtle, theme.accentSoft, theme.hairline, theme.ink2],
+    ["#f4f6f8", "#e9ecef", "#ebeff2", "#232c36"],
+  );
+  assert.deepEqual(theme.radius, { xs: 6, sm: 8, md: 12, lg: 16, xl: 24, pill: 999 });
+  assert.equal(theme.dark.ink, "#e7edf2");
+  assert.equal(theme.dark.accent, theme.dark.ink);
+  assert.equal(theme.label.color, theme.muted);
+  assert.equal(theme.label.textTransform, "uppercase");
 });
 
 test("no payment or organisation secrets are embedded in source", () => {

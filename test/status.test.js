@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  statusOf, expireStatuses, applyStatus, statusRows, statusAudience, cleanBroadcast, lockHash, lockCheck, STATUS_TTL, STATUS_BGS,
+  statusOf, MAX_STATUSES, expireStatuses, applyStatus, statusRows, statusAudience, cleanBroadcast, lockHash, lockCheck, STATUS_TTL, STATUS_BGS,
 } from '../shared/status.js';
 
 const SID = 'abcdefgh12';
@@ -53,4 +53,19 @@ test('the chat-lock code is checked against a salted hash', async () => {
   assert.equal(await lockCheck('2468', lock), true);
   assert.equal(await lockCheck('2469', lock), false);
   assert.equal(await lockCheck('2468', null), false);
+});
+
+test('a contact keeps at most MAX_STATUSES statuses; the oldest go first', () => {
+  const store = {};
+  const now = 1_000_000;
+  for (let i = 0; i < MAX_STATUSES + 5; i++) applyStatus(store, '@aa.veil', { sid: `s${i}`, text: 'x' }, now - 1000 + i, now);
+  assert.equal(store.from['@aa.veil'].length, MAX_STATUSES);
+  assert.equal(store.from['@aa.veil'][0].sid, 's5');
+});
+
+test('a status with no usable time is ignored (NaN passed the 24 h check)', () => {
+  const now = Date.now();
+  const store = {};
+  for (const ts of [NaN, undefined, Infinity, -Infinity, '1']) assert.equal(applyStatus(store, '@ann.veil', { sid: SID, text: 'a' }, ts, now), false);
+  assert.deepEqual(store.from ?? {}, {});
 });

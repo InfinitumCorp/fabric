@@ -271,9 +271,14 @@ class CumulusId(
             val isAppLink = parsed.scheme == "https" && parsed.host == redirect.host && parsed.path == redirect.path
             val isScheme = parsed.scheme == CidConfig.APP_SCHEME && parsed.host == "cid" && parsed.path == "/return"
             if (!isAppLink && !isScheme) return null
-            val query = (parsed.rawQuery ?: "").split("&").filter { it.isNotEmpty() }.associate {
-                val i = it.indexOf('=')
-                if (i < 0) dec(it) to "" else dec(it.substring(0, i)) to dec(it.substring(i + 1))
+            // a bad %-escape (URLDecoder throws) is a link we ignore, never a crash
+            val query = try {
+                (parsed.rawQuery ?: "").split("&").filter { it.isNotEmpty() }.associate {
+                    val i = it.indexOf('=')
+                    if (i < 0) dec(it) to "" else dec(it.substring(0, i)) to dec(it.substring(i + 1))
+                }
+            } catch (_: IllegalArgumentException) {
+                return null
             }
             return CidReturn(code = query["code"].orEmpty(), state = query["state"].orEmpty(), error = query["error"].orEmpty())
         }

@@ -40,7 +40,7 @@ Status, as of 2026-11-09 on `feat/relay-pq`:
 | Message formatting (bold, italic, code, strike, hidden text) | **Built** | `**bold**`, `__italic__`, `` `code` ``, ```` ``` ```` blocks, `~~strike~~`, `\|\|hidden\|\|` |
 | Clickable links | **Built** | http(s) links open outside the app |
 | Pin a message inside a chat | Built (Tier 2) | `pin` action; anyone in the chat pins for everyone; pin bar cycles through pins |
-| Polls | Built (Tier 2) | `poll` field on a text message, `vote` and `close` actions; one or many answers; quizzes not built |
+| Polls | Built (Tier 2) | `poll` field on a text message, `vote` and `close` actions; one or many answers; quizzes built (v0.22: a `quiz` field with the right option's index) |
 | Auto-delete timer | Built (Tier 2) | `ttl` on each message, `chat_ttl` to set it for the chat; 1 hour to 1 month |
 | Link previews | Tier 3 | A preview fetched by the sender's device would leak what you open to that site; needs design |
 | Stickers, GIFs, custom emoji | Tier 3 | Only with original FabriC++ art; GIF search would leak queries to a third party |
@@ -137,4 +137,4 @@ Tested by `test/actions.test.js` / `test/desk.test.js` and checked end to end wi
 
 ## Next, if wanted
 
-Quizzes (a poll with a right answer), and Tier 3 items above.
+Tier 3 items above (link previews, stickers with original art, UI language packs, auto-update).

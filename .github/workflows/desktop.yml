@@ -1,0 +1,73 @@
+name: Desktop
+
+# The Electron shell loads the relay's web client, so a change to either can break it.
+on:
+  push:
+    paths: ["desktop/**", "public/**", "shared/**", "server/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", "public/**", "shared/**", "server/**", ".github/workflows/desktop.yml"]
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    # same-repo branches are covered by the push run (its checks show on the PR); forks run here
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    env:
+      FABRIC_DEV_PORT: "8795"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install relay
+        run: npm ci
+
+      - name: Install desktop
+        working-directory: desktop
+        run: npm ci
+
+      - name: Start a throwaway relay on :8795
+        env:
+          PORT: "8795"
+          FABRIC_DB: ${{ runner.temp }}/fabric-smoke.db
+          FABRIC_REGISTER_POW_BITS: "0"
+        run: |
+          nohup node server/relay.js > "$RUNNER_TEMP/relay.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:8795/ > /dev/null && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/relay.log"; exit 1
+
+      - name: Smoke test (launch, message, call, settings bridge, navigation guard)
+        working-directory: desktop
+        env:
+          # Ubuntu's AppArmor blocks Chromium's sandbox for unpackaged Electron; CI only
+          ELECTRON_DISABLE_SANDBOX: "1"
+          FABRIC_PEER_CHANNEL: chrome
+        run: xvfb-run -a npm run smoke
+
+      - name: Package (unpacked, unsigned) to catch build breaks
+        working-directory: desktop
+        run: npx electron-builder --linux dir --publish never -c.directories.output=dist-ci
+
+      - name: Relay log
+        if: failure()
+        run: cat "$RUNNER_TEMP/relay.log" || true
+
+      - name: Screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-smoke
+          path: desktop/dist-dev/*.png
+          if-no-files-found: ignore
+          retention-days: 7

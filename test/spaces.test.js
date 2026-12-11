@@ -67,6 +67,7 @@ test('shared rules: addresses, roles, post bodies', () => {
   assert.ok(can('admin', 'post', 'channel'));
   assert.ok(!can('admin', 'promote', 'channel'), 'only the owner makes admins');
   assert.deepEqual(postBody({ text: ' hi ' }, 'public', 1e6), { text: 'hi' });
+  assert.deepEqual(postBody({ text: 'line one\r\nline two\n\n\tthree\u0007\u202e' }, 'public', 1e6), { text: 'line one\nline two\n\n\tthree' }, 'line breaks kept, other controls dropped');
   assert.equal(postBody({ text: 'plain' }, 'private', 1e6), null, 'private spaces only take ciphertext');
   assert.ok(postBody(box(), 'private', 1e6));
   assert.equal(postBody(box(0, 3000), 'private', 1000), null, 'over the plan size');
@@ -125,11 +126,23 @@ test('large groups and channels on the relay', async (t) => {
   await assert.rejects(b.ask({ type: 'space_post', sid: g.id, id: postId(), body: box(0) }), /stale key epoch/);
   await b.ask({ type: 'space_post', sid: g.id, id: postId(), body: box(1) });
   await assert.rejects(b.ask({ type: 'space_remove', sid: g.id, handle: A.handle }), /not allowed/);
+  await assert.rejects(a.ask({ type: 'space_remove', sid: g.id, handle: { x: 1 } }), /bad handle/, 'a 400, not an internal error');
+  await assert.rejects(a.ask({ type: 'space_role', sid: g.id, handle: ['@ben.veil'], role: 'admin' }), /bad handle/);
+  // slow mode: deleting your last post does not reset the wait
+  await a.ask({ type: 'space_edit', sid: g.id, slow: 60 });
+  await assert.rejects(b.ask({ type: 'space_post', sid: g.id, id: postId(), body: box(1) }), /slow mode/);
+  const slowPost = (await b.ask({ type: 'space_posts', sid: g.id })).posts.filter((x) => x.author === B.handle).at(-1);
+  await b.ask({ type: 'space_delete_post', sid: g.id, seq: slowPost.seq });
+  await assert.rejects(b.ask({ type: 'space_post', sid: g.id, id: postId(), body: box(1) }), /slow mode/);
+  await a.ask({ type: 'space_edit', sid: g.id, slow: 0 });
 
   // ----- public channel: an address anyone can join, admins post plaintext -----
   const { space: ch } = await a.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'Ann Daily', handle: '+anndaily', topic: 'tech' });
   assert.equal(ch.handle, '@anndaily.veil');
   assert.equal(ch.e2ee, false);
+  const outside = await c.ask({ type: 'space_resolve', handle: '+anndaily' });
+  assert.equal(outside.space.owner, undefined, 'outsiders do not learn who runs a channel');
+  assert.equal(outside.space.role, null);
   await assert.rejects(b.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'X', handle: '+anndaily' }), /taken/);
   await assert.rejects(b.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'X', handle: '+ben' }), /taken/, 'an account’s address');
   await b.ask({ type: 'space_join', handle: '+anndaily.veil' });
@@ -242,10 +255,13 @@ test('payments: only Stripe test mode, signed webhooks, no live events', async (
     const sig = createHmac('sha256', sign).update(`${ts}.${body}`).digest('hex');
     return fetch(`${relay.url}/api/plus/stripe`, { method: 'POST', body, headers: { 'stripe-signature': `t=${ts},v1=${sig}` } });
   };
-  const done = { id: 'evt_1', type: 'checkout.session.completed', livemode: false, data: { object: { id: 'cs_test_1', client_reference_id: ref, subscription: 'sub_1' } } };
+  const done = { id: 'evt_1', type: 'checkout.session.completed', livemode: false, data: { object: { payment_status: 'paid', id: 'cs_test_1', client_reference_id: ref, subscription: 'sub_1' } } };
   assert.equal((await hook(done, { sign: 'whsec_wrong' })).status, 400, 'bad signature');
   assert.equal((await hook(done, { ts: Math.floor(Date.now() / 1000) - 3600 })).status, 400, 'too old');
   assert.equal((await hook({ ...done, id: 'evt_live', livemode: true })).status, 400, 'live events are refused');
+  const unpaid = await hook({ ...done, id: 'evt_0', data: { object: { ...done.data.object, payment_status: 'unpaid' } } });
+  assert.equal((await unpaid.json()).ignored, 'payment not complete yet', 'a bank debit still on its way grants nothing');
+  assert.equal(relay.plus.entitlements(A.handle).tier, 'free');
   const ok = await hook(done);
   assert.equal(ok.status, 200);
   assert.equal((await ok.json()).granted, true);
@@ -255,6 +271,13 @@ test('payments: only Stripe test mode, signed webhooks, no live events', async (
   const renew = await hook({ id: 'evt_2', type: 'invoice.paid', livemode: false, data: { object: { subscription: 'sub_1', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 90 * 86400 } }] } } } });
   assert.equal((await renew.json()).renewed, true);
   assert.ok(relay.plus.entitlements(A.handle).expiresAt > Date.now() + 89 * 86400_000);
+  // a second subscription (paid again from another device): renewals of the first still count
+  const ref2 = new URL((await a.ask({ type: 'plus_checkout' })).url).searchParams.get('client_reference_id');
+  const second = await hook({ id: 'evt_3', type: 'checkout.session.async_payment_succeeded', livemode: false, data: { object: { payment_status: 'paid', id: 'cs_test_2', client_reference_id: ref2, subscription: 'sub_2' } } });
+  assert.equal((await second.json()).granted, true);
+  const renew1 = await hook({ id: 'evt_4', type: 'invoice.paid', livemode: false, data: { object: { subscription: 'sub_1', lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 200 * 86400 } }] } } } });
+  assert.equal((await renew1.json()).renewed, true);
+  assert.throws(() => relay.plus.grant(A.handle, 'constructor', Date.now() + 1000, { source: 'x' }), /unknown plan/);
   assert.ok(!verifyStripeSignature('t=1,v1=00', '{}', secret));
 });
 
@@ -266,9 +289,10 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
     method, body: body && JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {},
   });
   assert.equal((await api('/api/ads/campaigns', null, 'GET', null)).status, 403, 'operator only');
-  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'http://plain.example', placement: 'chatlist' })).status, 400, 'https only');
-  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'chatlist', topics: ['tech'] })).status, 400, 'no targeting in the chat list');
-  const list = await (await api('/api/ads/campaigns', { name: 'Notebooks', advertiser: 'Paper Co', headline: 'Paper that lasts', body: 'Made slowly.', url: 'https://paper.example/', placement: 'chatlist', status: 'active', freqCap: 2 })).json();
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'http://plain.example', placement: 'status' })).status, 400, 'https only');
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'status', topics: ['tech'] })).status, 400, 'no targeting in the status slot');
+  assert.equal((await api('/api/ads/campaigns', { name: 'x', advertiser: 'Y', headline: 'h', url: 'https://a.example', placement: 'chatlist' })).status, 400, 'ads stay out of the chat list');
+  const list = await (await api('/api/ads/campaigns', { name: 'Notebooks', advertiser: 'Paper Co', headline: 'Paper that lasts', body: 'Made slowly.', url: 'https://paper.example/', placement: 'status', status: 'active', freqCap: 2 })).json();
   const tech = await (await api('/api/ads/campaigns', { name: 'Keyboards', advertiser: 'Keys Inc', headline: 'Quiet keys', url: 'https://keys.example/', placement: 'channel', topics: ['tech'], status: 'active' })).json();
   await api('/api/ads/campaigns', { name: 'Recipes', advertiser: 'Cook', headline: 'Soup', url: 'https://cook.example/', placement: 'channel', topics: ['food'], status: 'active' });
 
@@ -276,15 +300,15 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
   const a = await signIn(relay.port, A); const o = await signIn(relay.port, O);
   t.after(() => { a.close(); o.close(); });
 
-  // chat list: labelled, explained, and capped per day
-  const first = await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
+  // Status/Updates: labelled, explained, and capped per day
+  const first = await a.ask({ type: 'ads_fetch', placement: 'status' });
   assert.equal(first.ad.label, 'Sponsored');
   assert.equal(first.ad.id, list.id);
   assert.ok(first.ad.why.some((w) => /Never used: your messages/.test(w)));
-  await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
-  assert.equal((await a.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, null, 'frequency cap of 2 per day');
+  await a.ask({ type: 'ads_fetch', placement: 'status' });
+  assert.equal((await a.ask({ type: 'ads_fetch', placement: 'status' })).ad, null, 'frequency cap of 2 per day');
   now += 86400_000;
-  assert.ok((await a.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, 'a new day');
+  assert.ok((await a.ask({ type: 'ads_fetch', placement: 'status' })).ad, 'a new day');
 
   // clicks are counted once per day per person; the url goes straight to the advertiser
   assert.equal((await a.ask({ type: 'ads_click', id: list.id })).url, 'https://paper.example/');
@@ -305,12 +329,12 @@ test('sponsored posts: contextual, capped, labelled, never for Plus', async (t) 
 
   // pausing stops a campaign
   await api(`/api/ads/campaigns/${list.id}`, { status: 'paused' }, 'PATCH');
-  assert.equal((await o.ask({ type: 'ads_fetch', placement: 'chatlist' })).ad, null);
+  assert.equal((await o.ask({ type: 'ads_fetch', placement: 'status' })).ad, null);
   await api(`/api/ads/campaigns/${list.id}`, { status: 'active' }, 'PATCH');
 
   // Plus: no ads anywhere
   await a.ask({ type: 'plus_checkout' });
-  const none = await a.ask({ type: 'ads_fetch', placement: 'chatlist' });
+  const none = await a.ask({ type: 'ads_fetch', placement: 'status' });
   assert.equal(none.ad, null);
   assert.equal(none.reason, 'plus');
 });
@@ -327,4 +351,81 @@ test('oversized messages: only space posts may exceed the envelope size', async 
   const closed = new Promise((r) => a.ws.on('close', r));
   a.send({ type: 'lookup', handle: '@x.veil', pad: 'x'.repeat(600 * 1024) });
   assert.equal(await closed, 1009);
+});
+
+test('join requests: the plan cap holds, channel subscribers stay private, bans stick', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const people = {};
+  for (const h of ['@ownr.veil', '@sub1.veil', '@sub2.veil', '@late.veil']) {
+    const A = await account(h);
+    people[h] = await signIn(relay.port, A);
+    t.after(() => people[h].close());
+  }
+  const [o, s1, s2, late] = Object.values(people);
+  const db = relay.store.db;
+
+  // a public channel that asks to join: accepting someone tells the subscribers nothing
+  const { space: ch } = await o.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'Asked', handle: '+askedchan' });
+  await o.ask({ type: 'space_edit', sid: ch.id, requests: true });
+  db.prepare('UPDATE spaces SET requests = 0 WHERE id = ?').run(ch.id);
+  await s1.ask({ type: 'space_join', handle: '+askedchan' });
+  db.prepare('UPDATE spaces SET requests = 1 WHERE id = ?').run(ch.id);
+  assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
+  await o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil');
+  assert.equal((await s2.ask({ type: 'space_join', handle: '+askedchan' })).requested, true);
+  await assert.rejects(o.next((m) => m.type === 'space_request' && m.handle === '@sub2.veil'), /timeout/, 'asking again pinged the owner again');
+  const r = await o.ask({ type: 'space_request_decide', sid: ch.id, handle: '@sub2.veil', accept: true });
+  assert.equal(r.accepted, true);
+  await new Promise((res) => setTimeout(res, 150));
+  await assert.rejects(s1.next((m) => m.type === 'space_member' && m.handle === '@sub2.veil'), /timeout/, 'a subscriber learned who else subscribed');
+
+  // a full group: accepting a request does not go past the owner's plan
+  const { space: g } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Full' });
+  await o.ask({ type: 'space_edit', sid: g.id, requests: true });
+  const { invite } = await o.ask({ type: 'space_invite_create', sid: g.id });
+  assert.equal((await late.ask({ type: 'space_join', invite: invite.code })).requested, true);
+  for (let i = 0; i < TIERS.free.groupMembers - 1; i++) db.prepare("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', 0)").run(g.id, `@m${i}.veil`);
+  await assert.rejects(o.ask({ type: 'space_request_decide', sid: g.id, handle: '@late.veil', accept: true }), /full/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(g.id).n, TIERS.free.groupMembers);
+  assert.equal((await o.ask({ type: 'space_requests', sid: g.id })).requests.length, 1, 'the request waits for room');
+
+  // someone banned after asking can't be let in by accepting the old request
+  db.prepare('DELETE FROM space_members WHERE sid = ? AND handle LIKE ?').run(g.id, '@m%');
+  db.prepare('INSERT INTO space_bans (sid, handle) VALUES (?, ?)').run(g.id, '@late.veil');
+  await assert.rejects(o.ask({ type: 'space_request_decide', sid: g.id, handle: '@late.veil', accept: true }), /removed/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM space_members WHERE sid = ? AND handle = ?').get(g.id, '@late.veil').n, 0);
+});
+
+test('deleting a space leaves nothing pointing at it', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const O = await account('@ownr.veil');
+  const o = await signIn(relay.port, O);
+  const W = await account('@want.veil');
+  const w = await signIn(relay.port, W);
+  t.after(() => { o.close(); w.close(); });
+  const db = relay.store.db;
+  const n = (sql, ...a) => db.prepare(sql).get(...a).n;
+
+  const { space: ch } = await o.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'News', handle: '+newsdel' });
+  const { space: g } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Talk' });
+  await o.ask({ type: 'space_edit', sid: ch.id, discussion: g.id });
+  const { community } = await o.ask({ type: 'space_community_create', name: 'Club', announce: ch.id });
+  await o.ask({ type: 'space_community_link', id: community.id, sid: g.id });
+  await o.ask({ type: 'space_edit', sid: g.id, requests: true });
+  const { invite } = await o.ask({ type: 'space_invite_create', sid: g.id });
+  await w.ask({ type: 'space_join', invite: invite.code });
+
+  // the discussion group goes: the channel no longer names it, the community no longer lists it
+  await o.ask({ type: 'space_remove_space', sid: g.id });
+  assert.equal(n('SELECT COUNT(*) AS n FROM space_requests WHERE sid = ?', g.id), 0, 'pending requests');
+  assert.equal(n('SELECT COUNT(*) AS n FROM community_groups WHERE sid = ?', g.id), 0, 'community link');
+  assert.equal(n('SELECT COUNT(*) AS n FROM spaces WHERE discussion = ?', g.id), 0, 'discussion link');
+  assert.deepEqual((await o.ask({ type: 'space_community_get', id: community.id })).community.groups, []);
+
+  // the announcement channel goes: its community goes with it
+  await o.ask({ type: 'space_remove_space', sid: ch.id });
+  assert.equal(n('SELECT COUNT(*) AS n FROM communities WHERE id = ?', community.id), 0, 'community');
+  await assert.rejects(o.ask({ type: 'space_community_get', id: community.id }), /unknown community/);
 });

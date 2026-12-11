@@ -4,10 +4,13 @@
 import { reconcile, lineFor } from '../shared/burner.js';
 import { newBurnCode, burnCodeHash, signBurnCode } from '../shared/burn-code.js';
 import { mountDialpad } from './dialpad.js';
+import { privateLookup } from '../shared/numberlookup.js';
 
 const $ = (id) => document.getElementById(id);
 const E164 = /^\+[1-9]\d{6,14}$/;
 const TOKEN_REFRESH_MS = 50 * 60_000; // tokens last an hour
+
+const KEEP_TRUNK_ZERO = new Set(['+39', '+378', '+379']);
 
 /** "+1 (555) 123-4567", "555 123 4567" (for +1) → "+15551234567", or null. */
 export function toE164(input, defaultCountry = '+1') {
@@ -19,6 +22,10 @@ export function toE164(input, defaultCountry = '+1') {
   else if (s.startsWith('00')) n = '+' + digits.slice(2);
   else if (defaultCountry === '+1' && digits.length === 10) n = '+1' + digits;
   else if (defaultCountry === '+1' && digits.length === 11 && digits.startsWith('1')) n = '+' + digits;
+  else if (defaultCountry === '+7' && digits.length === 11 && /^[78]/.test(digits)) n = '+7' + digits.slice(1); // 8 916… / 7 916…
+  // a national number's trunk 0 (07700 900123 in the UK) is not part of the international number;
+  // Italy, San Marino and the Vatican keep it
+  else if (digits.startsWith('0') && !KEEP_TRUNK_ZERO.has(defaultCountry)) n = defaultCountry + digits.slice(1);
   else n = defaultCountry + digits;
   return E164.test(n) ? n : null;
 }
@@ -95,8 +102,16 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     return (await request({ type: 'phone_token' })).token;
   }
 
-  async function ensureDevice() {
-    if (device) return device;
+  // one setup at a time: a status push while the first is still registering must not make (and
+  // register) a second Twilio Device, which would be dropped here but keep ringing for calls
+  let deviceSetup = null;
+  function ensureDevice() {
+    if (device) return Promise.resolve(device);
+    deviceSetup ??= setupDevice().finally(() => { deviceSetup = null; });
+    return deviceSetup;
+  }
+
+  async function setupDevice() {
     await loadSdk();
     const token = await fetchToken();
     device = new globalThis.Twilio.Device(token, { closeProtection: true, codecPreferences: ['opus', 'pcmu'] });
@@ -206,8 +221,9 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       const bytes = Uint8Array.from(atob(audioB64), (c) => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
+      audio.onended = audio.onerror = () => URL.revokeObjectURL(url);
+      // a refused play (autoplay blocked, unplayable audio) never ends: release the decrypted copy now
+      try { await audio.play(); } catch (e) { URL.revokeObjectURL(url); throw e; }
     } catch (e) {
       note(`Could not play the voicemail: ${e.message}`);
     } finally {
@@ -260,7 +276,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   function noteFabric(list) {
     const numbers = [...new Set(list.map((e) => e.peer).filter((p) => p && p !== 'unknown' && E164.test(p)))].slice(0, 50);
     if (!numbers.length) return;
-    request({ type: 'number_lookup', numbers }).then((r) => {
+    privateLookup(request, numbers).then((r) => {
       let changed = false;
       for (const e of list) {
         const h = r.results?.[e.peer];

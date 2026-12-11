@@ -50,7 +50,6 @@ fun FabricApp(model: FabricViewModel, openCumulusId: (create: Boolean) -> Unit =
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("FabriC++", style = MaterialTheme.typography.headlineMedium)
-            Text("Infinitum Corporation®", style = MaterialTheme.typography.bodySmall)
             Text("End-to-end encrypted cyber messaging", style = MaterialTheme.typography.bodySmall)
             if (model.busy) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent, trackColor = Line)
@@ -78,7 +77,6 @@ fun FabricApp(model: FabricViewModel, openCumulusId: (create: Boolean) -> Unit =
 fun LockedScreen() {
     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("FabriC++", style = MaterialTheme.typography.headlineMedium)
-        Text("Infinitum Corporation®", style = MaterialTheme.typography.bodySmall)
         Text("The encrypted session store could not be opened. Sign-in is off.")
     }
 }

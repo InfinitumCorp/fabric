@@ -16,6 +16,7 @@
 // runs; new addresses ending in "bot" are reserved for them.
 
 import http from 'node:http';
+import { isIP } from 'node:net';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64,
+  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64, keyId,
 } from '../shared/crypto.js';
 import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
@@ -43,7 +44,8 @@ import { newDeliveryKey, isDeliveryKey, isSealed } from '../shared/sealed.js';
 import { cidFromEnv, createCid } from './cid.js';
 import { turnFromEnv, turnCredentials } from './turn.js';
 import { createScalvs, scalvsFromEnv, isScalvsAccount, SCALVS_HANDLE } from './scalvs.js';
-import { aiFromEnv, createAi } from './scalvs-ai.js';
+import { aiFromEnv, createAi, withGoogleFirst } from './scalvs-ai.js';
+import { createAiRegistry } from './ai-providers.js';
 import { localAiFromEnv, createLocalAi } from './scalvs-local.js';
 import { createBots, botsFromEnv } from './bots.js';
 import { isBotHandle } from '../shared/bots.js';
@@ -56,6 +58,7 @@ import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
+import { readBody, parseJson } from './body.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -162,7 +165,11 @@ export async function createRelay({
   operatorToken = process.env.FABRIC_OPERATOR_TOKEN || null,
   tls = tlsFromEnv(),
   origins = listEnv(process.env.FABRIC_ORIGINS),
-  trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
+  // FABRIC_TRUST_PROXY=1: one proxy of yours in front (nginx); =2: two (a CDN, then nginx), …
+  trustProxy = /^[1-9]$/.test(process.env.FABRIC_TRUST_PROXY || '') ? Number(process.env.FABRIC_TRUST_PROXY) : false,
+  // FABRIC_HOST=127.0.0.1 behind a proxy on the same machine: nobody reaches the relay around it
+  // (so a forged X-Forwarded-For can't be sent straight to the port). Default: every interface.
+  host = process.env.FABRIC_HOST || undefined,
   limits = defaultLimits(),
   queueBytes = queueBytesFromEnv(),
   accountQueueBytes = accountQueueBytesFromEnv(),
@@ -187,13 +194,18 @@ export async function createRelay({
   payments = paymentsFromEnv(process.env, log), // FabriC++ Plus checkout: off, test (Stripe test mode) or stub
   clock = () => Date.now(), // tests: plans, spaces and ads read the time from here
 } = {}) {
+  if (host !== undefined && !(isIP(host) === 4 || host === '::')) throw new Error('FABRIC_HOST must be an IPv4 address (127.0.0.1 behind a local proxy) or ::');
   const store = openStore(dataFile, { importJson: dataFile ? legacyJson : null });
   // other processes on the same database: wake the one holding a device's socket (server/peers.js)
   const peerSvc = peers ? createPeers({ ...peers, log }) : null;
   // phone rows written before sealing are ciphertext from here on, or gone if they can't be sealed
   await migratePlainPhone(store);
   // plans, large groups and channels, sponsored posts (server/plus.js, spaces.js, ads.js)
-  const plus = createPlus({ store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)) });
+  const plus = createPlus({
+    store, payments, log, now: clock, onChange: (h) => notifyAccount(h, plus.status(h)),
+    // a paid burner bundle (Stripe test mode) is granted like an operator grant
+    onBundle: phone?.burner?.enabled ? (b) => phoneSvc.grant(b) : null,
+  });
   const entitlements = (h) => plus.entitlements(h);
   // sybil resistance: new addresses per network per day, refilled evenly (loopback is exempt)
   const newAddressNet = newAddressesPerDay > 0 ? new Buckets(newAddressesPerDay, newAddressesPerDay / 86400) : null;
@@ -229,8 +241,10 @@ export async function createRelay({
   const relayIdentity = await generateIdentity(); // per-process; used only for ownership proofs
   // Scalvs's keys are loaded before the relay listens, so its handle is reserved from the start.
   // `ai` is either a config from aiFromEnv or (tests) anything with ask(handle, text).
-  const scalvsAi = !scalvs?.ai ? null : typeof scalvs.ai.ask === 'function' ? scalvs.ai
+  const baseAi = !scalvs?.ai ? null : typeof scalvs.ai.ask === 'function' ? scalvs.ai
     : scalvs.ai.local ? createLocalAi({ ...scalvs.ai, log }) : createAi({ ...scalvs.ai, log }); // open model, or Claude
+  // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
+  const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
   const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
   const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
@@ -240,17 +254,16 @@ export async function createRelay({
   const mailboxes = new Map(); // id -> { ws, expires }
   const socketsPerIp = new Map();
   let cidSvc = null; // made once the port is known (the redirect address includes it)
-  const tickets = new Map(); // backup upload/download tickets: id -> { kind, handle, expires }
-  const newTicket = (kind, handle) => { const id = randomId(); tickets.set(id, { kind, handle, expires: Date.now() + TICKET_TTL_MS }); return id; };
+  // backup upload/download tickets, in the database so any relay process can take them (one use)
+  const newTicket = (kind, handle) => { const id = randomId(); store.putTicket(id, kind, handle, Date.now() + TICKET_TTL_MS); return id; };
   const takeTicket = (id, kind) => {
-    const t = typeof id === 'string' && tickets.get(id);
+    const t = typeof id === 'string' && id ? store.takeTicket(id) : null;
     if (!t || t.kind !== kind || t.expires < Date.now()) return null;
-    tickets.delete(id); // one use
     return t;
   };
 
   const phoneSvc = phone
-    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount })
+    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount, bundleCheckout: plus })
     : null;
   // linked phone numbers: dev mode (codes in the log) only when every allowed origin is local
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
@@ -263,9 +276,15 @@ export async function createRelay({
   const sfuSvc = sfuNodes ? createSfuCluster({ ...sfuNodes, log, send: toMember })
     : sfu ? createSfu({ pcConfig: sfu, log, send: toMember }) : null;
   const modelProxy = models ? createModelProxy({ ...models, log, ...(modelFetch ? { fetchImpl: modelFetch } : {}) }) : null;
+  // Each proxy appends the address it got the request from, so only the last `hops` entries were
+  // written by proxies we trust; anything to their left came from the client and may be forged
+  // (nginx's $proxy_add_x_forwarded_for keeps what the client sent).
+  const proxyHops = trustProxy === true ? 1 : Number(trustProxy) || 0;
   const clientIp = (req) => {
-    const fwd = trustProxy && req.headers['x-forwarded-for'];
-    return (fwd ? String(fwd).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
+    const fwd = proxyHops && req.headers['x-forwarded-for'];
+    if (!fwd) return req.socket.remoteAddress || 'unknown';
+    const list = String(fwd).split(',').map((a) => a.trim()).filter(Boolean);
+    return list[Math.max(0, list.length - proxyHops)] || req.socket.remoteAddress || 'unknown';
   };
 
   // ---------- economy ----------
@@ -312,6 +331,8 @@ export async function createRelay({
     for (const h of Object.keys(result.allocations)) notifyAccount(h, accountFor(h));
     return entry;
   }
+
+  let ledgerCheck = null; // { hash, at, valid }: the last full ledger check (GET /api/ledger)
 
   // ---------- device lists ----------
   /** Store a verified list; drop queues, prekeys and connections of devices no longer on it. */
@@ -387,8 +408,10 @@ export async function createRelay({
     const twilio = phoneSvc ? ' https://*.twilio.com wss://*.twilio.com' : '';
     const hrvst = hrvstPublicConfig();
     const hrvstConnect = hrvst.enabled ? ` ${hrvst.origin}` : '';
+    // FABRIC_SFU_PROBE=1: devices time a fetch to one of the operator's own SFU nodes per region
+    const sfuProbe = sfuSvc?.probes?.length ? ' ' + [...new Set(sfuSvc.probes.map((p) => new URL(p.url).origin))].join(' ') : '';
     res.setHeader('content-security-policy',
-      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}; img-src 'self' data:; ` +
+      `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' https://api2.amplitude.com https://api.amplitude.com${twilio}${hrvstConnect}${sfuProbe}; img-src 'self' data:; ` +
       `media-src 'self' blob:${phoneSvc ? ' https://sdk.twilio.com' : ''}; ` +
       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     res.setHeader('x-content-type-options', 'nosniff');
@@ -411,17 +434,17 @@ export async function createRelay({
     return LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
   }
 
+  // byte-exact (signatures such as Stripe's are over the raw body); `max` counts bytes
   async function readRaw(req, max = 10_000) {
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > max) throw Object.assign(new Error('body too large'), { status: 413 });
-    }
-    return body;
+    return readBody(req, max);
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
-    try { return JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    let v;
+    try { v = parseJson(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    // every JSON route takes an object; null or a list would only fail later, as a 500
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('expected a JSON object'), { status: 400 });
+    return v;
   }
 
   async function handleHttp(req, res) {
@@ -443,6 +466,10 @@ export async function createRelay({
       let n = 0;
       if (isMsg) for (const a of addrs(b.to)) { const w = online.get(a); if (w) { send(w, b.msg); n++; } }
       if (isMsg && Array.isArray(b.handles)) localPush(addrs(b.handles), b.msg);
+      if (isMsg && typeof b.mailbox === 'string') {
+        const m = mailboxes.get(b.mailbox);
+        if (m && m.expires >= Date.now()) { send(m.ws, b.msg); n++; }
+      }
       if (typeof b?.close === 'string' && [4000, 4001].includes(b.code)) {
         const w = online.get(b.close);
         if (w) { online.delete(b.close); w.close(b.code, b.code === 4001 ? 'device removed' : 'signed in elsewhere'); n++; }
@@ -460,7 +487,7 @@ export async function createRelay({
       if (url.pathname === '/api/purposes') return json(200, PURPOSES);
       // TURN logins are only handed out over a signed-in socket ('ice'), never here
       if (url.pathname === '/api/models') return json(200, { available: Boolean(modelProxy) });
-      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), turn: Boolean(turn) });
+      if (url.pathname === '/api/ice') return json(200, { iceServers, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}), turn: Boolean(turn) });
       if (url.pathname === '/api/bots/info') {
         const h = normalizeHandle(url.searchParams.get('handle') || '');
         if (!isValidHandle(h)) return json(400, { error: 'bad handle' });
@@ -505,7 +532,9 @@ export async function createRelay({
       // ----- public channels: readable by anyone, which is why they are not end-to-end encrypted -----
       const chan = /^\/api\/channels\/([^/]{1,40})$/.exec(url.pathname);
       if (chan) {
-        const p = spaces.publicPreview(decodeURIComponent(chan[1]));
+        let name;
+        try { name = decodeURIComponent(chan[1]); } catch { return json(400, { error: 'bad address' }); }
+        const p = spaces.publicPreview(name);
         return p ? json(200, p) : json(404, { error: 'no public channel at that address' });
       }
       if (url.pathname === '/api/cid/backup') {
@@ -540,7 +569,13 @@ export async function createRelay({
       }
       if (url.pathname === '/api/ledger') {
         const head = store.ledgerHead();
-        const out = { valid: store.verifyLedger(), length: head.seq + 1, head: head.hash };
+        // a full check reads and hashes every row: once per head, and again at most once a minute
+        // (a check stamped ahead of the clock, after the clock was set back, is redone, not kept)
+        const checkAge = ledgerCheck ? Date.now() - ledgerCheck.at : -1;
+        if (!ledgerCheck || ledgerCheck.hash !== head.hash || checkAge < 0 || checkAge > 60_000) {
+          ledgerCheck = { hash: head.hash, at: Date.now(), valid: store.verifyLedger() };
+        }
+        const out = { valid: ledgerCheck.valid, length: head.seq + 1, head: head.hash };
         if (isOperator(req)) out.entries = store.ledgerRecent(50); // entries name users: operator only
         return json(200, out);
       }
@@ -557,7 +592,7 @@ export async function createRelay({
         if (!phoneSvc) return json(404, { error: 'phone not configured' });
         if (req.method === 'POST') {
           const { number, handle } = await readJson(req);
-          if (!E164_RE.test(String(number))) return json(400, { error: 'number must be E.164, like +15551234567' });
+          if (typeof number !== 'string' || !E164_RE.test(number)) return json(400, { error: 'number must be E.164, like +15551234567' });
           if (handle !== null && !(isValidHandle(handle) && store.getList(handle))) return json(400, { error: 'unknown handle' });
           if (store.ownerOfNumber(number)?.burner) return json(409, { error: 'that number is lent out as a burner' });
           store.removeFromPool(number);
@@ -573,7 +608,7 @@ export async function createRelay({
         if (req.method === 'POST') {
           const { add = [], remove = [] } = await readJson(req);
           if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > 500) return json(400, { error: 'add and remove are lists of numbers' });
-          const bad = [...add, ...remove].find((n) => !E164_RE.test(String(n)));
+          const bad = [...add, ...remove].find((n) => typeof n !== 'string' || !E164_RE.test(n));
           if (bad !== undefined) return json(400, { error: `not E.164: ${String(bad).slice(0, 20)}` });
           const skipped = add.filter((n) => !store.addToPool(n));
           for (const n of remove) store.removeFromPool(n); // a number already lent stays with its owner until burned
@@ -612,7 +647,7 @@ export async function createRelay({
           return json(e.status || 500, { error: e.message });
         }
       }
-      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url)) return;
+      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url, { ip: clientIp(req) })) return;
       return json(404, { error: 'not found' });
     }
 
@@ -623,21 +658,21 @@ export async function createRelay({
       const lib = path.join(ROOT, 'node_modules', ...VENDOR_AI[url.pathname]);
       if (!fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME[path.extname(lib)], 'cache-control': 'max-age=86400' });
-      return fs.createReadStream(lib).pipe(res);
+      return fs.createReadStream(lib).on('error', () => res.destroy()).pipe(res);
     }
     if (url.pathname === '/vendor/twilio.min.js') {
       // the Twilio Voice SDK from node_modules, so pages never load third-party script
       const sdk = path.join(ROOT, 'node_modules', '@twilio', 'voice-sdk', 'dist', 'twilio.min.js');
       if (!phoneSvc || !fs.existsSync(sdk)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(sdk).pipe(res);
+      return fs.createReadStream(sdk).on('error', () => res.destroy()).pipe(res);
     }
     if (url.pathname === '/vendor/jsqr.js') {
       // QR reader for device linking (where the browser has no BarcodeDetector), from node_modules
       const lib = path.join(ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js');
       if (!fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(lib).pipe(res);
+      return fs.createReadStream(lib).on('error', () => res.destroy()).pipe(res);
     }
     const noble = /^\/vendor\/noble\/(post-quantum|hashes|curves)\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.js)$/i.exec(url.pathname);
     if (noble) {
@@ -658,7 +693,7 @@ export async function createRelay({
       res.writeHead(404); return res.end('not found');
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   const onRequest = (req, res) => {
@@ -697,9 +732,12 @@ export async function createRelay({
     setInterval(() => {
       const now = Date.now();
       for (const [id, m] of mailboxes) if (m.expires < now) mailboxes.delete(id);
-      for (const [id, t] of tickets) if (t.expires < now) tickets.delete(id);
+      store.sweepTickets(now);
       cidSvc?.sweep();
+      botHub?.sweep?.();
+      linksSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
+      phoneSvc?.sweep();
       newAddressNet?.sweep();
     }, 60_000),
     setInterval(() => {
@@ -725,6 +763,9 @@ export async function createRelay({
     socketsPerIp.set(ip, (socketsPerIp.get(ip) || 0) + 1);
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
+    // a malformed frame (bad UTF-8, reserved opcode, over maxPayload) emits 'error' and then closes
+    // the socket; without a listener that error would end the whole relay process
+    ws.on('error', () => {});
     const connKey = randomId();
     const nonce = b64(globalThis.crypto.getRandomValues(new Uint8Array(24)));
     let me = null; // { handle, deviceId, addr }
@@ -781,7 +822,7 @@ export async function createRelay({
         if (msg.type === 'cid_begin') {
           const purpose = msg.purpose;
           if (!['link', 'restore', 'register'].includes(purpose)) return fail('bad purpose');
-          if (purpose === 'link' && !me) return fail('register first');
+          if (purpose === 'link' && (!me || online.get(me.addr) !== ws)) return fail('register first');
           try {
             // a new person can create their Cumulus://ID in the same flow (only when registering)
             const create = msg.create === true && purpose === 'register';
@@ -796,7 +837,7 @@ export async function createRelay({
         try { r = await cidSvc.finish(ws, msg.state, msg.code); } catch (e) { return fail(e.message); }
         const who = { email: r.email, name: r.name };
         if (r.purpose === 'link') {
-          if (!me) return fail('register first');
+          if (!me || online.get(me.addr) !== ws) return fail('register first'); // removed / signed in elsewhere meanwhile
           const owner = store.cidHandle(r.key);
           const mine = store.cidOf(me.handle);
           if (owner && owner !== me.handle) return fail('This Cumulus://ID is already linked to another FabriC++ address.');
@@ -842,10 +883,13 @@ export async function createRelay({
           return list ? send(ws, { type: 'directory', handle: msg.handle, list, ref: msg.ref }) : fail('unknown handle');
         }
         if (msg.type === 'mailbox_open') return send(ws, { type: 'mailbox_id', id: openMailbox(), ref: msg.ref });
-        const target = typeof msg.to === 'string' && mailboxes.get(msg.to);
-        if (!target || target.expires < Date.now()) return fail('link code expired');
+        if (typeof msg.to !== 'string') return fail('link code expired');
         if (!msg.payload || typeof msg.payload !== 'object') return fail('bad payload');
-        send(target.ws, { type: 'mailbox', from: openMailbox(), payload: msg.payload });
+        const target = mailboxes.get(msg.to);
+        const out = { type: 'mailbox', from: openMailbox(), payload: msg.payload };
+        if (target && target.expires >= Date.now()) send(target.ws, out);
+        // the other device may be connected to another relay process on this database
+        else if (!(peerSvc && !target && await peerSvc.toMailbox(msg.to, out))) return fail('link code expired');
         return send(ws, { type: 'mailbox_sent', ref: msg.ref });
       }
 
@@ -889,11 +933,18 @@ export async function createRelay({
           if (wait) return fail('too many new addresses from this network today; try again later', { retryAfter: wait });
         }
 
-        if (!existing || payload.version > existing.payload.version) applyList(handle, list);
+        // the checks above awaited: another socket may have taken this address or moved its list on
+        const current = store.getList(handle);
+        if (current && !existing && keyId(current.payload.account) !== keyId(payload.account)) return fail('handle taken');
+        if (current && payload.version < current.payload.version && !findDevice(current.payload, deviceId)) return fail('device not on the account');
+        if (!current || payload.version > current.payload.version) applyList(handle, list);
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
         cidProof = null;
+        // a socket that signs in again (as another device or address) gives up the one it had
+        if (me && online.get(me.addr) === ws) { online.delete(me.addr); sfuSvc?.gone(me.addr); }
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };
-        online.get(me.addr)?.close(4000, 'signed in elsewhere');
+        const before = online.get(me.addr);
+        if (before && before !== ws) before.close(4000, 'signed in elsewhere');
         online.set(me.addr, ws);
         peerSvc?.close(me.addr, 4000, 'signed in elsewhere');
         send(ws, { type: 'registered', handle, deviceId, list: store.getList(handle), deliveryKey: deliveryKeyOf(handle) });
@@ -907,6 +958,9 @@ export async function createRelay({
       }
 
       if (!me) return fail('register first');
+      // a device removed from the account (or signed in elsewhere) has its socket closed, but what it
+      // sends before the close completes (up to the close timeout, if it ignores the close) is refused
+      if (online.get(me.addr) !== ws) return fail('signed out');
       const myDevice = () => findDevice(store.getList(me.handle).payload, me.deviceId);
 
       switch (msg.type) {
@@ -993,6 +1047,8 @@ export async function createRelay({
             const over = tooManyDevices(me.handle, cur, next);
             if (over) return fail(over);
           } catch (e) { return fail(e.message); }
+          // checked while awaiting: a newer list may have landed meanwhile; never go back to an older one
+          if (msg.list.payload.version <= store.getList(me.handle).payload.version) return fail('the device list changed meanwhile; try again');
           applyList(me.handle, msg.list);
           notifyAccount(me.handle, { type: 'devices', list: msg.list });
           return send(ws, { type: 'devices_updated', ref: msg.ref });
@@ -1001,6 +1057,9 @@ export async function createRelay({
           if (limited(limits.misc, me.addr)) return;
           const next = { ...defaultConsent() };
           for (const k of Object.keys(PURPOSES)) next[k] = Boolean(msg.consent?.[k]);
+          // the ledger is permanent: only a change is written to it
+          const cur = store.getConsent(me.handle);
+          if (cur && Object.keys(PURPOSES).every((k) => Boolean(cur[k]) === next[k])) return notifyAccount(me.handle, accountFor(me.handle));
           store.tx(() => {
             store.setConsent(me.handle, next);
             store.appendLedger({ kind: 'consent', handle: me.handle, consent: next });
@@ -1015,7 +1074,7 @@ export async function createRelay({
         case 'ice': {
           if (limited(limits.misc, me.addr)) return;
           const servers = turn ? [...iceServers, turnCredentials(turn)] : iceServers;
-          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}) });
+          return send(ws, { type: 'ice', ref: msg.ref, iceServers: servers.map(({ expires, ...s }) => s), expires: turn ? Date.now() + turn.ttl * 1000 : null, sfu: Boolean(sfuSvc), ...(sfuSvc?.regional ? { sfuRegions: true } : {}), ...(sfuSvc?.probes?.length ? { sfuProbes: sfuSvc.probes } : {}) });
         }
         case 'cid_status':
           if (limited(limits.misc, me.addr)) return;
@@ -1139,8 +1198,10 @@ export async function createRelay({
     }
 
     ws.on('message', (raw) => {
+      // only a signed-in device may send more than an envelope: refuse before parsing megabytes
+      if (raw.length > MAX_ENVELOPE_BYTES && !me) return ws.close(1009, 'message too big');
       let msg;
-      try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
+      try { msg = parseJson(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });
       // only a post to a large group or channel may be bigger than an envelope; the poster's plan limits it there
       if (raw.length > MAX_ENVELOPE_BYTES && !(me && msg.type === 'space_post')) return ws.close(1009, 'message too big');
@@ -1150,9 +1211,13 @@ export async function createRelay({
         if (++strikes >= ABUSE_CLOSE_AFTER) ws.close(1008, 'rate limited');
         return;
       }
+      // every message names its type as a string. Anything else ({"type": {"toString": 1}}) throws
+      // wherever it is turned into text, and did so in the error handler below too: an unhandled
+      // rejection, which ends the relay process for everyone
+      if (typeof msg.type !== 'string') return send(ws, { type: 'error', error: 'unknown type', ref: msg.ref });
       onMessage(msg).catch((e) => {
         // a bug or hostile input must cost one request, not the whole relay
-        log(`[relay] error handling ${String(msg.type).slice(0, 32)}: ${e.stack || e}`);
+        log(`[relay] error handling ${msg.type.slice(0, 32)}: ${e?.stack || e}`);
         send(ws, { type: 'error', error: 'internal error', ref: msg.ref });
       });
     });
@@ -1163,13 +1228,16 @@ export async function createRelay({
       if (me && online.get(me.addr) === ws) {
         online.delete(me.addr);
         sfuSvc?.gone(me.addr);
+      } else if (me && !online.has(me.addr)) {
+        // removed from the account (or closed by another relay) before this close: it leaves large calls too
+        sfuSvc?.gone(me.addr);
       }
       if (mailbox) mailboxes.delete(mailbox);
       cidSvc?.forget(ws);
     });
   });
 
-  await new Promise((r) => server.listen(port, r));
+  await new Promise((r) => server.listen(port, host, r));
   const actualPort = server.address().port;
   if (cid) {
     const base = (cid.publicUrl || `${tls ? 'https' : 'http'}://localhost:${actualPort}`).replace(/\/$/, '');
@@ -1181,6 +1249,7 @@ export async function createRelay({
   const botsReady = botHub ? botHub.start(`${tls ? 'https' : 'http'}://127.0.0.1:${actualPort}`, tls ? { rejectUnauthorized: false } : {}) : null;
   return {
     port: actualPort,
+    address: server.address().address,
     url: `${tls ? 'https' : 'http'}://localhost:${actualPort}`,
     store,
     limits,
@@ -1219,16 +1288,30 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // AI tasks: Claude with an Anthropic key, else an open model on this machine (FABRIC_SCALVS_LOCAL=0: none)
   const scalvsAi = scalvs && (aiFromEnv() || localAiFromEnv(process.env, ROOT));
   const bots = botsFromEnv(process.env, dataFile);
-  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi }, bots });
+  const google = scalvs ? createAiRegistry({ log: console.log }) : null; // Google (GEMINI_API_KEY) plus any AI_PROVIDERS_JSON entries; null when none
+  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
   console.log(`FABRIC relay listening on ${relay.url}`);
   if (bots) console.log('[relay] Bot API on /bot<token>/<method>; text +forgebot.veil to make a bot');
-  if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);
+  if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${google ? 'Google Gemini free tier first, then ' : ''}${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);
   if (backup) {
     await backup.start(relay.store);
     console.log(`[backup] snapshots to Supabase every ${backupCfg.intervalMs / 60_000} min when data changes`);
-    const finish = async () => { backup.stop(); await backup.push(relay.store); await relay.close(); process.exit(0); };
-    process.once('SIGINT', finish);
-    process.once('SIGTERM', finish);
   }
+  // systemd stops the relay with SIGTERM: close sockets and the database cleanly (a last backup
+  // first, when configured). A second signal, or 10 seconds without finishing, exits at once.
+  let stopping = false;
+  const finish = async (sig) => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    console.log(`[relay] ${sig}: shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    try {
+      if (backup) { backup.stop(); await backup.push(relay.store); }
+    } catch (e) { console.error('[backup] last push failed:', e.message); }
+    await relay.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', finish);
+  process.on('SIGTERM', finish);
   if (!process.env.FABRIC_OPERATOR_TOKEN) console.log('[relay] no FABRIC_OPERATOR_TOKEN: settlement and ledger entries are limited to direct local requests');
 }

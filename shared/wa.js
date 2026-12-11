@@ -10,11 +10,13 @@ const clip = (s, n) => String(s ?? '').slice(0, n);
 const oneLine = (s, n) => clip(String(s ?? '').replace(/\s+/g, ' ').trim(), n);
 
 // ---------- location ----------
+const coord = (x) => (typeof x === 'number' ? x : typeof x === 'string' && x.trim() ? Number(x) : NaN);
+
 /** A shared location: { lat, lon, acc?, label? }, or null when absent or out of range. */
 export function locOf(payload) {
   const l = payload?.loc;
   if (!l || typeof l !== 'object') return null;
-  const lat = Number(l.lat), lon = Number(l.lon);
+  const lat = coord(l.lat), lon = coord(l.lon); // null, '' and [] are not 0,0
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
   const out = { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
   const acc = Number(l.acc);

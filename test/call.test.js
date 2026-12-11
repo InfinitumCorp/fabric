@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { b64, newMessageId } from '../shared/crypto.js';
 import {
-  parseCallSignal, inviteExpired, glareYield, formatDuration, INVITE_MAX_AGE_MS,
+  parseCallSignal, inviteExpired, ringLeft, CALL_RING_MS, glareYield, formatDuration, INVITE_MAX_AGE_MS,
 } from '../shared/callproto.js';
 import {
   importMediaKey, encryptFrame, decryptFrame, clearBytesFor, OVERHEAD,
@@ -35,6 +35,10 @@ test('stale invites are missed calls; glare picks exactly one winner', () => {
   const now = Date.now();
   assert.equal(inviteExpired(now - 1000, now), false);
   assert.equal(inviteExpired(now - INVITE_MAX_AGE_MS - 1, now), true);
+  assert.equal(ringLeft(now - 10_000, now), CALL_RING_MS - 10_000);
+  assert.equal(ringLeft(now - CALL_RING_MS, now), 5000, 'at least 5 s');
+  assert.equal(ringLeft(now + 600_000, now), CALL_RING_MS, "a caller's clock 10 min ahead doesn't ring 10 min longer");
+  assert.equal(ringLeft('x', now), CALL_RING_MS);
   assert.equal(inviteExpired(undefined, now), true);
   for (let i = 0; i < 50; i++) {
     const a = newMessageId(), b = newMessageId();

@@ -2,5 +2,5 @@
 <resources>
     <color name="paper">#FFFFFF</color>
     <color name="ink">#111820</color>
-    <color name="accent">#2454DD</color>
+    <color name="accent">#111820</color>
 </resources>

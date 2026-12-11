@@ -40,6 +40,7 @@
   const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
   const FLUSH_MS = 15_000;
   const FLUSH_AT = 20;
+  const QUEUE_MAX = 200; // while signed out nothing can be sent; keep the newest, not an ever-growing list
 
   function init(options) {
     const app = String(options.app || "");
@@ -75,7 +76,8 @@
     /** Ask HRVST whether the person has sharing on for this app. */
     async function refresh() {
       const overview = await call("");
-      set(overview.consents.some((c) => c.app === app));
+      if (!Array.isArray(overview?.consents)) throw new Error("HRVST answer without consents");
+      set(overview.consents.some((c) => c?.app === app));
       return enabled;
     }
 
@@ -85,6 +87,8 @@
       if (!enabled || !queue.length || !token()) return;
       const events = queue.splice(0, 100);
       call("/events", { app, events }, keepalive).catch(() => { /* dropped: usage is best effort */ });
+      // more than one batch waiting (it built up while signed out): send the rest later
+      if (queue.length && !keepalive) timer = setTimeout(() => flush(false), FLUSH_MS);
     }
 
     function clean(props) {
@@ -106,6 +110,7 @@
       if (!enabled || !NAME.test(String(name))) return;
       const p = clean(props);
       queue.push({ name: String(name), at: new Date().toISOString(), ...(p ? { props: p } : {}) });
+      if (queue.length > QUEUE_MAX) queue.splice(0, queue.length - QUEUE_MAX);
       if (queue.length >= FLUSH_AT) flush(false);
       else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
     }

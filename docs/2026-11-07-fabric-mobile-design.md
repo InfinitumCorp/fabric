@@ -122,7 +122,7 @@ The domain is `infinitumfabric.app`, hosted at Cloudflare (section 11). That doe
 
 ## 9. Interface
 
-- White background `#ffffff`; text `#111820`; secondary text `#52606b`; dividers `#d6dce1` (1px); accent and focus `#2454dd`.
+- White background `#ffffff`; text `#111820`; secondary text `#52606b`; dividers `#d6dce1` (1px); accent and focus are ink `#111820`.
 - System Helvetica/Arial stack, weight 400 headings, tight heading letter spacing, square corners.
 - Product name shown as plain text "FabriC++". No Infinitum logo.
 - Screens: Sign in, Chat list, Conversation, New chat (enter user id), Contact details (verification state, verify, block, report), Settings (devices, sign out), Plan (entitlement, upgrade when available), Data revenue (consent on/off, earnings ledger).

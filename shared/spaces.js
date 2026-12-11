@@ -61,7 +61,9 @@ export function can(role, action, kind) {
 export function postBody(body, visibility, maxBytes) {
   if (!body || typeof body !== 'object') return null;
   if (visibility === 'public') {
-    const text = clip(body.text, MAX_POST_TEXT);
+    // line breaks and tabs stay (the post shows them, as a private post does); other controls go
+    const text = String(body.text ?? '').replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, MAX_POST_TEXT);
     if (!text) return null;
     return { text };
   }

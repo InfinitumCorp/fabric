@@ -11,7 +11,12 @@ const ATTRS = ['title', 'aria-label', 'placeholder', 'alt'];
 /** '@ana.veil' → '+ana.veil' (and any handle inside a longer string). */
 export const showHandles = (s) => (typeof s === 'string' && s.includes('@') ? s.replace(HANDLE_IN_TEXT, '+$1') : s);
 
+// never rewrite what someone is typing, nor script or style text (an input has no text, and its
+// placeholder is still shown with +)
+const SKIP = 'textarea, script, style, [contenteditable="true"]';
+
 function fixText(node) {
+  if (node.parentElement?.closest(SKIP)) return;
   const v = node.nodeValue;
   const w = showHandles(v);
   if (w !== v) node.nodeValue = w;
@@ -30,12 +35,14 @@ function fixAttrs(elm) {
 function fixTree(root) {
   if (root.nodeType === Node.TEXT_NODE) return fixText(root);
   if (root.nodeType !== Node.ELEMENT_NODE) return;
-  if (root.closest?.('textarea, input, [contenteditable="true"]')) return; // never rewrite what someone is typing
+  if (root.closest?.(`${SKIP}, input`)) return;
   fixAttrs(root);
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  // REJECT skips the whole subtree (a `continue` in the loop still walked the text inside)
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode: (n) => (n.nodeType === Node.ELEMENT_NODE && n.matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     if (n.nodeType === Node.TEXT_NODE) fixText(n);
-    else if (n.matches('textarea, script, style')) continue;
     else fixAttrs(n);
   }
 }

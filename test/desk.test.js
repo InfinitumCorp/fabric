@@ -37,6 +37,14 @@ test('timed mutes expire', () => {
   assert.equal(prefs.a.muted, undefined);
   assert.equal(prefs.b.muted, true);
   assert.equal(expireMutes(prefs, now), false);
+  // muted for an hour while the clock ran 30 days ahead, then the clock was corrected: not a month
+  const skewed = { d: { muted: true, mutedUntil: now + 30 * 864e5 + 3600e3 } };
+  assert.equal(muteLabel(skewed.d, now), '');
+  assert.equal(expireMutes(skewed, now), true);
+  assert.equal(skewed.d.muted, undefined);
+  // the longest choice (a week) still holds
+  const week = { e: { muted: true, mutedUntil: now + 7 * 864e5 } };
+  assert.equal(expireMutes(week, now), false);
 });
 
 test('scheduled messages: due ones come out oldest first', () => {
@@ -44,6 +52,9 @@ test('scheduled messages: due ones come out oldest first', () => {
   const { due, later } = dueScheduled([{ id: 'b', at: now - 5 }, { id: 'c', at: now + 5 }, { id: 'a', at: now - 50 }], now);
   assert.deepEqual(due.map((s) => s.id), ['a', 'b']);
   assert.deepEqual(later.map((s) => s.id), ['c']);
+  const odd = dueScheduled([{ id: 'x', at: 'soon' }, { id: 'a', at: now - 1 }, { id: 'y', at: NaN }, { id: 'c', at: now + 5 }], now);
+  assert.deepEqual(odd.due.map((s) => s.id), ['a']);
+  assert.deepEqual(odd.later.map((s) => s.id), ['c', 'x', 'y'], 'a scheduled message with a bad time is kept, not dropped');
   assert.equal(validScheduleTime(now + 60e3, now), true);
   assert.equal(validScheduleTime(now + 10e3, now), false);
   assert.equal(validScheduleTime(now + 400 * 864e5, now), false);
@@ -104,6 +115,13 @@ test('chat export in three formats escapes content and drops media unless asked'
   assert.equal(exportFileName('@b.veil', 'txt', Date.UTC(2026, 10, 9, 12)), 'fabric-b-20261109.txt');
 });
 
+test('html export notes a photo it cannot show inline instead of dropping it', () => {
+  const thread = [{ id: 'm1', from: '@b.veil', ts: 1, text: '', media: { type: 'image', mime: 'image/svg+xml', name: 'x.svg', data: 'PHN2Zz4=' } }];
+  const html = exportChat({ name: 'x', me: '@me.veil', thread, format: 'html', media: true });
+  assert.ok(!html.includes('PHN2Zz4='));
+  assert.ok(html.includes('[photo: x.svg]'));
+});
+
 test('keyboard shortcuts', () => {
   const k = (key, mods = {}) => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
   assert.deepEqual(shortcutFor(k('k', { ctrlKey: true })), { action: 'search' });
@@ -123,6 +141,10 @@ test('auto-lock and accounts', () => {
   assert.equal(lockDue(0, 0, 1e9), false);
   assert.equal(lockDue(0, 5, 5 * 60e3), true);
   assert.equal(lockDue(0, 5, 5 * 60e3 - 1), false);
+  // the clock set back an hour after the last activity: lock rather than wait for it to catch up
+  assert.equal(lockDue(10 * 3600e3, 5, 9 * 3600e3), true);
+  assert.equal(lockDue(10 * 3600e3, 5, 10 * 3600e3 - 1000), false); // a small step back is ignored
+  assert.equal(lockDue(10 * 3600e3, 0, 9 * 3600e3), false); // auto-lock off stays off
   let list = noteAccount([], 'default', '@a.veil', 1);
   list = noteAccount(list, 'work', '@b.veil', 2);
   list = noteAccount(list, 'default', '@a.veil', 3);
@@ -165,7 +187,7 @@ test('polls: checked on arrival, one ballot each, author closes', () => {
   assert.equal(vote('@b.veil', [0, 1]), null); // single choice
   assert.equal(vote('@b.veil', [7]), null);
   assert.ok(vote('@c.veil', [2])); // changed their mind
-  assert.deepEqual(pollSummary(t[0], '@c.veil'), { counts: [1, 1, 1], voters: 3, mine: [2], closed: false });
+  assert.deepEqual(pollSummary(t[0], '@c.veil'), { counts: [1, 1, 1], voters: 3, mine: [2], closed: false, quiz: null, quizCorrect: null, quizRevealed: null });
   assert.ok(vote('@c.veil', [])); // took it back
   assert.equal(pollSummary(t[0], '@c.veil').voters, 2);
   assert.equal(applyAction(t, '@b.veil', actionPayload('close', 'poll0001')), null); // not the author
@@ -175,6 +197,31 @@ test('polls: checked on arrival, one ballot each, author closes', () => {
   const multi = [{ id: 'poll0002', from: '@a.veil', text: '', ts: 1, poll: { q: 'Q', options: ['x', 'y'], multi: true } }];
   assert.ok(applyAction(multi, '@b.veil', actionPayload('vote', 'poll0002', { choices: [1, 0, 1] })));
   assert.deepEqual(multi[0].votes['@b.veil'], [0, 1]);
+});
+
+test('quizzes: one right answer, my result on answering, revealed when ended', () => {
+  assert.deepEqual(pollOf({ poll: { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 } }),
+    { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 });
+  // multi wins over a stray quiz index; an out-of-range index is dropped so the poll still works
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: 0, multi: true } }), { q: 'Q', options: ['a', 'b'], multi: true });
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: 5 } }), { q: 'Q', options: ['a', 'b'] });
+  assert.deepEqual(pollOf({ poll: { q: 'Q', options: ['a', 'b'], quiz: -1 } }), { q: 'Q', options: ['a', 'b'] });
+  const quiz = pollOf({ poll: { q: 'Capital of France?', options: ['Lyon', 'Paris', 'Nice'], quiz: 1 } });
+  assert.match(pollFallback(quiz), /A quiz: update FabriC\+\+ to answer\./);
+  assert.match(pollFallback(quiz), /📊 Capital of France\?\n1\. Lyon\n2\. Paris\n3\. Nice/);
+  const t = [{ id: 'quiz0001', from: '@a.veil', text: pollFallback(quiz), ts: 1, poll: quiz }];
+  const before = pollSummary(t[0], '@b.veil');
+  assert.equal(before.quiz, 1);
+  assert.equal(before.quizRevealed, null, 'not revealed before answering');
+  assert.ok(applyAction(t, '@b.veil', actionPayload('vote', 'quiz0001', { choices: [0] })));
+  const wrong = pollSummary(t[0], '@b.veil');
+  assert.equal(wrong.quizCorrect, false);
+  assert.equal(wrong.quizRevealed, 1, 'the right answer shows once you answer');
+  assert.ok(applyAction(t, '@c.veil', actionPayload('vote', 'quiz0001', { choices: [1] })));
+  assert.equal(pollSummary(t[0], '@c.veil').quizCorrect, true);
+  assert.equal(pollSummary(t[0], '@d.veil').quizRevealed, null, 'a non-voter sees nothing yet');
+  assert.ok(applyAction(t, '@a.veil', actionPayload('close', 'quiz0001'), 99));
+  assert.equal(pollSummary(t[0], '@d.veil').quizRevealed, 1, 'ending reveals it for everyone');
 });
 
 test('disappearing messages: only the listed timers, removed when due', () => {
@@ -188,4 +235,8 @@ test('disappearing messages: only the listed timers, removed when due', () => {
   ];
   assert.equal(expireThread(t, 3600e3), 1);
   assert.deepEqual(t.map((m) => m.id), ['b', 'c', 'd']);
+  // a sender stamped a day ahead: the timer runs from when this device got it, not the sender's stamp
+  const ahead = [{ id: 'e', ts: 90_000e3, got: 0, ttl: 3600 }, { id: 'f', ts: 3000e3, got: 3100e3, ttl: 3600 }];
+  assert.equal(expireThread(ahead, 3600e3), 1);
+  assert.deepEqual(ahead.map((m) => m.id), ['f']);
 });

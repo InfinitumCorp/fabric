@@ -38,12 +38,13 @@ import {
 import { installDesk, SAVED, plainText } from '/desk.js';
 import { installBots } from '/bots-ui.js';
 import { isBotHandle } from '/shared/bots.js';
-import { avatarOf, isNewer, needsProfile, profilePayload, AVATAR_PX } from '/shared/profile.js';
+import { avatarOf, isNewer, needsProfile, nextVersion, profilePayload, AVATAR_PX } from '/shared/profile.js';
 import { waExtrasOf, dropFromBlocked, mentionsMe } from '/shared/wa.js';
 import { installWa } from '/wa.js';
 import { installStatus } from '/status.js';
 import { installExtras } from '/extras.js';
 import { i18n } from './i18n/start.js'; // interface language: build-time catalogs, no runtime calls
+import { privateLookup } from '/shared/numberlookup.js';
 
 // ---------- local vault (keys + history stay on this device, encrypted) ----------
 // ?profile=name lets several devices/accounts run side by side in one browser for testing.
@@ -158,6 +159,14 @@ function initSessions() {
       }
       return (await request({ type: 'bundle', addr })).bundle;
     },
+    // a bundle's identity must be the one on the signed device list we sent to (own or contact's)
+    identityOf: (addr) => {
+      const i = addr.lastIndexOf('#');
+      const h = addr.slice(0, i);
+      const list = h === db.handle ? db.self?.list : db.contacts[h]?.list;
+      const d = list && findDevice(list.payload, addr.slice(i + 1));
+      return d && { dh: d.dh, sig: d.sig };
+    },
     onChange: persist,
   });
   calls ??= createCalls({
@@ -200,7 +209,8 @@ let anon = null; // { ws, ready, born, pending }
 
 function anonSocket() {
   if (anon && anon.ws.readyState <= 1) {
-    if (Date.now() - anon.born < ANON_ROTATE_MS || anon.pending.size) return anon;
+    const age = Date.now() - anon.born; // negative after the clock is set back: rotate then too
+    if ((age >= 0 && age < ANON_ROTATE_MS) || anon.pending.size) return anon;
     anon.ws.close();
   }
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
@@ -279,8 +289,12 @@ function countLater() {
   db.tallyAt ??= Date.now() + TALLY_MIN_MS + Math.random() * 2 * TALLY_MIN_MS;
 }
 setInterval(() => {
-  if (!registered || !db.tally || Date.now() < (db.tallyAt || 0)) return;
-  wsSend({ type: 'tally', n: db.tally });
+  // tallyAt is at most 3 x TALLY_MIN_MS ahead when set; further ahead, it was set while the clock ran
+  // ahead (then corrected) and would hold the counts back until the clock caught up: send them now
+  const wait = (db?.tallyAt || 0) - Date.now();
+  if (!registered || !db.tally || (wait > 0 && wait <= 3 * TALLY_MIN_MS)) return;
+  // the relay refuses a count above its daily cap (2000) outright, and caps the day anyway: send at most that
+  wsSend({ type: 'tally', n: Math.min(db.tally, 2000) });
   db.tally = 0;
   db.tallyAt = null;
   persist();
@@ -536,7 +550,9 @@ function describeDeviceChanges(peer, before, after) {
 async function refreshContact(handle, { force = false } = {}) {
   db.threads[handle] ??= [];
   let c = db.contacts[handle];
-  if (c && !force && c.checkedAt && Date.now() - c.checkedAt < REFRESH_MS) return c;
+  // a check stamped ahead of the clock (it was wrong, then fixed) must not skip device-list checks until then
+  const checkedAgo = Date.now() - Number(c?.checkedAt);
+  if (c && !force && c.checkedAt && checkedAgo >= 0 && checkedAgo < REFRESH_MS) return c;
   const list = await lookupList(handle);
   if (!c) {
     const payload = await verifyDeviceList(list, { handle });
@@ -588,9 +604,10 @@ async function addContact(raw) {
 
 // ---------- chats: one-to-one and groups ----------
 const groupsOf = () => (db.groups ??= {});
+const groupGet = (id) => (Object.hasOwn(groupsOf(), id) ? groupsOf()[id] : null); // ids like "hasOwnProperty" are not inherited functions
 const prefsOf = () => (db.chatPrefs ??= {});
 const userPrefs = () => (db.prefs ??= { receipts: true, typing: true, notify: false });
-const groupFor = (key) => (isGroupKey(key) ? groupsOf()[groupIdOf(key)] || null : null);
+const groupFor = (key) => (isGroupKey(key) ? groupGet(groupIdOf(key)) : null);
 const chatName = (key) => (key === SAVED ? 'Saved messages' : groupFor(key)?.name || key);
 const inGroup = (g) => Boolean(g && !g.left && g.members.includes(db.handle));
 /** Handles a message in this chat goes to (never me). */
@@ -770,7 +787,7 @@ async function broadcastProfile() {
 }
 
 async function setMyPhoto(data) {
-  db.profile = { data, v: Date.now(), ...(db.profile?.about ? { about: db.profile.about } : {}) };
+  db.profile = { data, v: nextVersion(db.profile), ...(db.profile?.about ? { about: db.profile.about } : {}) };
   db.profileSent = {};
   await persist();
   refreshAvatars();
@@ -780,7 +797,7 @@ async function setMyPhoto(data) {
 
 /** Crop a square (centre, zoomed by `zoom`, nudged by dx/dy in -1..1) and shrink it to AVATAR_PX. */
 async function setMyAbout(about) {
-  db.profile = { data: db.profile?.data || null, v: Date.now(), ...(about ? { about } : {}) };
+  db.profile = { data: db.profile?.data || null, v: nextVersion(db.profile), ...(about ? { about } : {}) };
   db.profileSent = {};
   await persist();
   toast(about ? 'About updated' : 'About removed');
@@ -847,6 +864,7 @@ async function saveNote(text, extra) {
 async function sendAction(to, act, target, fields = {}) {
   const payload = actionPayload(act, target, fields);
   if (!applyAction(db.threads[to] || [], db.handle, payload)) return;
+  if (act === 'delete') dropBlob(target);
   if (to === active) renderMessages();
   renderContacts();
   if (to === SAVED) { await persist(); return; }
@@ -898,7 +916,7 @@ function noteTyping() {
   // only once we've heard from them, so a typing signal never sets up a new session by itself
   if (!(db.threads[active] || []).some((m) => m.from !== db.handle && m.from !== '@system')) return;
   const now = Date.now();
-  if (now - lastTypingSent < TYPING_SEND_EVERY) return;
+  if (now - lastTypingSent < TYPING_SEND_EVERY && now >= lastTypingSent) return; // a clock set back does not mute typing
   lastTypingSent = now;
   sendControl(active, { kind: 'typing' }, { outbox: false, self: false }).catch(() => {});
 }
@@ -974,6 +992,10 @@ async function processEnvelope(env) {
     return;
   }
   markSeen(env);
+  // the time is the sender's own (sealed inside, checked as part of the message): a clock running
+  // ahead would pin the chat to the top of the list and stamp pins, edits and receipts in the future.
+  // It was sent no later than now. (Changed only after decrypting: it is bound to the ciphertext.)
+  { const now = Date.now(); if (!Number.isFinite(env.ts) || env.ts > now) env.ts = now; }
   if (!fromSelf && c && isDeliveryKey(payload.dk) && c.dk !== payload.dk) c.dk = payload.dk; // they accept sealed sends from us
   if (!fromSelf && dropFromBlocked(db, env.from, payload)) return; // blocked: decrypted (keeps the session in step), then dropped
   if (payload.kind === 'call') {
@@ -1009,7 +1031,10 @@ async function processEnvelope(env) {
   if (payload.kind === 'presence' && !fromSelf && isValidHandle(env.from)) {
     const at = Number(payload.at);
     if (payload.state === 'online' || payload.state === 'offline') {
-      db.presence = { ...(db.presence || {}), [env.from]: { state: payload.state, at: Number.isFinite(at) ? at : env.ts } };
+      // their clock, not mine: a stamp ahead of now (their clock runs fast) would show them online
+      // for as long as it is ahead; they were here no later than now
+      const seen = Math.min(Number.isFinite(at) ? at : Number(env.ts) || Date.now(), Date.now());
+      db.presence = { ...(db.presence || {}), [env.from]: { state: payload.state, at: seen } };
       if (active === env.from) parity?.showPresence();
     }
     return;
@@ -1038,7 +1063,7 @@ async function processEnvelope(env) {
     const inc = groupOf(payload);
     const op = ['create', 'rename', 'add', 'leave'].includes(payload.op) ? payload.op : null;
     if (!inc || !op) return;
-    const mine = groupsOf()[inc.id];
+    const mine = groupGet(inc.id);
     const next = mergeGroup(mine, inc, env.from, db.handle, op === 'create' ? 'msg' : op);
     if (!next) return;
     const k = groupKey(inc.id);
@@ -1073,6 +1098,7 @@ async function processEnvelope(env) {
     if (!peer || !db.threads[peer]) return;
     const m = applyAction(db.threads[peer], fromSelf ? db.handle : env.from, payload, env.ts);
     if (!m) return;
+    if (payload.act === 'delete') dropBlob(m.id);
     if (payload.act === 'edit') bots?.applyEditMarkup(m, payload);
     persist();
     renderContacts();
@@ -1087,7 +1113,7 @@ async function processEnvelope(env) {
     if (payload.kind !== 'sync') return;
     const g = groupOf(payload);
     if (g) {
-      if (!groupsOf()[g.id]) groupsOf()[g.id] = { ...g, created: env.ts };
+      if (!groupGet(g.id)) groupsOf()[g.id] = { ...g, created: env.ts };
       peer = groupKey(g.id);
     } else {
       if (!isValidHandle(payload.peer)) return;
@@ -1101,7 +1127,7 @@ async function processEnvelope(env) {
     if (payload.kind !== 'text') return;
     const g = groupOf(payload);
     if (g) {
-      const mine = groupsOf()[g.id];
+      const mine = groupGet(g.id);
       if (mine && !inGroup(mine)) return; // I left
       const next = mergeGroup(mine, g, env.from, db.handle, 'msg');
       if (!next) return;
@@ -1122,6 +1148,7 @@ async function processEnvelope(env) {
   const markup = !fromSelf && bots?.markupFor(env.from, payload);
   if (markup) entry.markup = markup;
   if (!entry.text && !entry.media) return;
+  if (entry.ttl) entry.got = Date.now(); // a disappearing message's timer starts no later than now
   const thread = (db.threads[peer] ??= []);
   if (thread.some((m) => m.id === env.id)) return;
   thread.push(entry);
@@ -1210,7 +1237,7 @@ function renderContacts() {
       : 'No chats yet. Type an address like +alex above and press +.';
     ul.append(el('li', 'contacts-empty', hint));
   }
-  spacesUi?.chatListAd(ul); // free plan: one sponsored row, labelled
+  spacesUi?.renderStatusAd(ul); // free plan: one sponsored card under the status strip, labelled
   renderSearchHits(q);
 }
 const searchQuery = () => ($('add-handle')?.value || '').trim().toLowerCase().replace(/^[+]/, '@').replace(/^@$/, '');
@@ -1275,7 +1302,8 @@ function photoOf(h) {
 function avatarColor(h) {
   let x = 0;
   for (const ch of h) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${x % 360} 22% 34%)`;
+  const greys = ["#111820", "#232c36", "#3a4450", "#52606b", "#5e6a74"];
+  return greys[x % greys.length];
 }
 function shortWhen(ts) {
   const d = new Date(ts), now = new Date();
@@ -2026,7 +2054,7 @@ function svgIcon(d) {
 let storageAskedAt = 0;
 function renderSettings() {
   if (!db?.handle) return;
-  if (Date.now() - storageAskedAt > 30_000) { storageAskedAt = Date.now(); wsSend({ type: 'storage' }); }
+  if (Math.abs(Date.now() - storageAskedAt) > 30_000) { storageAskedAt = Date.now(); wsSend({ type: 'storage' }); } // abs: a clock set back still asks
   $('settings-avatar').replaceWith(Object.assign(avatarEl(db.handle, 'avatar big'), { id: 'settings-avatar' }));
   const hasPhoto = Boolean(db.profile?.data);
   $('photo-pick').textContent = hasPhoto ? 'Change photo' : 'Add photo';
@@ -2171,8 +2199,13 @@ const blobUrls = new Map();
 function b64ToBytes(b64) { const bin = atob(b64); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
 function blobUrl(m) {
   let u = blobUrls.get(m.id);
-  if (!u) { u = URL.createObjectURL(new Blob([b64ToBytes(m.media.data)], { type: m.media.mime })); blobUrls.set(m.id, u); }
+  if (!u) { u = URL.createObjectURL(new Blob([b64ToBytes(m.media.data)], { type: m.media.type === 'file' ? 'application/octet-stream' : m.media.mime }) /* a peer's file never renders as a page here */); blobUrls.set(m.id, u); }
   return u;
+}
+/** A deleted message's picture or file is let go of here too, not kept in memory until the page closes. */
+function dropBlob(id) {
+  const u = blobUrls.get(id);
+  if (u) { URL.revokeObjectURL(u); blobUrls.delete(id); }
 }
 function mediaEl(m) {
   const md = m.media;
@@ -2258,15 +2291,20 @@ async function sendAttachment(file, more = {}) {
 
 const VOICE_LIMIT_S = 60; // at 16 kbit/s a minute fits in one encrypted message
 let rec = null;
+let voiceAsking = false; // the microphone prompt is open
 async function startVoice() {
-  if (rec || !active) return;
+  if (rec || voiceAsking || !active) return;
   if (!window.MediaRecorder) return toast('Voice messages need a newer browser.');
+  const to = active; // the chat the mic was pressed in
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch { return toast('Microphone not available.'); }
+  voiceAsking = true; // a second tap during the prompt opened a second microphone nobody stopped
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); } catch { return toast('Microphone not available.'); } finally { voiceAsking = false; }
+  const drop = () => stream.getTracks().forEach((t) => t.stop());
+  if (rec || active !== to) return drop(); // the chat was left while asking: don't record into another one
   const mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
-  const mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 });
+  let mr;
+  try { mr = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 16000 }); } catch { drop(); return toast('Microphone not available.'); }
   const chunks = [];
-  const to = active;
   mr.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   rec = { mr, stream, started: Date.now(), send: false, timer: setInterval(tickVoice, 250), heard: '' };
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -2508,7 +2546,7 @@ function startNew(kind) {
 let numberStatus = null;
 async function lookupNumber(n) {
   try {
-    const r = await request({ type: 'number_lookup', numbers: [n] });
+    const r = await privateLookup(request, [n]);
     return r.results?.[n] || null;
   } catch (e) {
     if (/not available/.test(e.message)) return null;
@@ -3007,7 +3045,7 @@ async function readQr(source) {
 function stopScan() {
   if (!scan) return;
   clearInterval(scan.timer);
-  for (const t of scan.stream.getTracks()) t.stop();
+  for (const t of scan.stream?.getTracks() || []) t.stop(); // no stream yet: still asking for the camera
   $('dev-video').srcObject = null;
   $('dev-scanner').classList.add('hidden');
   scan = null;
@@ -3017,15 +3055,21 @@ $('dev-scan').onclick = async () => {
   const msg = $('dev-msg');
   msg.className = 'small'; msg.textContent = '';
   if (scan) return;
+  // claimed before the camera prompt: a second tap while it is open must not start a second
+  // camera, and a camera that fails to play must still be stopped (it stayed on before)
+  const mine = { stream: null, timer: null };
+  scan = mine;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    if (scan !== mine) { for (const t of stream.getTracks()) t.stop(); return; } // stopped while asking
+    mine.stream = stream;
     const video = $('dev-video');
     video.srcObject = stream;
     await video.play();
+    if (scan !== mine) return;
     $('dev-scanner').classList.remove('hidden');
     let busy = false;
-    scan = {
-      stream,
+    Object.assign(mine, {
       timer: setInterval(async () => {
         if (busy) return;
         busy = true;
@@ -3036,9 +3080,10 @@ $('dev-scan').onclick = async () => {
           stopScan(); msg.className = 'error small'; msg.textContent = err.message;
         } finally { busy = false; }
       }, 250),
-    };
+    });
   } catch (err) {
-    stopScan();
+    if (scan === mine) stopScan();
+    else for (const t of mine.stream?.getTracks() || []) t.stop();
     msg.className = 'error small';
     msg.textContent = err.name === 'NotAllowedError' ? 'Camera access was refused. Paste the code instead.'
       : err.name === 'NotFoundError' ? 'No camera found. Paste the code instead.' : err.message;
@@ -3115,6 +3160,9 @@ $('restore-form').onsubmit = async (e) => {
       try { file = JSON.parse(await fileEl.files[0].text()); } catch { throw new Error('That is not a FabriC++ backup file.'); }
     }
     const content = await openBackup($('restore-key').value, file);
+    // the address outside the sealed box is not authenticated: the Cumulus link was checked
+    // against it, so the address inside must be the same one
+    if (cloudBackup && content.handle !== cloudBackup.handle) throw new Error('The backup from Cumulus is for another address.');
     const accountKey = content.account;
     // continue the account's signed device list (or start one if the relay forgot it)
     let base = { v: 3, handle: content.handle, version: 0, account: accountKey.publicJwk, devices: [] };
@@ -3406,11 +3454,18 @@ async function autoBackup() {
 }
 setInterval(() => { autoBackup().catch(() => {}); }, AUTO_BACKUP_RETRY_MS / 4);
 
-fetch('/api/cid', { cache: 'no-store' }).then((r) => r.json()).then((c) => {
-  cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required) };
-  renderCidOnboard();
-  renderCid();
-}).catch(() => {});
+// a failed answer (offline at start, relay restarting) is asked again: kept, it hid "Sign in with
+// Cumulus ID" on the start screen until the page was reloaded
+function loadCidCfg(attempt = 0) {
+  fetch('/api/cid', { cache: 'no-store' }).then((r) => { if (!r.ok) throw new Error(`cid ${r.status}`); return r.json(); }).then((c) => {
+    cidCfg = { enabled: Boolean(c.enabled), required: Boolean(c.required) };
+    renderCidOnboard();
+    renderCid();
+  }).catch(() => {
+    if (attempt < 20) setTimeout(() => loadCidCfg(attempt + 1), Math.min(30_000, 2000 * 2 ** Math.min(attempt, 4)));
+  });
+}
+loadCidCfg();
 
 // ---------- unlock, migration, upgrade ----------
 function opened(result) {
@@ -3797,6 +3852,7 @@ $('msg-delete-me').onclick = () => {
   const m = menuMsg; closeMsgMenu();
   if (!m || !active || !confirm('Delete this message from this device? Others keep their copy.')) return;
   db.threads[active] = db.threads[active].filter((x) => x !== m);
+  dropBlob(m.id);
   persist(); renderMessages(); renderContacts();
 };
 $('compose-ctx-close').onclick = clearComposeCtx;

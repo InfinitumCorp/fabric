@@ -11,7 +11,7 @@ export class UsageCounter {
 
   onSent(): void { if (this.consented()) this.sent++; }
   onReceived(): void { if (this.consented()) this.received++; }
-  addSession(seconds: number): void { if (this.consented()) this.seconds += Math.max(0, Math.round(seconds)); }
+  addSession(seconds: number): void { if (this.consented() && Number.isFinite(seconds)) this.seconds += Math.max(0, Math.round(seconds)); }
 
   /** Returns the day's totals and resets, or null if consent is off or nothing was counted. Withdrawal drops unsent counts. */
   flush(date: string): DailyUsage | null {

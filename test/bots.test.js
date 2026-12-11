@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
-import { isPrivateAddress } from '../server/bots.js';
+import { isPrivateAddress, MAX_BOTS_PER_OWNER } from '../server/bots.js';
+import { botRows } from '../server/bot-forge.js';
 import {
   markupOf, markupFromApi, parseCommand, concernsBot, parseBotLink, commandsFrom, callbackOf, FORGE_HANDLE, isBotHandle,
 } from '../shared/bots.js';
@@ -24,6 +25,18 @@ test('markup: inline buttons, reply keyboards and removal are checked and malfor
   assert.deepEqual(markupFromApi({ inline_keyboard: [[{ text: 'Go', callback_data: 'go' }]] }), { inline: [[{ text: 'Go', data: 'go' }]] });
   assert.deepEqual(markupFromApi('{"keyboard":[["a"]],"resize_keyboard":true}'), { keyboard: [[{ text: 'a' }]], resize: true });
   assert.throws(() => markupFromApi({ nope: 1 }), /inline_keyboard/);
+  // a null row is the developer's mistake to be told about, not a TypeError from inside
+  assert.throws(() => markupFromApi({ inline_keyboard: [null] }), /reply_markup is malformed/);
+});
+
+test('forge /mybots: every bot an owner may have gets a button the app will show', () => {
+  const buttons = (n) => Array.from({ length: n }, (_, i) => ({ text: `+b${i}bot`, data: `bot:@b${i}bot.veil` }));
+  for (let n = 1; n <= MAX_BOTS_PER_OWNER; n++) {
+    const rows = botRows(buttons(n));
+    assert.equal(rows.flat().length, n, `${n} bots`);
+    assert.equal(markupOf({ markup: { inline: rows } })?.inline.flat().length, n, `${n} bots: the app shows them all`);
+  }
+  assert.deepEqual(botRows(buttons(4)).map((r) => r.length), [2, 2], 'two to a row while they fit');
 });
 
 test('commands, mentions, deep links, handles', () => {
@@ -204,6 +217,24 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.equal(badMarkup.error_code, 400);
   });
 
+  await t.test('a poller whose offset is ahead (relay restarted) still gets new updates', async () => {
+    const far = 100000;
+    await api(token, 'getUpdates', { offset: far });
+    await amy.tell(BOT, { kind: 'text', text: 'after restart' });
+    const ups = (await api(token, 'getUpdates', { offset: far, timeout: 5 })).result;
+    const u = ups.find((x) => x.message?.text === 'after restart');
+    assert.ok(u, JSON.stringify(ups));
+    assert.ok(u.update_id >= far);
+    await api(token, 'getUpdates', { offset: ups.at(-1).update_id + 1 });
+  });
+
+  await t.test('chat ids named like Object methods are not chats', async () => {
+    for (const chat_id of ['#hasOwnProperty', '#isPrototypeOf', 'constructor', '__proto__', 'toString']) {
+      const r = await api(token, 'sendMessage', { chat_id, text: 'x' });
+      assert.equal(r.error_code, 403, `${chat_id}: ${JSON.stringify(r)}`);
+    }
+  });
+
   await t.test('commands are public on the profile', async () => {
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'echo', description: 'Say it back' }] })).ok, true);
     await api(token, 'setMyDescription', { description: 'Echoes what you send.' });
@@ -212,6 +243,11 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.deepEqual(info.commands, [{ command: 'echo', description: 'Say it back' }]);
     assert.equal(info.about, 'Echoes what you send.');
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'Bad Name', description: 'x' }] })).error_code, 400);
+    // a list given as text is parsed like a JSON body: an item {"toString": 1} is a bad item (400), not an internal error
+    assert.equal((await api(token, 'setMyCommands', { commands: '[{"command": {"toString": 1}, "description": "x"}]' })).error_code, 400);
+    assert.equal((await api(token, 'getUpdates', { allowed_updates: '[{"toString": 1}]', timeout: 0 })).ok, true);
+    // ... and a list that names no known type means every type, so the bot is not left getting nothing
+    assert.equal((await api(token, 'getWebhookInfo')).result.allowed_updates, undefined);
   });
 
   await t.test('groups: privacy mode passes only commands, mentions and replies', async () => {
@@ -285,4 +321,131 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.equal((await api(token, 'getMe')).error_code, 401);
     amy.c.close();
   });
+});
+
+test('forge menu: commands, description, privacy, new token, delete; only the owner may press', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, bots: { stateDir: null } });
+  t.after(() => relay.close());
+  await relay.botsReady;
+  const api = async (token, method, body = {}) => (await fetch(`${relay.url}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const info = async (h) => (await fetch(`${relay.url}/api/bots/info?handle=${encodeURIComponent(h)}`)).json();
+  const BOT = '@menutestbot.veil';
+  const ann = await person(relay.port, '@ann.veil');
+  const eve = await person(relay.port, '@eve.veil');
+  const press = (who, data, target = newMessageId()) => who.tell(FORGE_HANDLE, { kind: 'bot_cb', qid: newMessageId(), target, data });
+  /** the forge's answer to a press, then (when one follows) its message or edit */
+  const pressed = async (who, data) => { await press(who, data); const ans = await who.hear(); assert.equal(ans.payload.kind, 'bot_answer'); return ans.payload; };
+
+  await ann.tell(FORGE_HANDLE, { kind: 'text', text: '/newbot' });
+  await ann.hear();
+  await ann.tell(FORGE_HANDLE, { kind: 'text', text: 'Menu Test' });
+  await ann.hear();
+  await ann.tell(FORGE_HANDLE, { kind: 'text', text: '+menutestbot' });
+  const token = /\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})\n/.exec((await ann.hear()).payload.text)[1];
+
+  await t.test('commands: one per line with a description, then /empty clears them', async () => {
+    await pressed(ann, `cmd:${BOT}`);
+    assert.match((await ann.hear()).payload.text, /one per line/);
+    // a leading slash is fine, even on a command Forge itself knows
+    await ann.tell(FORGE_HANDLE, { kind: 'text', text: '/start - Say hello\n/help: What I can do' });
+    assert.match((await ann.hear()).payload.text, /^Commands saved\.[\s\S]*Commands: \/start \/help/);
+    assert.deepEqual((await info(BOT)).commands, [{ command: 'start', description: 'Say hello' }, { command: 'help', description: 'What I can do' }]);
+    await pressed(ann, `cmd:${BOT}`);
+    await ann.hear();
+    await ann.tell(FORGE_HANDLE, { kind: 'text', text: '/empty' });
+    assert.match((await ann.hear()).payload.text, /Commands: none/);
+    assert.deepEqual((await info(BOT)).commands, []);
+    // /cancel still leaves the step
+    await pressed(ann, `cmd:${BOT}`);
+    await ann.hear();
+    await ann.tell(FORGE_HANDLE, { kind: 'text', text: '/cancel' });
+    assert.equal((await ann.hear()).payload.text, 'OK, stopped.');
+  });
+
+  await t.test('description', async () => {
+    await pressed(ann, `abt:${BOT}`);
+    assert.match((await ann.hear()).payload.text, /512 characters/);
+    await ann.tell(FORGE_HANDLE, { kind: 'text', text: 'Answers menu questions.' });
+    assert.match((await ann.hear()).payload.text, /^Description saved\./);
+    assert.equal((await info(BOT)).about, 'Answers menu questions.');
+  });
+
+  await t.test('privacy toggles, and the answer names the new state', async () => {
+    assert.equal((await info(BOT)).privacy, true);
+    assert.equal((await pressed(ann, `prv:${BOT}`)).text, 'Privacy mode off');
+    const menu = await ann.hear();
+    assert.equal(menu.payload.act, 'edit');
+    assert.match(menu.payload.text, /Privacy mode: off/);
+    assert.equal((await info(BOT)).privacy, false);
+    assert.equal((await pressed(ann, `prv:${BOT}`)).text, 'Privacy mode on');
+    await ann.hear();
+    assert.equal((await info(BOT)).privacy, true);
+  });
+
+  let fresh;
+  await t.test('replace token: the old one stops working', async () => {
+    assert.match((await pressed(ann, `tok:${BOT}`)).text, /old one stops working/);
+    fresh = /\n\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})$/.exec((await ann.hear()).payload.text)?.[1];
+    assert.ok(fresh && fresh !== token);
+    assert.equal((await api(token, 'getMe')).error_code, 401);
+    assert.equal((await api(fresh, 'getMe')).ok, true);
+  });
+
+  await t.test("someone else's presses change nothing", async () => {
+    for (const op of ['tok', 'cmd', 'abt', 'prv', 'del', 'rm', 'bot']) {
+      const a = await pressed(eve, `${op}:${BOT}`);
+      assert.equal(a.alert, true, op);
+      assert.match(a.text, /not yours/, op);
+    }
+    assert.equal((await api(fresh, 'getMe')).ok, true, 'token unchanged');
+    assert.equal((await info(BOT)).privacy, true, 'privacy unchanged');
+  });
+
+  await t.test('my bots lists it; delete asks first, then the token and the bot are gone', async () => {
+    await pressed(ann, 'list');
+    const list = await ann.hear();
+    assert.equal(list.payload.act, 'edit');
+    assert.ok(JSON.stringify(list.payload.markup).includes(`bot:${BOT}`));
+    await pressed(ann, `del:${BOT}`);
+    const ask = await ann.hear();
+    assert.match(ask.payload.text, /^Delete \+menutestbot/);
+    assert.deepEqual(ask.payload.markup.inline[0].map((b) => b.data), [`rm:${BOT}`, `bot:${BOT}`]);
+    assert.equal((await api(fresh, 'getMe')).ok, true, 'nothing deleted before the second press');
+    assert.equal((await pressed(ann, `rm:${BOT}`)).text, 'Deleted');
+    assert.match((await ann.hear()).payload.text, /was deleted/);
+    assert.equal((await api(fresh, 'getMe')).error_code, 401);
+    assert.deepEqual(await info(BOT), { bot: false });
+    assert.match((await pressed(ann, `bot:${BOT}`)).text, /no longer exists/);
+  });
+});
+
+test('webhooks are delivered to the address that was just checked, and refused when it turns private', async (t) => {
+  let answer = '93.184.216.34';
+  const lookups = [];
+  const posts = [];
+  const lookup = async (host) => { lookups.push(host); return [{ address: answer, family: 4 }]; };
+  const fetchImpl = async (url, opts) => { posts.push({ url: String(url), address: opts.address, method: opts.method }); return { status: 200, ok: true, text: async () => '' }; };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, bots: { stateDir: null, lookup, fetchImpl } });
+  t.after(() => relay.close());
+  await relay.botsReady;
+  const api = async (token, method, body = {}) => (await fetch(`${relay.url}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const owner = await person(relay.port, '@hookowner.veil');
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: '/newbot' });
+  await owner.hear();
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: 'Hook' });
+  await owner.hear();
+  await owner.tell(FORGE_HANDLE, { kind: 'text', text: '+hookcheckbot' });
+  const token = /\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})\n/.exec((await owner.hear()).payload.text)[1];
+
+  assert.equal((await api(token, 'setWebhook', { url: 'https://hooks.example/in' })).ok, true);
+  answer = '93.184.216.35'; // the name moves to another public address before delivery
+  await owner.tell('@hookcheckbot.veil', { kind: 'text', text: 'hello' });
+  for (let i = 0; i < 50 && !posts.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(posts, [{ url: 'https://hooks.example/in', address: '93.184.216.35', method: 'POST' }], 'POSTed to the address checked at delivery');
+
+  answer = '10.0.0.7'; // and then to a private one: nothing is sent
+  await owner.tell('@hookcheckbot.veil', { kind: 'text', text: 'again' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(posts.length, 1);
+  assert.match((await api(token, 'getWebhookInfo')).result.last_error_message || '', /public address/);
 });

@@ -1,0 +1,3 @@
+﻿STOP re-reading tools/pin-models.mjs with shifting offset/length. That file has already been read. Offset reads now return a line range or EOF.
+
+Continue the FabriC++ build: write the next increment (write_file) or work on a different source file. Do not git push, merge, or deploy.

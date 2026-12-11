@@ -19,7 +19,7 @@ export function normalizeHandle(input) {
 }
 
 export function isValidHandle(h) {
-  return HANDLE_RE.test(h);
+  return typeof h === 'string' && HANDLE_RE.test(h); // RegExp#test would stringify ['@a.veil']
 }
 
 export function b64(bytes) {
@@ -44,8 +44,12 @@ export function publicOnly(jwk) {
 /** Stable text id for a public key. */
 export const keyId = (jwk) => `${jwk.x}.${jwk.y}`;
 
+// a P-256 coordinate is 32 bytes: 43 base64url characters, no padding (anything longer is not a
+// key and would only take up room where the relay stores prekeys and device lists)
+const COORD_RE = /^[A-Za-z0-9_-]{43}$/;
 export function isPublicJwk(jwk) {
-  return Boolean(jwk && jwk.kty === 'EC' && jwk.crv === 'P-256' && typeof jwk.x === 'string' && typeof jwk.y === 'string');
+  return Boolean(jwk && jwk.kty === 'EC' && jwk.crv === 'P-256' && typeof jwk.x === 'string' && typeof jwk.y === 'string'
+    && COORD_RE.test(jwk.x) && COORD_RE.test(jwk.y));
 }
 
 /** A fresh ECDH P-256 key pair as JWKs. */

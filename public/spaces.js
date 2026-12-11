@@ -54,7 +54,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   let openSid = null;       // the space on screen
   let posts = [];           // posts of the open space
   let plan = null;          // plus_status from the relay
-  let chatAd = null; let chatAdAt = 0; let chatAdHidden = false;
+  let statusAd = null; let statusAdAt = 0; let statusAdHidden = false;
   const keysOf = (sid) => ((vault.get().spaceKeys ??= {})[sid] ??= {});
   const keyFor = (sid, e) => keysOf(sid)[e];
   const saveKey = (sid, e, k) => { keysOf(sid)[e] = k; vault.save(); };
@@ -191,6 +191,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   // ---------- one space ----------
   async function openSpace(sid) {
     openSid = sid;
+    posts = []; // the last space's posts are not this one's (posts pushed while loading collect here)
     const opened = cur();
     setFabricAdPlace(opened && opened.kind === 'channel' && opened.visibility === 'public' ? 'channel' : '');
     $('sp-feed').classList.remove('hidden');
@@ -198,8 +199,16 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     view.classList.add('sp-open');
     renderList(); renderHead();
     $('sp-posts').replaceChildren(el('li', 'muted small sp-loading', 'Loading…'));
-    try { posts = (await request({ type: 'space_posts', sid })).posts; } catch (e) { toast(e.message); return; }
-    await decryptAll(posts);
+    // another space opened (or this one closed) while these loaded: drop them, or the other one's
+    // feed would show this one's posts under its own name
+    let got;
+    try { got = (await request({ type: 'space_posts', sid })).posts; } catch (e) { if (openSid === sid) toast(e.message); return; }
+    if (openSid !== sid) return;
+    if (!Array.isArray(got)) got = [];
+    await decryptAll(got);
+    if (openSid !== sid) return;
+    // keep posts that were pushed while the list loaded and are not in it
+    posts = [...got, ...posts.filter((p) => p.sid === sid && !got.some((g) => g.seq === p.seq))];
     renderPosts();
     markViewed();
     loadChannelAd();
@@ -441,7 +450,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     li.append(head, el('strong', 'sp-ad-title', ad.headline));
     if (ad.body) li.append(el('div', 'sp-ad-body small', ad.body));
     const go = btn('ghost sp-ad-cta', `${ad.cta} ↗`, async () => {
-      try { const r = await request({ type: 'ads_click', id: ad.id }); window.open(r.url, '_blank', 'noopener,noreferrer'); } catch (e) { toast(e.message); }
+      try { const r = await request({ type: 'ads_click', id: ad.id }); if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That link is not an https address.'); window.open(r.url, '_blank', 'noopener,noreferrer'); } catch (e) { toast(e.message); }
     });
     li.append(go);
     return li;
@@ -469,8 +478,12 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const s = cur();
     channelAd = null;
     if (!s || s.visibility !== 'public' || !plan?.plan?.ads) return;
-    try { channelAd = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { channelAd = null; }
-    if (channelAd && cur()?.id === s.id) renderPosts();
+    let ad = null;
+    try { ad = (await request({ type: 'ads_fetch', placement: 'channel', sid: s.id })).ad; } catch { ad = null; }
+    // another space opened meanwhile: this ad is not for it (it may be a private group, which shows none)
+    if (cur()?.id !== s.id) return;
+    channelAd = ad || null;
+    if (channelAd) renderPosts();
   }
 
   async function markViewed() {
@@ -705,7 +718,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   function renderPlus() {
     const p = plan?.plan || { ...TIERS.free, tier: 'free' };
     $('pl-current').textContent = p.tier === 'plus' ? 'You have FabriC++ Plus' : 'You are on the free plan';
-    $('pl-until').textContent = p.expiresAt ? `Until ${new Date(p.expiresAt).toLocaleDateString()}${p.source === 'stub' ? ' · test activation, no payment' : p.source === 'stripe-test' ? ' · Stripe test mode' : ''}` : 'Free, with one sponsored slot in your chat list.';
+    $('pl-until').textContent = p.expiresAt ? `Until ${new Date(p.expiresAt).toLocaleDateString()}${p.source === 'stub' ? ' · test activation, no payment' : p.source === 'stripe-test' ? ' · Stripe test mode' : ''}` : 'Free, with one sponsored slot in Status/Updates.';
     const rows = $('pl-rows'); rows.replaceChildren();
     for (const [label, f, pl] of compareRows((n) => `${Math.round(n / MB)} MB`)) {
       const tr = el('tr'); tr.append(el('th', '', label), el('td', p.tier === 'free' ? 'cur' : '', f), el('td', p.tier === 'plus' ? 'cur' : '', pl)); rows.append(tr);
@@ -726,6 +739,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       const r = await request({ type: 'plus_checkout' });
       if (r.stub) { toast('FabriC++ Plus is on (test activation, no payment)'); return; }
       $('pl-msg').textContent = 'Opened the Stripe test-mode checkout. Plus turns on here when Stripe confirms the test payment.';
+      if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That checkout link is not an https address.');
       window.open(r.url, '_blank', 'noopener,noreferrer');
     } catch (e) { $('pl-msg').textContent = e.message; }
   };
@@ -740,22 +754,26 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     }
   }
 
-  // ---------- sponsored slot in the chat list (free plan only) ----------
-  async function loadChatAd() {
-    if (!plan?.plan?.ads || chatAdHidden) { chatAd = null; return; }
-    if (Date.now() - chatAdAt < 30 * 60_000) return;
-    chatAdAt = Date.now();
-    try { chatAd = (await request({ type: 'ads_fetch', placement: 'chatlist' })).ad; } catch { chatAd = null; }
-    const ul = $('contacts'); if (ul) chatListAd(ul);
+  // ---------- sponsored slot in Status/Updates (free plan only) ----------
+  async function loadStatusAd() {
+    if (!plan?.plan?.ads || statusAdHidden) { statusAd = null; return; }
+    const adAge = Date.now() - statusAdAt; // negative after the clock is set back: refetch then too
+    if (adAge >= 0 && adAge < 30 * 60_000) return;
+    statusAdAt = Date.now();
+    try { statusAd = (await request({ type: 'ads_fetch', placement: 'status' })).ad; } catch { statusAd = null; }
+    const ul = $('contacts'); if (ul) renderStatusAd(ul);
   }
-  function chatListAd(ul) {
+  // WhatsApp keeps sponsored posts out of the chats: the card sits right under
+  // the status strip (the Updates area), never between or inside conversations.
+  // While searching or in the archived/locked lists there is no strip, and so no ad.
+  function renderStatusAd(ul) {
     ul.querySelector('.sp-ad')?.remove();
-    if (!chatAd || chatAdHidden || !plan?.plan?.ads) return;
-    const li = adEl(chatAd, () => { chatAdHidden = true; ul.querySelector('.sp-ad')?.remove(); });
+    if (!statusAd || statusAdHidden || !plan?.plan?.ads) return;
+    const stripRow = ul.querySelector('.st-strip-row');
+    if (!stripRow) return;
+    const li = adEl(statusAd, () => { statusAdHidden = true; ul.querySelector('.sp-ad')?.remove(); });
     li.classList.add('sp-ad-list');
-    const rows = [...ul.children].filter((c) => !c.classList.contains('archived-row'));
-    const at = rows[Math.min(2, rows.length - 1)];
-    if (at) at.after(li); else ul.append(li);
+    stripRow.after(li);
   }
 
   // ---------- relay events ----------
@@ -763,7 +781,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     switch (msg.type) {
       case 'plus_status':
         plan = msg; renderPlus();
-        if (!plan.plan.ads) { chatAd = null; $('contacts')?.querySelector('.sp-ad')?.remove(); } else loadChatAd();
+        if (!plan.plan.ads) { statusAd = null; $('contacts')?.querySelector('.sp-ad')?.remove(); } else loadStatusAd();
         return true;
       case 'space_post': {
         const s = spaces.find((x) => x.id === msg.post.sid);
@@ -824,7 +842,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
 
   return {
-    connected, onRelay, onKey, chatListAd, show, openCreate,
+    connected, onRelay, onKey, renderStatusAd, show, openCreate,
     retranslate() { if (openSid) renderPosts(); },
     onShow(name) { if (name === 'spaces') refresh(); if (name === 'plus') { renderPlus(); request({ type: 'plus_status' }).then((p) => { plan = p; renderPlus(); }).catch(() => {}); } },
   };

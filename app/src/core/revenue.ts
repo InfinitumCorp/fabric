@@ -78,7 +78,16 @@ export function formatPrice(p: Pick<CatalogPlan, "priceCents" | "interval" | "pe
 export function fabricPlans(catalog: unknown): CatalogPlan[] {
   const plans = (catalog as { plans?: unknown })?.plans;
   if (!Array.isArray(plans)) return [];
-  return (plans as CatalogPlan[]).filter((p) => p && p.product === PRODUCT && p.channel !== "contract");
+  // the screen renders id, name and price as text: a plan missing them (or with an object there)
+  // would crash it or read "$NaN / undefined", so it is left out; one entry per id
+  const seen = new Set<string>();
+  return (plans as CatalogPlan[]).filter((p) => {
+    if (!p || typeof p !== "object" || p.product !== PRODUCT || p.channel === "contract") return false;
+    if (typeof p.id !== "string" || !p.id || typeof p.name !== "string" || seen.has(p.id)) return false;
+    if (!Number.isInteger(p.priceCents) || p.priceCents < 0 || (p.interval !== "month" && p.interval !== "year")) return false;
+    seen.add(p.id);
+    return true;
+  });
 }
 
 /** Whole seats, 1..10000 (the revenue API's limit). */
@@ -95,18 +104,45 @@ export function billingNotice(search: string): string | null {
   return null;
 }
 
-export function createRevenueClient(opts: Opts) {
+/** How long one billing request may take before it fails instead of leaving the screen busy. */
+export const REVENUE_TIMEOUT_MS = 20_000;
+
+/** A Checkout or portal address from the revenue API, opened in a browser: HTTPS only. */
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const wholeCount = (v: unknown): number => (isCount(v) ? v : 0);
+
+function httpsUrl(value: unknown, code: string): string {
+  if (typeof value !== "string" || !/^https:\/\/[^\s/]/i.test(value)) throw new Error(code);
+  return value;
+}
+
+export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
   const base = opts.baseUrl.replace(/\/+$/, "");
   async function call(method: string, path: string, body?: unknown, auth = true) {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (auth) headers.Authorization = `Bearer ${await opts.token()}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const res = await opts.fetch(`${base}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-    const data = await res.json().catch(() => ({}));
+    // AbortController + setTimeout rather than AbortSignal.timeout, which Hermes lacks
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? REVENUE_TIMEOUT_MS);
+    let res: Response;
+    let parsed: unknown;
+    try {
+      res = await opts.fetch(`${base}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: abort.signal,
+      });
+      parsed = await res.json().catch(() => ({}));
+    } catch (e) {
+      if (abort.signal.aborted) throw new RevenueError(0, "timeout", "Billing request failed (timeout)");
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+    // a body of null, a number or a list is no answer at all
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as Record<string, any>;
     if (!res.ok) {
       const err = (data as { error?: { code?: string; message?: string } })?.error ?? {};
       throw new RevenueError(res.status, err.code ?? `http_${res.status}`, err.message ?? `Billing request failed (${res.status})`);
@@ -121,26 +157,29 @@ export function createRevenueClient(opts: Opts) {
     },
     async fabricPlan(): Promise<FabricPlan> {
       const data = await call("GET", "/v1/me/entitlements");
-      const fabric = data.products?.find((p: any) => p.product === PRODUCT);
-      if (!fabric) throw new Error("no_fabric_entitlement");
+      const fabric = (Array.isArray(data.products) ? data.products : []).find((p: any) => p && p.product === PRODUCT);
+      if (!fabric || typeof fabric.plan !== "string" || !fabric.plan) throw new Error("no_fabric_entitlement");
+      // shown as text: anything but a string or a whole number is dropped, not rendered
       return {
         plan: fabric.plan,
-        status: fabric.status,
-        seats: fabric.seats,
-        features: fabric.features ?? [],
+        status: typeof fabric.status === "string" ? fabric.status : "",
+        seats: Number.isInteger(fabric.seats) && fabric.seats > 0 ? fabric.seats : 1,
+        features: Array.isArray(fabric.features) ? fabric.features.filter((f: unknown) => typeof f === "string") : [],
       };
     },
     /** Switches the person's billing org to a business (FABRIC Business is business-only). */
     async becomeBusiness(name?: string): Promise<{ id: string; name: string; kind: string }> {
       const body: Record<string, string> = { kind: "business" };
       if (name && name.trim()) body.name = name.trim().slice(0, 200);
-      return call("POST", "/v1/me/org", body);
+      const data = await call("POST", "/v1/me/org", body);
+      // typed as strings for the caller: anything else in the answer is dropped, not passed on
+      const str = (v: unknown) => (typeof v === "string" ? v : "");
+      return { id: str(data.id), name: str(data.name), kind: str(data.kind) };
     },
     /** Stripe Checkout URL for a plan. */
     async startCheckout(planId: string, quantity: number, returnUrl: string): Promise<string> {
       const data = await call("POST", "/v1/subscriptions/checkout", { planId, quantity: seatCount(quantity), returnUrl });
-      if (typeof data.url !== "string") throw new Error("no_checkout_url");
-      return data.url;
+      return httpsUrl(data.url, "no_checkout_url");
     },
     /** Upgrade to FABRIC Business: switch to a business org, then Checkout with the seat count. */
     async upgradeToBusiness(seats: number, returnUrl: string, orgName?: string): Promise<string> {
@@ -150,17 +189,20 @@ export function createRevenueClient(opts: Opts) {
     /** Stripe customer-portal URL. */
     async billingPortal(returnUrl: string): Promise<string> {
       const data = await call("POST", "/v1/billing/portal", { returnUrl });
-      if (typeof data.url !== "string") throw new Error("no_portal_url");
-      return data.url;
+      return httpsUrl(data.url, "no_portal_url");
     },
     async grantDataConsent(): Promise<void> {
       await call("POST", "/v1/consents", { product: PRODUCT, purpose: "data_licensing" });
     },
     async withdrawDataConsent(): Promise<{ withdrawn: number; delisted: number }> {
-      return call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      const data = await call("DELETE", "/v1/consents/fabric?purpose=data_licensing");
+      return { withdrawn: wholeCount(data.withdrawn), delisted: wholeCount(data.delisted) };
     },
     async earnings(): Promise<{ availableCents: number; pendingCents: number }> {
-      return call("GET", "/v1/earnings");
+      // money is shown as is: an answer that isn't whole, non-negative cents is an error, not "$NaN"
+      const data = await call("GET", "/v1/earnings");
+      if (!isCount(data.availableCents) || !isCount(data.pendingCents)) throw new Error("bad_earnings");
+      return { availableCents: data.availableCents, pendingCents: data.pendingCents };
     },
     async requestPayout(): Promise<never> {
       if (!opts.paymentsEnabled) throw new PaymentsDisabledError();

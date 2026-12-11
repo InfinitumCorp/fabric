@@ -107,6 +107,34 @@ test('peers: two relay processes sharing one database', async (t) => {
     again.close();
   });
 
+  await t.test('linking a device: a mailbox open on B gets what is sent through A', async () => {
+    const fresh = client(pb); // the new device, not registered yet
+    await fresh.next((m) => m.type === 'hello');
+    fresh.send({ type: 'mailbox_open', ref: 'o' });
+    const { id } = await fresh.next((m) => m.type === 'mailbox_id');
+    const old = client(pa); // the device that scans the code
+    await old.next((m) => m.type === 'hello');
+    old.send({ type: 'mailbox_send', to: id, payload: { hi: 1 }, ref: 's' });
+    const sent = await old.next((m) => m.ref === 's');
+    assert.equal(sent.type, 'mailbox_sent', sent.error);
+    const got = await fresh.next((m) => m.type === 'mailbox');
+    assert.deepEqual(got.payload, { hi: 1 });
+    // and the reply comes back the other way, to the old device's mailbox on A
+    fresh.send({ type: 'mailbox_send', to: got.from, payload: { ok: true }, ref: 'r' });
+    assert.equal((await fresh.next((m) => m.ref === 'r')).type, 'mailbox_sent');
+    assert.deepEqual((await old.next((m) => m.type === 'mailbox')).payload, { ok: true });
+    // an unknown code is still refused
+    old.send({ type: 'mailbox_send', to: 'nope', payload: {}, ref: 'x' });
+    assert.equal((await old.next((m) => m.ref === 'x')).error, 'link code expired');
+    fresh.close(); old.close();
+  });
+
+  await t.test('a backup ticket made on one process is taken once, on any process', () => {
+    a.store.putTicket('t1', 'down', bob.handle, Date.now() + 60_000);
+    assert.equal(b.store.takeTicket('t1').handle, bob.handle);
+    assert.equal(a.store.takeTicket('t1'), null);
+  });
+
   await t.test('the peer endpoint needs the shared secret', async () => {
     const post = (secret) => fetch(`http://127.0.0.1:${pb}/internal/peer`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-fabric-peer': secret },

@@ -51,11 +51,11 @@ export function FirmSuite({ state = { kind: "early" } }: { state?: FirmState }) 
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: theme.line, backgroundColor: theme.paper, padding: 16, gap: 12, alignSelf: "stretch" },
+  card: { borderWidth: 1, borderColor: theme.line, borderRadius: theme.radius.xl, backgroundColor: theme.paper, padding: 16, gap: 12, alignSelf: "stretch" },
   head: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  wordmark: { fontSize: 16, color: theme.ink, fontWeight: "400" },
-  tm: { fontSize: 9 },
-  tag: { fontSize: 11, letterSpacing: 1.2, color: theme.muted },
+  wordmark: { fontSize: 16, color: theme.ink, fontWeight: "400", letterSpacing: -0.32 },
+  tm: { fontSize: 9, fontWeight: "400", opacity: 0.55 },
+  tag: { fontSize: theme.label.fontSize, letterSpacing: theme.label.letterSpacing, color: theme.label.color, fontFamily: "monospace" },
   sub: { fontSize: 13, color: theme.muted },
   balances: { flexDirection: "row", flexWrap: "wrap", gap: 20 },
   balance: { fontSize: 22, color: theme.ink },
@@ -64,7 +64,7 @@ const styles = StyleSheet.create({
   label: { flex: 1, fontSize: 13, color: theme.ink },
   muted: { fontSize: 13, color: theme.muted },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  btn: { borderWidth: 1, borderColor: theme.ink, height: 36, paddingHorizontal: 14, justifyContent: "center" },
+  btn: { borderWidth: 1, borderColor: theme.ink, borderRadius: theme.radius.md, height: 36, paddingHorizontal: 14, justifyContent: "center", backgroundColor: theme.paper },
   solid: { backgroundColor: theme.ink },
   solidText: { color: theme.paper, fontSize: 13 },
   btnText: { color: theme.ink, fontSize: 13 },

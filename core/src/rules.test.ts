@@ -20,3 +20,12 @@ test("message status moves sending → sent or failed → sending", () => {
   assert.equal(nextStatus("failed", "retry"), "sending");
   assert.equal(nextStatus("sent", "error"), "sent");
 });
+
+test("a malformed room state blocks sending instead of allowing it", () => {
+  const bad = (r: unknown) => canSend(r as Parameters<typeof canSend>[0]);
+  assert.deepEqual(bad({ encryption: undefined, pendingIdentityChange: false }), { ok: false, reason: "encryption_unknown" });
+  assert.deepEqual(bad({ encryption: "ON", pendingIdentityChange: false }), { ok: false, reason: "encryption_unknown" });
+  assert.deepEqual(bad({ encryption: "on" }), { ok: false, reason: "identity_changed" });
+  assert.deepEqual(bad({ encryption: "on", pendingIdentityChange: "false" }), { ok: false, reason: "identity_changed" });
+  assert.deepEqual(bad(null), { ok: false, reason: "encryption_unknown" });
+});

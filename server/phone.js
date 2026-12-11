@@ -22,6 +22,7 @@
 //   FABRIC_BURNER_POOL            comma-separated numbers bought for lending out as burners
 //   FABRIC_BURNER_COOLDOWN_DAYS   how long a burned number rests before anyone else gets it (default 90)
 //   FABRIC_BURNER_CHECKOUT_URL    https page where people buy bundles (shown in the app)
+//   FABRIC_BURNER_CHECKOUT_LINKS  Stripe test-mode links per bundle (server/plus.js): `burner_checkout`
 //   FABRIC_BURNER_AUTOBUY         buy numbers from Twilio when the pool is under FABRIC_BURNER_POOL_LOW:
 //                                 at most this many a UTC day across all relay processes (off by default;
 //                                 this spends money on the Twilio account)
@@ -37,6 +38,10 @@ import { isPhoneBox, sealToDevices } from '../shared/sealbox.js';
 import { Buckets } from './limits.js';
 import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
+import { readBody, parseJson } from './body.js';
+
+// Calls to Twilio's REST API give up after this long instead of hanging a request.
+const TWILIO_TIMEOUT_MS = 20_000;
 
 export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const PHONE_LOG_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -54,7 +59,9 @@ export function phoneFromEnv(env = process.env) {
     apiSecret: env.TWILIO_API_KEY_SECRET,
     appSid: env.TWILIO_TWIML_APP_SID,
     publicUrl: env.FABRIC_PUBLIC_URL?.replace(/\/+$/, ''),
-    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter(Boolean),
+    // calling codes only: a bare '+' (or '1' without it) would let calls and texts reach every
+    // country, or none, and the app takes the first one as the country of numbers typed without a code
+    countries: (env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c)),
     numbers: {},
     burner: {
       enabled: env.FABRIC_BURNERS === '1',
@@ -133,8 +140,9 @@ export function dialable(number, countries) {
  * @param {object} o.store     relay store
  * @param {(handle: string, msg: object) => void} o.notify  push to every online device of an account
  * @param {typeof fetch} [o.fetchImpl]
+ * @param {{bundleCheckoutFor: Function, bundleOffers: Function}} [o.bundleCheckout]  Stripe links (server/plus.js)
  */
-export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch }) {
+export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, bundleCheckout = null }) {
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
@@ -224,7 +232,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     const st = poolState(now);
     if (!st.low) { poolAlertAt = 0; return null; }
     if (burnerCfg.autobuyPerDay) lastBuy = autobuy().catch((e) => log(`[phone] burner autobuy: ${e.message}`));
-    if (poolAlertAt && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
+    // (an alert stamped ahead of a clock that was set back does not hold the next one off)
+    if (poolAlertAt && now - poolAlertAt >= 0 && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
     poolAlertAt = now;
     log(`[phone] burner pool low: ${st.free} free of ${st.total} (mark ${st.lowWater}); buy numbers and add them with POST /api/phone/pool`);
     const alert = { event: 'burner_pool_low', free: st.free, total: st.total, lent: st.lent, lowWater: st.lowWater, at: now };
@@ -240,9 +249,14 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     call: new Buckets(10, 30 / 3600),       // outgoing calls per account: 10 at once, 30 an hour
     sms: new Buckets(20, 60 / 3600),        // texts per account
     fetchVm: new Buckets(10, 30 / 60),
+    // incoming texts and calls written to an account's history: anyone can text a number, so a
+    // flood must not grow the history (and the sealing work) without bound
+    inbound: new Buckets(60, 600 / 3600),
     burner: new Buckets(6, 12 / 86400),      // new burner numbers per account: 6 at once, 12 a day
-    burnIp: new Buckets(5, 5 / 3600),         // emergency burn attempts per address: 5 at once, 5 an hour
-    burnHandle: new Buckets(10, 10 / 86400), // and per account: 10 a day, so the code can't be guessed online
+    // Emergency burn attempts per client address: 5 at once, 5 an hour. There is no per-account cap:
+    // the code has 160 random bits, so it can't be guessed online anyway, and a per-account cap would
+    // let anyone who knows a handle lock its owner out of the emergency burn.
+    burnIp: new Buckets(5, 5 / 3600),
   };
 
   /** What a device needs to show: main number, burner lines and bundles, and what's on offer. */
@@ -253,6 +267,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         burners: {
           lines: store.burnerLines(handle), slots: store.burnerSlots(handle), bundles: store.burnerBundles(handle), burnCode: Boolean(store.burnCode(handle)?.hash),
           available: store.poolHasFree(), availableCodes: store.poolCodes(), checkoutUrl: burnerCfg.checkoutUrl, bundleSizes: BUNDLES,
+          checkoutBundles: bundleCheckout ? bundleCheckout.bundleOffers() : [],
         },
       } : {}),
     };
@@ -307,11 +322,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   }
 
   async function readForm(req, max = 20_000) {
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > max) throw Object.assign(new Error('body too large'), { status: 413 });
-    }
+    const body = await readBody(req, max);
     return Object.fromEntries(new URLSearchParams(body));
   }
 
@@ -319,8 +330,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   const ROUTES = new Set(['/api/phone/voice', '/api/phone/incoming', '/api/phone/missed', '/api/phone/recording', '/api/phone/sms']);
 
   /** Returns true if it handled the request. */
-  async function http(req, res, url) {
-    if (url.pathname === '/api/phone/burn-all') { await burnAllHttp(req, res); return true; }
+  /** @param {{ ip?: string }} [o] ip: the client address as the relay sees it (behind a proxy, not the proxy's) */
+  async function http(req, res, url, { ip } = {}) {
+    if (url.pathname === '/api/phone/burn-all') { await burnAllHttp(req, res, ip || req.socket?.remoteAddress || '?'); return true; }
     if (!ROUTES.has(url.pathname)) return false;
     const xml = (body, code = 200) => { res.writeHead(code, { 'content-type': 'text/xml', 'cache-control': 'no-store' }); res.end(body); };
     if (req.method !== 'POST') { xml(twiml(), 405); return true; }
@@ -339,26 +351,26 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
    * Emergency burn from /burn.html: { handle, code }. No sign-in, so the answers say as little as
    * they can: a wrong handle and a wrong code look the same.
    */
-  async function burnAllHttp(req, res) {
+  async function burnAllHttp(req, res, ip) {
     const out = (code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     if (req.method !== 'POST') return out(405, { error: 'POST only' });
     if (!burnerCfg.enabled) return out(404, { error: 'burner numbers are off' });
-    if (buckets.burnIp.take(req.socket?.remoteAddress || '?')) return out(429, { error: 'too many tries: wait an hour' });
+    if (buckets.burnIp.take(ip)) return out(429, { error: 'too many tries: wait an hour' });
     let body;
     try {
-      let raw = '';
-      for await (const chunk of req) { raw += chunk; if (raw.length > 2048) return out(413, { error: 'body too large' }); }
-      body = JSON.parse(raw);
-    } catch { return out(400, { error: 'send JSON: {"handle", "code"}' }); }
+      body = parseJson(await readBody(req, 2048));
+    } catch (e) { if (e.status === 413) return out(413, { error: 'body too large' }); return out(400, { error: 'send JSON: {"handle", "code"}' }); }
     const handle = String(body?.handle || '').trim().toLowerCase();
     let h = handle.replace(/^[+@]?/, '@'); if (!h.includes('.')) h += '.veil';
     let hash;
     try { hash = await burnCodeHash(String(body?.code || '')); } catch (e) { return out(400, { error: e.message }); }
-    if (!isValidHandle(h) || buckets.burnHandle.take(h)) return out(403, { error: 'that handle and code do not match' });
+    if (!isValidHandle(h)) return out(403, { error: 'that handle and code do not match' });
     const saved = store.burnCode(h);
     const a = Buffer.from(saved?.hash || ''); const b = Buffer.from(hash);
     if (!saved?.hash || a.length !== b.length || !timingSafeEqual(a, b)) return out(403, { error: 'that handle and code do not match' });
-    store.setBurnCode(h, '', Date.now()); // one use
+    // one use. The code's own signed time stays: an old message still can't bring the code back, and
+    // a new code from a device whose clock is behind the relay's isn't refused as a replay
+    store.setBurnCode(h, '', saved.at);
     const burned = burnAll(h);
     log(`[phone] emergency burn for ${h}: ${burned} burner number(s)`);
     pushStatus(h);
@@ -386,7 +398,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const { handle } = owner;
         const via = owner.burner ? p.To : null;
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';
-        await record(handle, { kind: 'call', dir: 'in', peer: from, callSid: p.CallSid, status: 'ringing', ...(via ? { via } : {}) });
+        // past the cap the call still rings; only its history row is skipped
+        if (!buckets.inbound.take(handle)) await record(handle, { kind: 'call', dir: 'in', peer: from, callSid: p.CallSid, status: 'ringing', ...(via ? { via } : {}) });
         return twiml(
           `<Dial timeout="${RING_SECONDS}" action="${at('/api/phone/missed', { n: p.To })}">`
           + `<Client><Identity>${esc(identityOf(handle))}</Identity><Parameter name="from" value="${esc(from)}"/>${via ? `<Parameter name="via" value="${esc(via)}"/>` : ''}</Client></Dial>`,
@@ -399,7 +412,9 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const handle = owner?.handle;
         if (!handle || p.DialCallStatus === 'completed' || p.DialCallStatus === 'answered') return twiml('<Hangup/>');
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';
-        await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
+        // same cap as the ringing row: a flood of unanswered calls must not grow the history either
+        // (voicemail still answers; only the history row is skipped)
+        if (!buckets.inbound.take(handle)) await record(handle, { kind: 'missed', dir: 'in', peer: from, callSid: p.CallSid, ...(owner.burner ? { via: n } : {}) });
         // the peer rides on our own callback so the voicemail can name the caller without the relay
         // reading an older row back (that row is sealed)
         const cb = { n: url.searchParams.get('n'), ...(from !== 'unknown' ? { peer: from } : {}) };
@@ -416,35 +431,47 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!handle || p.RecordingStatus !== 'completed' || !/^RE[0-9a-f]{32}$/i.test(p.RecordingSid || '')) return twiml();
         const peer = E164_RE.test(url.searchParams.get('peer') || '') ? url.searchParams.get('peer')
           : (E164_RE.test(p.From || '') ? p.From : 'unknown');
+        const recording = `${API}/Accounts/${cfg.accountSid}/Recordings/${p.RecordingSid}`;
+        // Twilio's copy is deleted once it is sealed for the devices or never can be (no device keys,
+        // too big). A failed fetch or seal may be passing, so that copy is kept: it is the only one.
+        let purge = false;
         const view = await record(handle, {
           kind: 'voicemail', dir: 'in', peer, seconds: Number(p.RecordingDuration) || 0, ...(owner.burner ? { via: n } : {}),
         }, { notifyNow: false });
-        if (view) {
+        if (!view) purge = !deviceKeys(handle).length;
+        else {
           try {
-            const rec = p.RecordingSid;
-            const audio = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.mp3`, { headers: { authorization: auth } });
-            if (audio.ok) {
+            const audio = await fetchImpl(`${recording}.mp3`, { headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) });
+            const declared = Number(audio.headers?.get?.('content-length'));
+            if (audio.ok && declared > MAX_RECORDING_BYTES) purge = true;
+            else if (audio.ok) {
               const buf = Buffer.from(await audio.arrayBuffer());
-              if (buf.length && buf.length <= MAX_RECORDING_BYTES) {
+              if (!buf.length || buf.length > MAX_RECORDING_BYTES) purge = true;
+              else {
                 const box = await sealToDevices({
                   payload: { mime: 'audio/mpeg', audio: buf.toString('base64') },
                   handle, seq: view.seq, devices: deviceKeys(handle),
                   aad: `phone-audio|${handle}|${view.seq}`,
                 });
                 store.putPhoneAudio(handle, view.seq, box);
-                await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Recordings/${rec}.json`, { method: 'DELETE', headers: { authorization: auth } }).catch(() => {});
+                purge = true;
               }
+            } else {
+              log(`[phone] voicemail audio not fetched: ${audio.status}; left on Twilio`);
             }
           } catch (e) {
-            log(`[phone] voicemail audio not sealed: ${e.message}`);
+            log(`[phone] voicemail audio not sealed: ${e.message}; left on Twilio`);
           }
           notify(handle, { type: 'phone_event', event: view });
+        }
+        if (purge) {
+          await fetchImpl(`${recording}.json`, { method: 'DELETE', headers: { authorization: auth }, signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS) }).catch(() => {});
         }
         return twiml();
       }
       case '/api/phone/sms': {
         const owner = store.ownerOfNumber(p.To);
-        if (owner) await record(owner.handle, { kind: 'sms', dir: 'in', peer: E164_RE.test(p.From || '') ? p.From : 'unknown', text: String(p.Body || '').slice(0, MAX_SMS), ...(owner.burner ? { via: p.To } : {}) });
+        if (owner && !buckets.inbound.take(owner.handle)) await record(owner.handle, { kind: 'sms', dir: 'in', peer: E164_RE.test(p.From || '') ? p.From : 'unknown', text: String(p.Body || '').slice(0, MAX_SMS), ...(owner.burner ? { via: p.To } : {}) });
         return twiml();
       }
     }
@@ -472,16 +499,24 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!dialable(to, cfg.countries)) return fail('that number cannot be texted from FABRIC');
         if (!text.trim() || text.length > MAX_SMS) return fail(`texts are 1–${MAX_SMS} characters`);
         if (buckets.sms.take(me.handle)) return fail('rate limited');
-        const r = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Messages.json`, {
-          method: 'POST',
-          headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({ From: number, To: to, Body: text }),
-        });
+        let r;
+        try {
+          r = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/Messages.json`, {
+            method: 'POST',
+            headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ From: number, To: to, Body: text }),
+            signal: AbortSignal.timeout(TWILIO_TIMEOUT_MS),
+          });
+        } catch (e) {
+          log(`[phone] text not sent: ${e.message}`);
+          return fail('the carrier did not answer; try again');
+        }
         const out = await r.json().catch(() => ({}));
         if (!r.ok) return fail(`carrier refused the text: ${String(out.message || r.status).slice(0, 200)}`);
         const e = await record(me.handle, { kind: 'sms', dir: 'out', peer: to, text, sid: out.sid, ...(via ? { via } : {}) });
-        if (!e) return fail('could not store the text on this account');
-        return reply({ type: 'sms_sent', event: e });
+        // the carrier took it: saying it failed would make the person send it again; only the
+        // history row is missing (no device keys, or sealing failed)
+        return reply({ type: 'sms_sent', event: e || null });
       }
       case 'phone_voicemail': {
         const seq = Number(msg.seq);
@@ -492,6 +527,15 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         return reply({ type: 'phone_voicemail', seq, box });
       }
       // ----- burner numbers -----
+      case 'burner_checkout': {
+        // a Stripe (test mode) link for one bundle; the webhook adds the bundle once it is paid
+        if (!burnerCfg.enabled) return fail('burner numbers are not available');
+        const size = Number(msg.size); const period = String(msg.period || '');
+        if (!BUNDLES.includes(size) || !['month', 'year'].includes(period)) return fail('bundles are 1, 2 or 5 numbers, per month or year');
+        const c = bundleCheckout?.bundleCheckoutFor(me.handle, size, period);
+        if (!c) return fail('this bundle cannot be bought in the app yet');
+        return reply({ type: 'burner_checkout', ...c });
+      }
       case 'burner_create': {
         if (!burnerCfg.enabled) return fail('burner numbers are not available');
         if (store.burnerLines(me.handle).length >= store.burnerSlots(me.handle)) return fail('no free burner slots: add a bundle first');
@@ -526,6 +570,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         if (!account) return fail('no device list');
         const why = await checkBurnCode(account, msg, { handle: me.handle, lastAt: store.burnCode(me.handle)?.at || 0 });
         if (why) return fail(why);
+        // another code may have been saved while the signature was checked: never step back to an older one
+        if ((store.burnCode(me.handle)?.at || 0) >= msg.at) return fail('a newer code is already saved');
         store.setBurnCode(me.handle, msg.hash, msg.at);
         pushStatus(me.handle);
         return reply({ ...status(me.handle), type: 'burner_code_saved' });
@@ -574,7 +620,10 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
     return { id, handle, size, period, expiresAt: until };
   }
 
-  return { http, ws, expire, grant, status, pushStatus, poolState, checkPool, autobought: () => lastBuy, burnersEnabled: burnerCfg.enabled };
+  /** Drop rate-limit entries that have refilled (the relay calls this every minute). */
+  const sweep = () => { for (const b of Object.values(buckets)) b.sweep(); };
+
+  return { http, ws, expire, sweep, grant, status, pushStatus, poolState, checkPool, autobought: () => lastBuy, burnersEnabled: burnerCfg.enabled };
 }
 
 /**
@@ -602,7 +651,16 @@ export async function migratePlainPhone(store) {
       n++;
       continue;
     }
-    const box = await sealToDevices({ payload: parsed, handle: row.handle, seq: row.seq, devices });
+    let box;
+    try {
+      box = await sealToDevices({ payload: parsed, handle: row.handle, seq: row.seq, devices });
+    } catch (e) {
+      // one bad row must not stop the relay from starting, and the plaintext must not stay
+      console.error(`[phone] legacy row ${row.seq} could not be sealed; deleted: ${e.message}`);
+      store.deletePhoneEvent(row.handle, row.seq);
+      n++;
+      continue;
+    }
     store.finishPhoneEvent(row.handle, row.seq, box);
     if (!row.via && typeof parsed.via === 'string' && parsed.via) {
       store.db.prepare('UPDATE phone_log SET via = ? WHERE seq = ?').run(parsed.via, row.seq);

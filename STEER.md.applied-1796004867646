@@ -1,0 +1,3 @@
+﻿STOP re-reading core/src/bridge.ts. That file is complete. Do not ask what to do.
+
+Next tool must be write_file of the next increment in a DIFFERENT official source file (core/src/guard.ts, core/src/usage.ts, core/src/theme.ts, or app/src). Keep Cumulus://ID wiring. Emit one complete JSON object with top-level tool, path, and full content. Do not git push, merge, or deploy.

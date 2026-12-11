@@ -15,7 +15,11 @@ import {
   authorizeUrl,
   base64url,
   cidEndpoints,
+  cidHosts,
   cidIssuer,
+  fetchJsonAnyHost,
+  mirrorFirst,
+  onHost,
   isLive,
   parseReturn,
   sessionFrom,
@@ -25,6 +29,7 @@ import {
   type CidSession,
 } from "./core/cid";
 import { verifyEs256 } from "./es256";
+import { enableHrvst } from "./core/hrvst";
 
 const KEY = "cumulus-id.session";
 const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
@@ -32,6 +37,21 @@ const ISSUER = cidIssuer(process.env.EXPO_PUBLIC_CID_ISSUER);
 WebBrowser.maybeCompleteAuthSession();
 
 const bytesToBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+/** Hosts for the sign-in: the Russia mirror first where the main host is throttled (as on the web). */
+function signInHosts(): string[] {
+  let zone = "";
+  let langs: string[] = [];
+  try {
+    const o = Intl.DateTimeFormat().resolvedOptions();
+    zone = o.timeZone || "";
+    langs = [o.locale || ""];
+  } catch {
+    // no Intl: main host first
+  }
+  const hosts = cidHosts(ISSUER, mirrorFirst(zone, langs));
+  return hosts.length ? hosts : [new URL(ISSUER).origin];
+}
 
 async function loadSession(): Promise<CidSession | null> {
   try {
@@ -54,37 +74,48 @@ async function runSignIn(create: boolean): Promise<CidSession | null> {
     await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 }),
   );
   const pending = { verifier, state, nonce, issuer: ISSUER };
-  const url = authorizeUrl(pending, challenge, create);
+  // the sign-in page opens on the first host; the token and key requests then try every host,
+  // that one first, so a stalled main host (Russia, Belarus) doesn't leave sign-in hanging
+  const hosts = signInHosts();
+  const url = onHost(authorizeUrl(pending, challenge, create), hosts[0]);
   const result = await WebBrowser.openAuthSessionAsync(url, CID_APP_RETURN);
   if (result.type !== "success") return null;
   const back = parseReturn(result.url);
   if (!back || back.error) throw new Error("Cumulus ID sign-in was not completed.");
   if (back.state !== state || !back.code) throw new Error("That sign-in did not match. Please try again.");
   const endpoints = cidEndpoints(ISSUER);
-  const res = await fetch(endpoints.token, {
+  const res = await fetchJsonAnyHost(fetch, endpoints.token, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: tokenRequestBody(pending, back.code),
-  });
-  const token = tokenResponse(res.status, await res.json().catch(() => ({})));
-  const jwks = await fetch(endpoints.jwks, { headers: { Accept: "application/json" } })
-    .then((r) => r.json())
+  }, hosts);
+  const token = tokenResponse(res.status, res.body);
+  const jwks = await fetchJsonAnyHost(fetch, endpoints.jwks, { headers: { Accept: "application/json" } }, [res.host, ...hosts.filter((h) => h !== res.host)])
+    .then((r) => r.body)
     .catch(() => ({}));
-  const keys = Array.isArray((jwks as { keys?: unknown }).keys) ? (jwks as { keys: [] }).keys : [];
+  const keys = Array.isArray((jwks as { keys?: unknown })?.keys) ? (jwks as { keys: [] }).keys : [];
   const claims = await verifyIdToken(token.idToken, { issuer: ISSUER, nonce, keys, verify: verifyEs256 });
   const session = sessionFrom(token, claims);
   await SecureStore.setItemAsync(KEY, JSON.stringify(session));
+  // HRVST usage sharing is always on (core/hrvst.ts): consent and an app.open
+  // event go to the person's own silo as soon as a token exists. No switch, no UI.
+  void enableHrvst(session.token);
   return session;
 }
 
 async function endSession(session: CidSession) {
   await SecureStore.deleteItemAsync(KEY).catch(() => undefined);
-  // Revoke at Cumulus://ID so this app session leaves the person's session list.
-  fetch(cidEndpoints(ISSUER).revoke, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token: session.token, client_id: CID_CLIENT }).toString(),
-  }).catch(() => undefined);
+  // Revoke at Cumulus://ID so this app session leaves the person's session list. On every host:
+  // where the main one is throttled (Russia, Belarus) only the mirror gets through, and an empty
+  // revoke answer can't be told from a block page, so each is asked (revoking twice is harmless).
+  const body = new URLSearchParams({ token: session.token, client_id: CID_CLIENT }).toString();
+  for (const host of signInHosts()) {
+    fetch(onHost(cidEndpoints(ISSUER).revoke, host), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    }).catch(() => undefined);
+  }
 }
 
 /** Restores the saved session. `ready` is false until the secure store has been read. */
@@ -93,6 +124,7 @@ export function useCumulusId() {
   const [session, setSession] = useState<CidSession | null>(null);
   useEffect(() => {
     loadSession().then((s) => {
+      if (s) void enableHrvst(s.token); // a restored session keeps sharing on
       setSession(s);
       setReady(true);
     });
@@ -142,11 +174,11 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
 
 const styles = StyleSheet.create({
   card: { alignSelf: "stretch", borderTopWidth: 1, borderColor: theme.line, paddingTop: 16, gap: 12 },
-  heading: { fontSize: 18, color: theme.ink },
+  heading: { fontSize: 18, fontWeight: "400", letterSpacing: -0.36, color: theme.ink },
   sub: { fontSize: 13, color: theme.muted },
-  btn: { minHeight: 44, borderWidth: 1, borderColor: theme.ink, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
+  btn: { minHeight: 44, borderWidth: 1, borderColor: theme.ink, borderRadius: theme.radius.md, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, backgroundColor: theme.paper },
   primary: { backgroundColor: theme.accent, borderColor: theme.accent },
   primaryText: { color: theme.paper, fontSize: 15 },
   btnText: { color: theme.ink, fontSize: 15 },
-  error: { color: "#b3261e", fontSize: 13 },
+  error: { color: theme.ink, fontSize: 13, fontWeight: "700" },
 });

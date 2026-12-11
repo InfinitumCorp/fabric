@@ -262,3 +262,36 @@ test('sfu cluster: separate node processes, a room spilling onto a second node',
     await n2.close();
   }
 });
+
+test('sfu node control socket: replies, unknown and broken messages, a replaced or dropped relay', async () => {
+  const node = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: quiet });
+  // each control token opens one connection: a reconnecting relay signs a new one (a second later)
+  const url = (later = 0) => `ws://127.0.0.1:${node.port}/ctl?token=${nodeToken(SECRET, 'ctl', '', Date.now() + later)}`;
+  const open = (later = 0) => new Promise((resolve, reject) => { const ws = new WebSocket(url(later)); ws.on('open', () => resolve(ws)); ws.on('error', reject); });
+  const ask = (ws, m) => new Promise((resolve) => {
+    const on = (raw) => { const r = JSON.parse(raw); if (r.id === m.id) { ws.off('message', on); resolve(r.r); } };
+    ws.on('message', on);
+    ws.send(typeof m === 'string' ? m : JSON.stringify(m));
+  });
+  try {
+    const a = await open();
+    assert.equal(await ask(a, { id: 1, t: 'nonsense' }), 'unknown');
+    a.send('{not json'); // ignored, the socket stays up
+    const st = await ask(a, { id: 2, t: 'stats' });
+    assert.equal(typeof st, 'object');
+    // a member who joins through this relay connection
+    const join = await ask(a, { id: 3, t: 'ws', addr: '@ana_c.veil#dev1abcd', msg: { type: 'sfu_join', room: 'r'.repeat(16) } });
+    assert.deepEqual(join, { type: 'sfu_joined', room: 'r'.repeat(16) });
+    assert.equal(node.sfu.stats().members, 1);
+    // a second control connection replaces the first, which is closed with 4000
+    const closed = new Promise((resolve) => a.on('close', (code) => resolve(code)));
+    const b = await open(1000);
+    assert.equal(await closed, 4000);
+    assert.equal(await ask(b, { id: 4, t: 'nonsense' }), 'unknown', 'the new one is served');
+    // the relay going away ends the members it signalled for
+    b.close();
+    await until(() => node.sfu.stats().members === 0, 5000, 'members dropped with the relay');
+  } finally {
+    await node.close();
+  }
+});

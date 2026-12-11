@@ -2,7 +2,8 @@
 // pass through. LFS files use the SHA-256 Hugging Face publishes (X-Linked-ETag); the first of
 // those is downloaded and checked. Small files are downloaded and hashed here.
 //
-//   node tools/pin-models.mjs
+//   node tools/pin-models.mjs                  every model (re-pins at the source's current commit)
+//   node tools/pin-models.mjs <id> [<id>…]     only these, merged into the existing pins
 //
 // A file the source does not have is left out. The relay then answers 404 for it and does not
 // ask the source again.
@@ -40,19 +41,26 @@ async function sha256Of(url) {
   return { sha256: h.digest('hex'), size: n };
 }
 
-const models = {};
+const only = process.argv.slice(2);
+for (const id of only) if (!MODEL_IDS.includes(id)) throw new Error(`${id} is not in shared/models.js`);
+const models = only.length ? JSON.parse(fs.readFileSync(out, 'utf8')).models : {};
 let checkedLfs = false;
-for (const id of MODEL_IDS) {
+for (const id of only.length ? only : MODEL_IDS) {
   const files = {};
   let revision = null;
   for (const file of modelFiles(id)) {
-    const url = `https://huggingface.co/${id}/resolve/main/${file}`;
-    const res = await head(url);
+    // every file at the one commit that is pinned: main can move while this runs
+    const at = (ref) => `https://huggingface.co/${id}/resolve/${ref}/${file}`;
+    const res = await head(at(revision || 'main'));
     if (res.status === 404 || res.status === 401) continue;
     if (res.status !== 200 && res.status !== 302 && res.status !== 307) {
       throw new Error(`${id}/${file}: HTTP ${res.status}`);
     }
-    revision = revision || (header(res, 'x-repo-commit') || '').trim();
+    if (!revision) {
+      revision = (header(res, 'x-repo-commit') || '').trim();
+      if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error(`${id}: no commit (${revision})`);
+    }
+    const url = at(revision);
     const etag = (header(res, 'x-linked-etag') || '').replaceAll('"', '');
     const linked = Number(header(res, 'x-linked-size'));
     if (/^[0-9a-f]{64}$/.test(etag) && Number.isSafeInteger(linked) && linked > 0) {

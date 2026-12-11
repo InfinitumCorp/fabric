@@ -1,0 +1,3 @@
+﻿STOP re-reading core/src/bridge.ts or listing the worktree root when you meant to read a file. read_file now honors params.path. Emit {"tool":"write_file","path":"...","content":"..."} with a top-level path.
+
+Next tool must be write_file of the next increment in a DIFFERENT official source file under core/src, app/, server/, or shared/. Do not git push, merge, or deploy.

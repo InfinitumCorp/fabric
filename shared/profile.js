@@ -34,6 +34,15 @@ export function isNewer(cur, inc) {
   return Boolean(inc) && inc.v > (Number(cur?.v) || 0);
 }
 
+/**
+ * The version for my next change: now, or one past the current version when that is ahead of now
+ * (set while the clock ran ahead, then corrected), or every other device would keep the old one.
+ */
+export function nextVersion(cur, now = Date.now()) {
+  const v = Number(cur?.v);
+  return Number.isSafeInteger(v) && v >= now ? v + 1 : now;
+}
+
 /** Does the chat `key` still need my current photo (or its removal)? */
 export function needsProfile(mine, sentTo, key) {
   return Boolean(mine?.v) && (sentTo?.[key] ?? 0) !== mine.v;

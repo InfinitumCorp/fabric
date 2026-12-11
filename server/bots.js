@@ -33,6 +33,7 @@ const apiMarkup = (rm) => { try { return markupFromApi(rm); } catch (e) { throw 
 import { newBotState, createBotDevice } from './bot-device.js';
 import { createForge } from './bot-forge.js';
 import { readBody, parseJson } from './body.js';
+import { fileVault } from './atrest.js';
 
 /** obj[key] only when it is the object's own entry: a chat id like 'constructor' is not a group. */
 const own = (obj, key) => (obj && Object.hasOwn(obj, key) ? obj[key] : undefined);
@@ -77,15 +78,17 @@ export const isPrivateAddress = (ip) => !isPublicAddress(ip);
 export async function createBots({ stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
   const hubSecret = rid(24); // lets the hub's own bot sockets past per-IP limits on loopback
   const files = stateDir ? { index: path.join(stateDir, 'index.json'), dev: (h) => path.join(stateDir, `${h.slice(1)}.json`) } : null;
-  const writeJson = (file, obj) => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(obj), { mode: 0o600 });
-    fs.renameSync(tmp, file); // never half a file: that would lose every session
+  // Bot state files hold token hashes and ratchet state — secret like data/fabric.db. Through
+  // the at-rest vault they become INF5 envelopes when INF512_MASTER_KEY is set (legacy plain
+  // JSON migrates on first load); without it everything passes through unchanged.
+  const vaults = new Map(); // file -> vault
+  const vaultFor = (file) => {
+    let v = vaults.get(file);
+    if (!v) { v = fileVault(file, { purpose: 'bot-state' }); vaults.set(file, v); }
+    return v;
   };
-  const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null);
-
-  // index: { v, bots: { [handle]: meta }, retired: [handles] }
+  const writeJson = (file, obj) => vaultFor(file).save(obj);
+  const readJson = (file) => vaultFor(file).load();
   const index = (files && readJson(files.index)) || { v: 1, bots: {}, retired: [] };
   const saveIndex = () => { if (files) writeJson(files.index, index); };
   const devStates = new Map(); // handle -> device state

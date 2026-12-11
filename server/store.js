@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { sealText, openText } from './atrest.js';
 
 const SCHEMA_VERSION = 1;
 const GENESIS = '0'.repeat(64);
@@ -161,9 +162,24 @@ export function openStore(file = null, { importJson = null } = {}) {
       db.prepare('DELETE FROM cid_links WHERE handle = ?').run(String(handle));
       db.prepare('DELETE FROM cloud_backups WHERE handle = ?').run(String(handle));
     },
-    putBackup: (handle, blob, at = Date.now()) => db.prepare('INSERT INTO cloud_backups (handle, blob, updated_at) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at').run(String(handle), blob, at),
+    // cloud_backups.blob: the client's own encrypted backup JSON, relay-wrapped. Sealed again at
+    // rest under INF512_MASTER_KEY (info bound to the handle); legacy plaintext rows migrate when
+    // they are next read.
+    putBackup: (handle, blob, at = Date.now()) => {
+      const sealed = sealText('cid-backup', String(handle), String(blob));
+      return db.prepare('INSERT INTO cloud_backups (handle, blob, updated_at) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET blob = excluded.blob, updated_at = excluded.updated_at')
+        .run(String(handle), sealed ?? String(blob), at);
+    },
     backupInfo: (handle) => db.prepare('SELECT length(blob) AS size, updated_at AS updatedAt FROM cloud_backups WHERE handle = ?').get(String(handle)) || null,
-    getBackup: (handle) => db.prepare('SELECT blob FROM cloud_backups WHERE handle = ?').get(String(handle))?.blob || null,
+    getBackup: (handle) => {
+      const stored = db.prepare('SELECT blob FROM cloud_backups WHERE handle = ?').get(String(handle))?.blob || null;
+      if (!stored) return null;
+      try {
+        return openText('cid-backup', String(handle), stored) ?? stored; // legacy rows: plain JSON
+      } catch (e) {
+        throw Object.assign(new Error(`stored backup for ${handle} failed authentication (${e.message})`), { status: 503 });
+      }
+    },
     getDeliveryKey: (handle) => db.prepare('SELECT key FROM delivery_keys WHERE handle = ?').get(String(handle))?.key || null,
     setDeliveryKey: (handle, key) => db.prepare('INSERT INTO delivery_keys (handle, key) VALUES (?, ?) ON CONFLICT (handle) DO UPDATE SET key = excluded.key').run(String(handle), key),
 
@@ -416,7 +432,11 @@ export function openStore(file = null, { importJson = null } = {}) {
       return Number(r.lastInsertRowid);
     },
     finishPhoneEvent(handle, seq, box) {
-      const n = db.prepare('UPDATE phone_log SET event = ? WHERE handle = ? AND seq = ?').run(JSON.stringify(box), String(handle), Number(seq)).changes;
+      // Sealed at rest under INF512_MASTER_KEY (info bound to handle|seq); plain JSON otherwise.
+      // Rows written before encryption was switched on migrate when they are next read.
+      const json = JSON.stringify(box);
+      const sealed = sealText('phone-event', `${handle}/${seq}`, json);
+      const n = db.prepare('UPDATE phone_log SET event = ? WHERE handle = ? AND seq = ?').run(sealed ?? json, String(handle), Number(seq)).changes;
       if (!n) throw new Error('phone event missing');
     },
     deletePhoneEvent(handle, seq) {
@@ -424,21 +444,34 @@ export function openStore(file = null, { importJson = null } = {}) {
       db.prepare('DELETE FROM phone_log WHERE handle = ? AND seq = ?').run(String(handle), Number(seq));
     },
     putPhoneAudio(handle, seq, box) {
+      const json = JSON.stringify(box);
+      const sealed = sealText('phone-audio', `${handle}/${seq}`, json);
       db.prepare('INSERT INTO phone_audio (seq, handle, box) VALUES (?, ?, ?) ON CONFLICT (seq) DO UPDATE SET box = excluded.box, handle = excluded.handle')
-        .run(Number(seq), String(handle), JSON.stringify(box));
+        .run(Number(seq), String(handle), sealed ?? json);
     },
     phoneAudio: (handle, seq) => {
       const r = db.prepare('SELECT box FROM phone_audio WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
-      return r ? JSON.parse(r.box) : null;
+      if (!r) return null;
+      try {
+        return JSON.parse(openText('phone-audio', `${handle}/${seq}`, r.box) ?? r.box);
+      } catch (e) {
+        throw Object.assign(new Error(`stored voicemail for ${handle}/${seq} failed authentication (${e.message})`), { status: 503 });
+      }
     },
     phoneView(row) {
-      const box = JSON.parse(row.event);
+      let raw;
+      try {
+        raw = openText('phone-event', `${row.handle}/${row.seq}`, row.event) ?? row.event;
+      } catch (e) {
+        throw Object.assign(new Error(`stored phone event ${row.handle}/${row.seq} failed authentication (${e.message})`), { status: 503 });
+      }
+      const box = JSON.parse(raw);
       return { seq: row.seq, at: row.at, ...(row.via ? { via: row.via } : {}), box };
     },
-    phoneLog: (handle, limit = 100) => db.prepare('SELECT seq, at, event, via FROM phone_log WHERE handle = ? ORDER BY seq DESC LIMIT ?')
+    phoneLog: (handle, limit = 100) => db.prepare('SELECT seq, handle, at, event, via FROM phone_log WHERE handle = ? ORDER BY seq DESC LIMIT ?')
       .all(String(handle), limit).map((r) => store.phoneView(r)).reverse(),
     phoneEvent: (handle, seq) => {
-      const r = db.prepare('SELECT seq, at, event, via FROM phone_log WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
+      const r = db.prepare('SELECT seq, handle, at, event, via FROM phone_log WHERE handle = ? AND seq = ?').get(String(handle), Number(seq));
       return r ? store.phoneView(r) : null;
     },
     callOwner: (callSid) => db.prepare('SELECT handle FROM phone_log WHERE call_sid = ? ORDER BY seq LIMIT 1').get(String(callSid)) || null,

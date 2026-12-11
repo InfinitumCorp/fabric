@@ -39,6 +39,7 @@ import { Buckets } from './limits.js';
 import { BUNDLES } from '../shared/burner.js';
 import { burnCodeHash, checkBurnCode } from '../shared/burn-code.js';
 import { readBody, parseJson } from './body.js';
+import { openText } from './atrest.js';
 
 // Calls to Twilio's REST API give up after this long instead of hanging a request.
 const TWILIO_TIMEOUT_MS = 20_000;
@@ -640,8 +641,17 @@ export async function migratePlainPhone(store) {
   }
   let n = 0;
   for (const row of rows) {
+    // Rows sealed at rest (INF512_MASTER_KEY set) come out of the envelope here; legacy
+    // plaintext passes through unchanged. A row sealed under a key this relay no longer holds
+    // is left exactly as it is — migration never destroys history it cannot read.
+    let stored;
+    try {
+      stored = openText('phone-event', `${row.handle}/${row.seq}`, row.event) ?? row.event;
+    } catch {
+      continue;
+    }
     let parsed = null;
-    try { parsed = JSON.parse(row.event); } catch { parsed = null; }
+    try { parsed = JSON.parse(stored); } catch { parsed = null; }
     if (isPhoneBox(parsed)) continue;
     const devices = (store.getList(row.handle)?.payload?.devices || [])
       .filter((d) => DEVICE_ID_RE.test(String(d?.id || '')) && isPublicJwk(d.dh))

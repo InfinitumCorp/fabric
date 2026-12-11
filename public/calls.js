@@ -1090,7 +1090,9 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       cam.stop();
     } else {
       const cam = await getCam();
-      if (call !== c) return cam.stop();
+      // a second tap while the camera prompt was open got its own camera: keep one, stop the other
+      // (an overwritten track was never stopped and kept the camera on after hanging up)
+      if (call !== c || c.cam) return cam.stop();
       c.cam = cam;
       await pushVideo(c);
     }
@@ -1102,7 +1104,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     if (c.screen) return stopScreen(c);
     let s;
     try { s = await getScreen(); } catch { return note(c, 'screen sharing cancelled'); }
-    if (call !== c) return s.stop();
+    if (call !== c || c.screen) return s.stop(); // ended, or another tap already shares
     c.screen = s;
     s.track.onended = () => { if (call === c && c.screen === s) stopScreen(c); };
     await pushVideo(c);

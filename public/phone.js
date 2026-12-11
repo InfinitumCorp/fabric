@@ -195,12 +195,15 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     }
   }
 
+  // one text at a time: a second tap on Send while the first is on its way would send (and bill) it twice
+  let texting = false;
   async function sendText(raw, text) {
     if (!canPhone()) return note('This account has no phone number yet.');
     const to = toE164(raw, status.countries?.[0] || '+1');
     if (!to) return note('Enter a full phone number, like +1 555 123 4567.');
-    if (!text.trim()) return;
+    if (!text.trim() || texting) return;
     const via = lineOf(to);
+    texting = true;
     try {
       const r = await request({ type: 'sms_send', to, text, ...(via ? { via } : {}) });
       const opened = await reveal(r.event);
@@ -214,6 +217,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       renderLog();
     } catch (e) {
       note(`Text not sent: ${e.message}`);
+    } finally {
+      texting = false;
     }
   }
 
@@ -391,9 +396,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     }
   }
 
+  // one change at a time: overlapping ones could leave on screen a code other than the one the relay keeps
+  let settingCode = false;
   async function setCode(on) {
     const key = accountKey();
-    if (!key) return;
+    if (!key || settingCode) return;
+    settingCode = true;
     const code = on ? newBurnCode() : null;
     try {
       const signed = await signBurnCode(key, { handle: handle(), hash: on ? await burnCodeHash(code) : '' });
@@ -405,6 +413,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
         : 'The emergency burn code is off.';
     } catch (e) {
       $('burner-code-note').textContent = `Could not save the code: ${e.message}`;
+    } finally {
+      settingCode = false;
     }
   }
 

@@ -3110,6 +3110,16 @@ async function removeDevice(id) {
 }
 
 // ---------- backup & restore ----------
+// One backup at a time. Each run without a typed key makes a new recovery key: two at once (a double
+// click, or a file backup during Save to Cumulus) sealed two copies under two keys and showed only
+// the last key, which might not open the copy kept.
+let backupBusy = false;
+async function oneBackup(fn) {
+  if (backupBusy) throw new Error('A backup is already being made. Wait for it to finish.');
+  backupBusy = true;
+  try { return await fn(); } finally { backupBusy = false; }
+}
+
 /** An encrypted backup, under the recovery key typed in (if any) or a new one. */
 async function makeBackup() {
   const typed = $('backup-reuse').value.trim();
@@ -3133,7 +3143,7 @@ $('backup-form').onsubmit = async (e) => {
   const msg = $('backup-msg');
   msg.className = 'small'; msg.textContent = '';
   try {
-    const { file, reused } = await makeBackup();
+    const { file, reused } = await oneBackup(makeBackup);
     const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
     const a = el('a');
     a.href = URL.createObjectURL(blob);
@@ -3373,8 +3383,11 @@ $('backup-cloud').onclick = async () => {
   try {
     // read now: a status update during the upload redraws the switch
     const keep = $('backup-auto').checked && !$('backup-auto').disabled;
-    const { file, reused, recovery } = await makeBackup();
-    await uploadToCumulus(file);
+    const { reused, recovery } = await oneBackup(async () => {
+      const made = await makeBackup();
+      await uploadToCumulus(made.file);
+      return made;
+    });
     // "Keep it up to date": this device keeps the key, inside its encrypted vault, to seal the daily copy
     autoWanted = false;
     if (keep) db.cloudAuto = { key: recovery, at: Date.now() };

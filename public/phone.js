@@ -165,7 +165,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   function onIncoming(call) {
     const from = call.customParameters?.get?.('from') || call.parameters?.From || 'Unknown caller';
     const via = call.customParameters?.get?.('via') || null;
-    if (active || incoming || inCall()) { call.reject(); return; }
+    if (active || incoming || dialing || inCall()) { call.reject(); return; }
     incoming = call;
     callInfo = { who: from, dir: 'in', since: null, via };
     call.on('cancel', () => done());
@@ -173,13 +173,16 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     renderCall();
   }
 
+  // a second tap on Call while the first is still connecting must not place a second (billed) call
+  let dialing = false;
   async function dial(raw) {
     if (!canPhone()) return note('This account has no phone number yet.');
-    if (active || incoming) return;
+    if (active || incoming || dialing) return;
     if (inCall()) return note('Finish your FabriC++ call first.');
     const to = toE164(raw, status.countries?.[0] || '+1');
     if (!to) return note('Enter a full phone number, like +1 555 123 4567.');
     const via = lineOf(to);
+    dialing = true;
     try {
       const d = await ensureDevice();
       const call = await d.connect({ params: { To: to, ...(via ? { Via: via } : {}) } });
@@ -187,6 +190,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       if (callInfo) { callInfo.via = via; renderCall(); }
     } catch (e) {
       note(`Could not place the call: ${e.message || e}`);
+    } finally {
+      dialing = false;
     }
   }
 

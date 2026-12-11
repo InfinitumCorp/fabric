@@ -57,6 +57,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 32,
     fontWeight: "400",
+    letterSpacing: -1.44,
     color: theme.ink,
     fontFamily: theme.font,
   },

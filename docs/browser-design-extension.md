@@ -85,7 +85,7 @@ visibly marked "Not verified"; verified peers show "Verified". SAS is offered, n
 - Revenue: "Not connected", no earnings, per-user revenue authorization not implemented. No backup/recovery.
 
 ## 5. UI
-Same as mobile: white `#fff`, text `#111820`, blue `#2454dd`, `#d6dce1` dividers, Helvetica/Arial regular,
+Same as mobile: white `#fff`, text `#111820`, accent ink `#111820`, `#d6dce1` dividers, Helvetica/Arial regular,
 name "FabriC++", no logo. Reuse `core/` (conversation model, formatting, validation) where it has no RN deps.
 
 ## 6. Security headers / hosting

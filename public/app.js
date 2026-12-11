@@ -1302,7 +1302,8 @@ function photoOf(h) {
 function avatarColor(h) {
   let x = 0;
   for (const ch of h) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${x % 360} 22% 34%)`;
+  const greys = ["#111820", "#232c36", "#3a4450", "#52606b", "#5e6a74"];
+  return greys[x % greys.length];
 }
 function shortWhen(ts) {
   const d = new Date(ts), now = new Date();

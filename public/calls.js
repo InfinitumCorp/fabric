@@ -90,12 +90,12 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     const g = canvas.getContext('2d');
     let f = 0;
     const draw = () => {
-      g.fillStyle = screen ? '#0d1626' : `hsl(${(f * 3) % 360} 55% 32%)`;
+      g.fillStyle = screen ? '#111820' : `hsl(0 0% ${28 + (f % 5) * 4}%)`;
       g.fillRect(0, 0, canvas.width, canvas.height);
       if (screen) {
-        g.fillStyle = '#1f6feb';
+        g.fillStyle = '#d6dce1';
         g.fillRect(24, 64 + ((f * 4) % 220), 200, 18);
-        g.strokeStyle = '#3d4a5c';
+        g.strokeStyle = '#52606b';
         for (let y = 64; y < canvas.height; y += 30) g.strokeRect(260, y, 340, 20);
       }
       g.fillStyle = '#fff';

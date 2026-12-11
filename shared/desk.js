@@ -217,7 +217,7 @@ body{margin:0;background:#fff;color:#111820;font:15px/1.5 "Helvetica Neue",Helve
 header{padding:28px 24px;border-bottom:1px solid #d6dce1}h1{margin:0;font-weight:400;font-size:28px;letter-spacing:-.03em}
 .eyebrow{font:10px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.12em;text-transform:uppercase;color:#52606b}
 ol{list-style:none;margin:0;padding:16px 24px;max-width:760px}li{padding:10px 0;border-bottom:1px solid #d6dce1}
-li.me .who{color:#2454dd}.who{font-size:12px;color:#52606b}.sys{font:11px ui-monospace,Menlo,Consolas,monospace;color:#52606b;text-transform:uppercase}
+li.me .who{color:#111820;font-weight:700}.who{font-size:12px;color:#52606b}.sys{font:11px ui-monospace,Menlo,Consolas,monospace;color:#52606b;text-transform:uppercase}
 p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}blockquote{margin:4px 0;padding-left:8px;border-left:2px solid #111820;color:#52606b}
 img{max-width:320px;display:block;margin:4px 0}.note{font-size:12px;color:#52606b}
 </style></head><body><header><div class="eyebrow">FabriC++ chat export</div><h1>${esc(name)}</h1>

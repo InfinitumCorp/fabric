@@ -40,7 +40,7 @@ object Ads {
             params,
             {
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) {
-                    if (info.canRequestAds()) showBanner(activity, slot)
+                    if (info.canRequestAds() && !activity.isFinishing && !activity.isDestroyed) showBanner(activity, slot)
                 }
             },
             { /* leave the slot collapsed */ },
@@ -50,6 +50,9 @@ object Ads {
     private fun showBanner(activity: Activity, slot: FrameLayout) {
         MobileAds.initialize(activity) {
             activity.runOnUiThread {
+                // consent and SDK start are asynchronous: the activity may be gone by now, and a
+                // banner made on a destroyed activity would leak it
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val ad = AdView(activity)
                 ad.setAdSize(AdSize.BANNER)
                 ad.adUnitId = app.infinitumfabric.client.BuildConfig.ADMOB_BANNER_ID

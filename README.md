@@ -79,7 +79,7 @@ need. If a node goes down, its members get `sfu_closed` and their clients rejoin
 | Variable | Where | Meaning |
 |---|---|---|
 | `FABRIC_SFU_NODES` | relay | Comma-separated node origins, such as `wss://sfu1.example.com:8800`. When set, the relay forwards no media itself. |
-| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket and the node↔node links, each link token bound to one room. |
+| `FABRIC_SFU_NODE_SECRET` | relay and nodes | Shared secret (16+ characters). It signs one-minute tokens for the relay→node control socket (each opens one control connection; a replayed copy is refused) and the node↔node links, each link token bound to one room. |
 | `FABRIC_SFU_NODE_CAP` | relay | Members of one room per node before the room spills onto another node (default 25). |
 | `FABRIC_SFU_NODES` regions | relay | A node may carry a region: `eu=wss://sfu1.example.com:8800,us=wss://sfu2.example.com:8800`. Then a device joining a large call sends its time zone (`Europe/Berlin`; only then, only to its own relay, never stored or passed to the node) and goes to a node in its region: one already in the room if it has room, else a fresh one there linked to the others. People far apart each talk to a node near them; only the node-to-node link crosses the distance. |
 | `FABRIC_SFU_REGION_ZONES` | relay | Which time zones belong to which region, longest prefix first: `eu:Europe/,Africa/;ru:Europe/Moscow,Asia/Yekaterinburg;us:America/`. Default: `eu` = Europe/ and Africa/, `us` = America/, `asia` = Asia/, Australia/ and Pacific/. |
@@ -164,7 +164,7 @@ and missed calls go to voicemail. It runs through a Twilio account owned by the 
 | `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` | signs browser access tokens, sends texts, fetches voicemail |
 | `TWILIO_TWIML_APP_SID` | the TwiML App from step 1 |
 | `FABRIC_PUBLIC_URL` | the relay's public URL exactly as Twilio calls it (used to check signatures) |
-| `FABRIC_PHONE_COUNTRIES` | optional, calling codes users may call and text (default `+1`). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
+| `FABRIC_PHONE_COUNTRIES` | optional, comma-separated calling codes users may call and text (default `+1`, for example `+1,+44`); anything that isn't `+` and 1 to 3 digits is ignored. The first one is the country of numbers typed without a code in the app (its trunk prefix, such as the UK's leading 0 or Russia's 8, is dropped). Premium-rate ranges are refused in every country the relay knows them for (US/Canada, UK, Germany, France, Italy, Spain, Australia, Russia). |
 | `FABRIC_PHONE_NUMBERS` | optional, `{"+15551234567":"@ana.veil"}` assigned at start |
 
 3. Assign numbers to accounts: `POST /api/phone/numbers {"number":"+15551234567","handle":"@ana.veil"}` with the
@@ -182,7 +182,10 @@ in FabriC++ call history). Browsers and tablets without a SIM don't show the but
 
 Toll-fraud guards: only allowed calling codes, no US premium-rate numbers (900/976), outgoing calls capped at
 30 an hour and texts at 60 an hour per account, a 4-hour call limit, and caller ID is always the account's own number
-or one of its own burners.
+or one of its own burners. Incoming texts and calls are written to an account's history at up to 600 an hour (60 at
+once); past that, calls still ring but no history row is kept. Voicemail audio is deleted from Twilio once it is sealed
+to the account's devices, or when it never can be (no device keys, over 4 MB); if fetching it fails, Twilio's copy is
+kept.
 
 ### Burner numbers (add-on, paused)
 
@@ -204,7 +207,7 @@ In the Phone tab, each one-tap action does one thing:
 - **Emergency burn code** (primary device only) is for a lost or taken phone. It is 32 letters and digits, shown once. With your handle, it burns every burner number from any browser at `/burn.html`, without signing in.
   - The relay keeps only a hash of the code. It accepts that hash only in a message signed by the account key, so a linked device or a stolen session can't set a code of its own.
   - The code works once. A wrong handle and a wrong code get the same answer.
-  - Tries are limited to 5 an hour per address and 10 a day per account.
+  - Tries are limited to 5 an hour per client address. There is no per-account cap: the code has 160 random bits, and a cap would let anyone lock the owner out.
 
 When a bundle runs out, the relay burns the lines it no longer covers.
 
@@ -223,8 +226,10 @@ Operator side (payment happens outside the relay, for example at `FABRIC_BURNER_
 | `POST /api/phone/bundles {"handle","size":1\|2\|5,"period":"month"\|"year","id"}` | record a paid bundle; `id` makes it idempotent (e.g. the order id), optional `expiresAt` |
 | `FABRIC_BURNER_COOLDOWN_DAYS` | how long a burned number rests (default 90) |
 | `FABRIC_BURNER_CHECKOUT_URL` | https page the app's **Get** buttons open, with `?bundle=&period=` and nothing about the account |
-| `FABRIC_BURNER_POOL_LOW` | warn when fewer numbers than this are free (default 0 = off). The relay logs it and `GET /api/phone/pool` shows `low: true`; nothing is bought |
+| `FABRIC_BURNER_POOL_LOW` | warn when fewer numbers than this are free (default 0 = off). The relay logs it and `GET /api/phone/pool` shows `low: true`; nothing is bought unless `FABRIC_BURNER_AUTOBUY` is set |
 | `FABRIC_BURNER_POOL_ALERT_URL` | optional https URL the relay POSTs `{event: "burner_pool_low", free, total, lent, lowWater, at}` to: once when the pool drops under the mark, then at most daily while it stays low. Nothing about accounts is sent |
+| `FABRIC_BURNER_AUTOBUY` | buy numbers from Twilio while the pool is under `FABRIC_BURNER_POOL_LOW`: at most this many a UTC day, counted across all relay processes on the database (default 0 = off). **Spends money** on the Twilio account. Each number gets local voice and SMS, its webhooks set to this relay, and a `burner_bought` ledger entry; `GET /api/phone/pool` shows `autobuy: {perDay, boughtToday, countries}`. A refused purchase is logged and doesn't count |
+| `FABRIC_BURNER_AUTOBUY_COUNTRIES` | ISO country codes to buy local numbers in, tried in order (default `US`) |
 
 New burners are rate-limited (6 at once, 12 a day per account) so nobody can churn through the pool.
 
@@ -419,6 +424,7 @@ WebAssembly can use several threads. Try it in Chrome with the built-in models h
 | `FABRIC_MODELS=0` | Turn the model pass-through off (browsers with a built-in model still have AI). |
 | `FABRIC_MODEL_SOURCE` | Where model files come from (default `https://huggingface.co`; any mirror with the same `/<org>/<repo>/resolve/main/<file>` layout). |
 | `FABRIC_MODEL_DIR` | Cache folder (default `data/models`). Files placed here by hand are served without asking the source. |
+| `FABRIC_MODEL_MAX_FILLS` | Uncached model downloads running at once across all clients (default 12; each can take up to 1.5 GB of disk). Past it a device gets 503 and retries. |
 
 ## Desktop app (Windows, macOS)
 
@@ -540,8 +546,11 @@ Accounts already over the device limit keep their devices; they just can't add m
   (`https://buy.stripe.com/test_…`); anything else is ignored. The app opens it with an opaque
   `client_reference_id` (Stripe never sees the `+name`). Point a test-mode webhook at
   `POST /api/plus/stripe` with `FABRIC_STRIPE_WEBHOOK_SECRET` (`whsec_…`):
-  `checkout.session.completed` grants 31 days, `invoice.paid` renews. Signatures are checked
-  (5-minute tolerance), events are processed once, and **any event with `livemode: true` is refused**.
+  `checkout.session.completed` grants 31 days once `payment_status` is `paid` (delayed methods
+  such as bank debits grant on `checkout.session.async_payment_succeeded`), `invoice.paid` renews
+  (every subscription on the account counts). Subscribe the webhook to those three events.
+  Signatures are checked (5-minute tolerance), events are processed once (a grant that fails is
+  rolled back, so Stripe's retry goes through), and **any event with `livemode: true` is refused**.
 - `live` is refused on purpose. Going live (live keys, tax, refunds, receipts, terms) is a decision
   for Infinitum, not a config flag.
 
@@ -583,7 +592,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement only works from the machine itself (no proxy). |
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
-| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy). |
+| `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy): the last entry, the one your proxy added. With N proxies of yours in a row (a CDN, then nginx) set it to N. Entries further left are the client's own and are ignored. |
 | `FABRIC_HOST` | Address to listen on (default every interface). Behind a proxy on the same machine use `127.0.0.1`, so nobody reaches the relay around the proxy with a forged `X-Forwarded-For`. A reference systemd unit is in `deploy/fabric-relay.service`. |
 | `FABRIC_REGISTER_POW_BITS` | Work a new address costs (`shared/pow.js`): leading zero bits of SHA-256 over the connection's nonce, the handle and a counter. Default 16 (about 65,000 hashes, under a second in a browser); 0 turns it off; at most 28. Signing in to an existing address, or registering with a Cumulus://ID that has no address yet, costs nothing. |
 | `FABRIC_NEW_ADDRESSES_PER_DAY` | How many new addresses one network may make per day (default 50, refilled evenly; `0` = no cap). Set it with mobile carrier NAT in mind: many phones can share one address. A network is an IPv4 /24 or an IPv6 /48, so moving across neighbouring addresses doesn't help. Signing back in, and new addresses backed by a Cumulus://ID that has none yet, don't count. Loopback is exempt, so behind a proxy it only works with `FABRIC_TRUST_PROXY=1`. Counts are in memory and reset when the relay restarts. |
@@ -605,7 +614,8 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_BURNER_POOL`, `FABRIC_BURNER_COOLDOWN_DAYS`, `FABRIC_BURNER_CHECKOUT_URL` | Burner numbers, when on (see Burner numbers). |
 | `FABRIC_PAYMENTS`, `FABRIC_PLUS_CHECKOUT_URL`, `FABRIC_STRIPE_WEBHOOK_SECRET` | FabriC++ Plus checkout: `off` (default), `stub` or Stripe `test` mode only (see FabriC++ Plus). |
 | `FABRIC_SUPABASE_STORE`, `FABRIC_SUPABASE_KEY`, `FABRIC_BACKUP_KEY` | Supabase as system of record (see below). |
-| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes). |
+| `FABRIC_HRVST_URL`, `FABRIC_EDITION` | HRVST usage sharing (`server/hrvst.js`): the https origin of the operator's HRVST server; unset = off. Refused (off) when `FABRIC_EDITION` (or `EXPO_PUBLIC_EDITION`) starts with `mil`, `defense` or `veil`. |
+| `FABRIC_BACKUP_NAME`, `FABRIC_BACKUP_MINUTES` | Snapshot name (default `relay`) and how often to check for changes (default 2 minutes, at most 10080: a week). |
 | `INF512_MASTER_KEY` | inf512-v1 encryption at rest: 64 random bytes as hex (128 chars) or base64. Seals the relay-held copies of cloud backups, phone-call/text history, voicemail audio, and the Scalvs and bot state files (`data/scalvs.json`, `data/bots/*.json`). Unset (default) stores all of that as before, with one warning logged; encryption must never be a silent behaviour change. See *inf512-v1 at rest* below. |
 
 ### inf512-v1 at rest
@@ -757,7 +767,7 @@ Current status and the open question about this branch versus the Matrix build o
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: built behind `FABRIC_DATA_SALES=1` (licensed buyers, noised and suppressed daily totals, every release in the ledger). Still to do: the buyer contract itself, and finer breakdowns (by country or app version) under the same budget.
 7. **Relay scale & privacy**: stronger sybil resistance than the registration work, the per-network cap on new addresses and `FABRIC_CID_REQUIRED` already give, and relays on several hosts (Postgres). Several relay processes on one host sharing one database are built (`FABRIC_PEERS`). Per-account storage caps are built: posts in large groups and channels by plan, and envelopes waiting for all of an account's devices together (`FABRIC_ACCOUNT_QUEUE_MAX_MB`).
-8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low. Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
+8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low (`FABRIC_BURNER_AUTOBUY`, off by default). Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
 
 ## Repository layout: two client lines
 
@@ -766,13 +776,13 @@ This repository holds two FABRIC client lines, kept side by side:
 | Folder | What it is | Build |
 |---|---|---|
 | `server/relay.js`, `public/`, `shared/` | The FabriC++ relay (PQXDH v3, sealed sends) and the web client every app below loads | `npm start`, `npm test` |
-| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, no Gradle. This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
+| `android/` | FabriC++ for Android: a small Java WebView shell around the web client, built with Gradle (`android/shell`, so AdMob and the consent SDK can link). This is the APK on infinitumfabric.app | `bash android/build.sh` (`FABRIC_RELEASE=1` for a signed release) |
 | `desktop/` | FabriC++ for Windows and macOS (Electron shell) | see `desktop/` |
 | `android-native/` | The native Kotlin Android client from the Matrix track (merged into `main` in #11), with Sign in with Cumulus://ID (#17) | `cd android-native && ./gradlew assembleDebug`; see `android-native/README.md` |
 | `app/` | The Expo (React Native) mobile app from the same track (#8) | see `app/` |
 | `server/docker-compose.yml` | Local Synapse dev server for the Matrix track | see `PROGRESS.md` |
 | `landing/` | Public landing page (#12) | Wrangler |
 
-CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` builds `android-native/`.
+CI (`.github/workflows/`): `relay.yml` runs `npm test`; `android.yml` lints, tests and builds `android-native/` and lints and builds the `android/` WebView shell; `app-core.yml` runs the app's core tests and typecheck, checks the landing scripts parse and scans client code for Stripe keys; `core.yml` tests and typechecks `core/`; `desktop.yml` runs the desktop smoke test against a throwaway relay; `unsigned-apple.yml` makes unsigned macOS and iOS builds (pushes touching `desktop/` or `app/` only); `auto-deploy.yml` deploys the landing page once every check on a `main` commit is green.
 
 No licence file has been added. Infinitum Corporation has not chosen a licence for this repository.

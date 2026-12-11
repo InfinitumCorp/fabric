@@ -74,3 +74,28 @@ test('isReaction accepts emoji, refuses words and markup', () => {
   for (const e of ['👍', '❤️', '🙏🏽', '👨‍👩‍👧']) assert.ok(isReaction(e), e);
   for (const e of ['', 'ok', '1', '<b>', ' ', '👍👍👍👍👍👍👍👍👍']) assert.ok(!isReaction(e), JSON.stringify(e));
 });
+
+test('delete for everyone also drops what the message carried (photo data, location, contact, quote, transcript, link card)', () => {
+  const t = [{
+    id: 'msgEEEEEEEEEEEE5', from: A, text: 'look', ts: 1,
+    media: { type: 'image', mime: 'image/png', data: 'AAAA' }, loc: { lat: 1, lon: 2 }, card: { handle: B },
+    reply: { id: 'msgAAAAAAAAAAAA1', from: B, text: 'secret quote' }, transcript: 'spoken words',
+    preview: { title: 't', site: 'example.com' }, once: true, opened: 3, note: true, emoji: ':x:',
+  }];
+  const m = applyAction(t, A, actionPayload('delete', 'msgEEEEEEEEEEEE5'), 9);
+  assert.equal(m.deleted, 9);
+  for (const k of ['media', 'loc', 'card', 'reply', 'transcript', 'preview', 'once', 'opened', 'note', 'emoji']) assert.equal(k in m, false, k);
+  assert.deepEqual(Object.keys(m).sort(), ['deleted', 'from', 'id', 'text', 'ts']);
+});
+
+test('an edit keeps the link card only while the text still links to its site', () => {
+  const card = { title: 't', site: 'example.com' };
+  const t = [
+    { id: 'msgFFFFFFFFFFFF6', from: A, text: 'see https://example.com/a', ts: 1, preview: { ...card } },
+    { id: 'msgGGGGGGGGGGGG7', from: A, text: 'see https://example.com/a', ts: 1, preview: { ...card } },
+  ];
+  const kept = applyAction(t, A, actionPayload('edit', 'msgFFFFFFFFFFFF6', { text: 'better: https://EXAMPLE.com/b).' }), 5);
+  assert.deepEqual(kept.preview, card);
+  const gone = applyAction(t, A, actionPayload('edit', 'msgGGGGGGGGGGGG7', { text: 'never mind, see https://other.example/' }), 5);
+  assert.equal('preview' in gone, false);
+});

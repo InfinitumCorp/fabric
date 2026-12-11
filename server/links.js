@@ -21,6 +21,7 @@ export const E164_RE = /^\+[1-9]\d{6,14}$/;
 export const LINK_TTL_MS = 365 * 86_400_000;      // re-verify yearly: carriers recycle numbers
 export const MAX_LOOKUP = 50;                      // numbers per lookup request
 export const CODE_RE = /^\d{4,10}$/;
+const VERIFY_TIMEOUT_MS = 10_000;                   // one Twilio Verify request
 const MAX_WRONG = 5;                               // wrong codes before an attempt is void
 const PENDING_TTL_MS = 10 * 60_000;
 
@@ -28,7 +29,7 @@ export const numberMac = (pepper, number) => createHmac('sha256', pepper).update
 
 export function linksFromEnv(env = process.env) {
   const pepper = env.FABRIC_NUMBER_PEPPER || '';
-  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+\d{1,3}$/.test(c));
+  const countries = (env.FABRIC_LINK_COUNTRIES || env.FABRIC_PHONE_COUNTRIES || '+1').split(',').map((s) => s.trim()).filter((c) => /^\+[1-9]\d{0,2}$/.test(c));
   if (env.FABRIC_NUMBER_VERIFY === 'dev') return { mode: 'dev', pepper: pepper || null, countries };
   const user = env.TWILIO_API_KEY_SID || env.TWILIO_ACCOUNT_SID;
   const pass = env.TWILIO_API_KEY_SECRET || env.TWILIO_AUTH_TOKEN;
@@ -41,11 +42,18 @@ export function linksFromEnv(env = process.env) {
 export function twilioVerifier({ serviceSid, user, pass, fetchImpl = globalThis.fetch }) {
   const auth = 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
   const post = async (path, form) => {
-    const r = await fetchImpl(`https://verify.twilio.com/v2/Services/${serviceSid}/${path}`, {
-      method: 'POST', headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(form).toString(),
-    });
-    const body = await r.json().catch(() => ({}));
+    let r;
+    let body;
+    try {
+      // a hung connection must not hold the request (and the code the account just spent) forever
+      r = await fetchImpl(`https://verify.twilio.com/v2/Services/${serviceSid}/${path}`, {
+        method: 'POST', headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(VERIFY_TIMEOUT_MS),
+      });
+      body = await r.json().catch(() => ({}));
+    } catch {
+      return { ok: false, status: 504, body: {} };
+    }
     return { ok: r.ok, status: r.status, body };
   };
   return {
@@ -143,8 +151,11 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         const code = String(msg.code || '').trim();
         if (!p || p.expires < now()) { pending.delete(me.handle); return fail('the code expired; send a new one'); }
         if (!CODE_RE.test(code)) return fail('enter the code from the text');
+        // one check at a time, or a burst of guesses would all pass the wrong-code count before it moves
+        if (p.checking) return fail('still checking the last code');
         let ok = false;
-        try { ok = await verifier.check(p.number, code); } catch (e) { return fail(e.message); }
+        p.checking = true;
+        try { ok = await verifier.check(p.number, code); } catch (e) { return fail(e.message); } finally { p.checking = false; }
         if (!ok) {
           if (++p.wrong >= MAX_WRONG) { pending.delete(me.handle); return fail('too many wrong codes; send a new one'); }
           return fail(`wrong code (${MAX_WRONG - p.wrong} tries left)`);
@@ -212,5 +223,12 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
     }
   }
 
-  return { ws, status, verifier };
+  /** Drop refilled limit buckets and expired code attempts (the relay calls this every minute). */
+  function sweep() {
+    for (const b of Object.values(limits)) b.sweep();
+    const t = now();
+    for (const [h, p] of pending) if (p.expires < t) pending.delete(h);
+  }
+
+  return { ws, status, verifier, sweep };
 }

@@ -147,3 +147,15 @@ test('Gemma <thought> blocks are stripped, whole and streamed', async () => {
   const g = createGoogleAi({ env: { GEMINI_API_KEY: 'k' }, fetchImpl: async (u) => (u.includes('/models?') ? res(200, LIST) : ok('<thought>plan</thought>Final')) });
   assert.equal((await g.chat([])).text, 'Final');
 });
+
+test('a 200 whose body is not JSON moves on to the next model instead of throwing', async () => {
+  const fetchImpl = async (url, init) => {
+    if (url.includes('/models?')) return res(200, LIST);
+    const m = JSON.parse(init.body).model;
+    if (m === 'gemini-2.5-flash') return { ...res(200, ''), json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } };
+    return ok(`hi from ${m}`);
+  };
+  const g = createGoogleAi({ env: { GEMINI_API_KEY: 'k' }, fetchImpl, now: () => 0 });
+  const out = await g.chat([{ role: 'user', content: 'x' }], { tier: 'smart' });
+  assert.equal(out.model, 'gemini-3-pro-preview');
+});

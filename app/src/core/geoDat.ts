@@ -39,6 +39,15 @@ export function parseIp(input: string): Uint8Array | null {
   return parseIpv6(value);
 }
 
+/** A looked-up address: IPv4-mapped IPv6 (::ffff:a.b.c.d, as dual-stack sockets report IPv4 peers) becomes plain IPv4. */
+function lookupIp(input: string): Uint8Array | null {
+  const bytes = parseIp(input);
+  if (bytes?.length === 16 && bytes.subarray(0, 10).every((b) => b === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return bytes.slice(12);
+  }
+  return bytes;
+}
+
 function parseIpv4(value: string): Uint8Array | null {
   const parts = value.split(".");
   if (parts.length !== 4) return null;
@@ -57,6 +66,8 @@ function parseIpv4(value: string): Uint8Array | null {
 function parseIpv6(value: string): Uint8Array | null {
   const halves = value.split("::");
   if (halves.length > 2) return null;
+  // an embedded IPv4 part comes last: "1.2.3.4::1" is not an address
+  if (halves.length === 2 && halves[0].includes(".")) return null;
   const head = parseIpv6Side(halves[0]);
   if (!head) return null;
   if (halves.length === 1) {
@@ -133,8 +144,18 @@ function readVarint(buf: Uint8Array, offset: number, end: number): { value: numb
   throw new Error("truncated geo list");
 }
 
+// An unknown varint field may be a full 64-bit value (up to 10 bytes, e.g. a
+// negative int64); it is skipped without decoding so it does not reject the list.
+function skipVarint(buf: Uint8Array, offset: number, end: number): number {
+  let pos = offset;
+  while (pos < end && pos - offset < 10) {
+    if ((buf[pos++] & 0x80) === 0) return pos;
+  }
+  throw new Error("truncated geo list");
+}
+
 function skipValue(buf: Uint8Array, offset: number, end: number, wire: number): number {
-  if (wire === 0) return readVarint(buf, offset, end).next;
+  if (wire === 0) return skipVarint(buf, offset, end);
   if (wire === 1) {
     if (offset + 8 > end) throw new Error("truncated geo list");
     return offset + 8;
@@ -350,7 +371,7 @@ export function loadGeoLists(geoip: Uint8Array, geosite: Uint8Array): GeoLists {
 
   return {
     countryOf(ip: string): string | null {
-      const bytes = parseIp(ip);
+      const bytes = lookupIp(ip);
       if (!bytes) return null;
       // the longest prefix wins; on a tie, the entry listed first
       let best: { code: string; prefix: number } | null = null;
@@ -362,7 +383,7 @@ export function loadGeoLists(geoip: Uint8Array, geosite: Uint8Array): GeoLists {
       return best ? best.code : null;
     },
     matches(ip: string): string[] {
-      const bytes = parseIp(ip);
+      const bytes = lookupIp(ip);
       if (!bytes) return [];
       const codes: string[] = [];
       for (const entry of ipEntries) {

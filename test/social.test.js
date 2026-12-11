@@ -49,3 +49,25 @@ test('presence: stored only for "everyone", removed when the choice narrows', ()
   // an unknown choice falls back to contacts, the private default
   assert.equal(social.setPresence('@bo.veil', { visibility: 'garbage' }).visibility, 'contacts');
 });
+
+test('reports: one row per reporter, target and category a day, and at most 50 a day', () => {
+  const { store, social, tick } = setup();
+  const a = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  const b = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  assert.equal(b.id, a.id, 'same report again is the same row');
+  for (let i = 0; i < 49; i++) social.report('@me_1.veil', { handle: `@target_${i}.veil`, category: 'abuse' });
+  assert.throws(() => social.report('@me_1.veil', { handle: '@one_more.veil', category: 'abuse' }), (e) => e.status === 429);
+  assert.ok(social.report('@me_2.veil', { handle: '@one_more.veil', category: 'abuse' }).id, 'others are not affected');
+  tick(24 * 3600_000 + 1);
+  assert.ok(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'abuse' }).id, 'the next day works again');
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter = '@me_1.veil'").get().n, 51);
+});
+
+test('reports: the daily cap counts the last 24 hours up to now, not reports stamped ahead of a clock set back', () => {
+  const { social, tick } = setup();
+  tick(30 * 86_400_000); // the clock runs 30 days ahead...
+  for (let i = 0; i < 50; i++) social.report('@me_1.veil', { handle: `@target_${i}.veil`, category: 'spam' });
+  assert.throws(() => social.report('@me_1.veil', { handle: '@one_more.veil', category: 'spam' }), (e) => e.status === 429);
+  tick(-29 * 86_400_000); // ...and is set back
+  assert.match(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'spam' }).id, /^[A-Za-z0-9_-]{16}$/);
+});

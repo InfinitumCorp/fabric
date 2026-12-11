@@ -20,6 +20,7 @@ const { ristretto255_oprf } = await import(inBrowser ? '/vendor/noble/curves/ed2
 const { oprf } = ristretto255_oprf;
 
 export const E164 = /^\+[1-9]\d{6,14}$/;
+const HANDLE = /^@[a-z0-9_]{2,24}\.veil$/;
 export const PREFIX_HEX = 4;         // bucket = first 16 bits of the tag
 export const PREFIX_RE = /^[0-9a-f]{4}$/;
 export const TAG_RE = /^[0-9a-f]{32}$/;
@@ -100,16 +101,20 @@ export async function privateLookup(request, numbers) {
   const outs = finishBlinded(items, r1.evaluated);
   const r2 = await request({ type: 'number_bucket', prefixes: [...new Set(outs.map((o) => prefixOf(o.tag)))] });
   for (const o of outs) {
-    for (const [tag, sealed] of r2.buckets?.[prefixOf(o.tag)] || []) {
+    const bucket = r2.buckets && Object.hasOwn(r2.buckets, prefixOf(o.tag)) ? r2.buckets[prefixOf(o.tag)] : null;
+    for (const entry of Array.isArray(bucket) ? bucket : []) {
+      if (!Array.isArray(entry)) continue; // a malformed entry from the relay is skipped, not thrown on
+      const [tag, sealed] = entry;
       if (tag !== o.tag) continue;
       const handle = await openHandle(o.key, sealed);
-      if (handle) { results[o.number] = handle; break; }
+      if (handle && HANDLE.test(handle)) { results[o.number] = handle; break; }
     }
   }
   const missing = valid.filter((n) => !results[n]);
   if (r2.legacy && missing.length) {
     const r3 = await request({ type: 'number_lookup', numbers: missing });
-    for (const n of missing) results[n] = r3.results?.[n] || null;
+    // only a handle-shaped string counts: anything else from the relay is "not found"
+    for (const n of missing) { const h = r3.results?.[n]; results[n] = typeof h === 'string' && HANDLE.test(h) ? h : null; }
   }
   return { type: 'number_lookup', results };
 }

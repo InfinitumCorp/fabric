@@ -24,7 +24,7 @@ import { timingSafeEqual, createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64,
+  generateIdentity, ownershipProof, timingSafeEqualB64, isValidHandle, normalizeHandle, isPublicJwk, publicOnly, b64, keyId,
 } from '../shared/crypto.js';
 import { verifySignedPreKey, verifyPqPreKey } from '../shared/ratchet.js';
 import { verifyDeviceList, findDevice, deviceAddr, parseAddr, DEVICE_ID_RE } from '../shared/devices.js';
@@ -58,6 +58,7 @@ import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
+import { readBody, parseJson } from './body.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -164,7 +165,8 @@ export async function createRelay({
   operatorToken = process.env.FABRIC_OPERATOR_TOKEN || null,
   tls = tlsFromEnv(),
   origins = listEnv(process.env.FABRIC_ORIGINS),
-  trustProxy = process.env.FABRIC_TRUST_PROXY === '1',
+  // FABRIC_TRUST_PROXY=1: one proxy of yours in front (nginx); =2: two (a CDN, then nginx), …
+  trustProxy = /^[1-9]$/.test(process.env.FABRIC_TRUST_PROXY || '') ? Number(process.env.FABRIC_TRUST_PROXY) : false,
   // FABRIC_HOST=127.0.0.1 behind a proxy on the same machine: nobody reaches the relay around it
   // (so a forged X-Forwarded-For can't be sent straight to the port). Default: every interface.
   host = process.env.FABRIC_HOST || undefined,
@@ -274,9 +276,15 @@ export async function createRelay({
   const sfuSvc = sfuNodes ? createSfuCluster({ ...sfuNodes, log, send: toMember })
     : sfu ? createSfu({ pcConfig: sfu, log, send: toMember }) : null;
   const modelProxy = models ? createModelProxy({ ...models, log, ...(modelFetch ? { fetchImpl: modelFetch } : {}) }) : null;
+  // Each proxy appends the address it got the request from, so only the last `hops` entries were
+  // written by proxies we trust; anything to their left came from the client and may be forged
+  // (nginx's $proxy_add_x_forwarded_for keeps what the client sent).
+  const proxyHops = trustProxy === true ? 1 : Number(trustProxy) || 0;
   const clientIp = (req) => {
-    const fwd = trustProxy && req.headers['x-forwarded-for'];
-    return (fwd ? String(fwd).split(',')[0].trim() : req.socket.remoteAddress) || 'unknown';
+    const fwd = proxyHops && req.headers['x-forwarded-for'];
+    if (!fwd) return req.socket.remoteAddress || 'unknown';
+    const list = String(fwd).split(',').map((a) => a.trim()).filter(Boolean);
+    return list[Math.max(0, list.length - proxyHops)] || req.socket.remoteAddress || 'unknown';
   };
 
   // ---------- economy ----------
@@ -323,6 +331,8 @@ export async function createRelay({
     for (const h of Object.keys(result.allocations)) notifyAccount(h, accountFor(h));
     return entry;
   }
+
+  let ledgerCheck = null; // { hash, at, valid }: the last full ledger check (GET /api/ledger)
 
   // ---------- device lists ----------
   /** Store a verified list; drop queues, prekeys and connections of devices no longer on it. */
@@ -424,17 +434,17 @@ export async function createRelay({
     return LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
   }
 
+  // byte-exact (signatures such as Stripe's are over the raw body); `max` counts bytes
   async function readRaw(req, max = 10_000) {
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > max) throw Object.assign(new Error('body too large'), { status: 413 });
-    }
-    return body;
+    return readBody(req, max);
   }
   async function readJson(req, max = 10_000) {
     const body = await readRaw(req, max);
-    try { return JSON.parse(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    let v;
+    try { v = parseJson(body || '{}'); } catch { throw Object.assign(new Error('bad json'), { status: 400 }); }
+    // every JSON route takes an object; null or a list would only fail later, as a 500
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw Object.assign(new Error('expected a JSON object'), { status: 400 });
+    return v;
   }
 
   async function handleHttp(req, res) {
@@ -522,7 +532,9 @@ export async function createRelay({
       // ----- public channels: readable by anyone, which is why they are not end-to-end encrypted -----
       const chan = /^\/api\/channels\/([^/]{1,40})$/.exec(url.pathname);
       if (chan) {
-        const p = spaces.publicPreview(decodeURIComponent(chan[1]));
+        let name;
+        try { name = decodeURIComponent(chan[1]); } catch { return json(400, { error: 'bad address' }); }
+        const p = spaces.publicPreview(name);
         return p ? json(200, p) : json(404, { error: 'no public channel at that address' });
       }
       if (url.pathname === '/api/cid/backup') {
@@ -557,7 +569,13 @@ export async function createRelay({
       }
       if (url.pathname === '/api/ledger') {
         const head = store.ledgerHead();
-        const out = { valid: store.verifyLedger(), length: head.seq + 1, head: head.hash };
+        // a full check reads and hashes every row: once per head, and again at most once a minute
+        // (a check stamped ahead of the clock, after the clock was set back, is redone, not kept)
+        const checkAge = ledgerCheck ? Date.now() - ledgerCheck.at : -1;
+        if (!ledgerCheck || ledgerCheck.hash !== head.hash || checkAge < 0 || checkAge > 60_000) {
+          ledgerCheck = { hash: head.hash, at: Date.now(), valid: store.verifyLedger() };
+        }
+        const out = { valid: ledgerCheck.valid, length: head.seq + 1, head: head.hash };
         if (isOperator(req)) out.entries = store.ledgerRecent(50); // entries name users: operator only
         return json(200, out);
       }
@@ -574,7 +592,7 @@ export async function createRelay({
         if (!phoneSvc) return json(404, { error: 'phone not configured' });
         if (req.method === 'POST') {
           const { number, handle } = await readJson(req);
-          if (!E164_RE.test(String(number))) return json(400, { error: 'number must be E.164, like +15551234567' });
+          if (typeof number !== 'string' || !E164_RE.test(number)) return json(400, { error: 'number must be E.164, like +15551234567' });
           if (handle !== null && !(isValidHandle(handle) && store.getList(handle))) return json(400, { error: 'unknown handle' });
           if (store.ownerOfNumber(number)?.burner) return json(409, { error: 'that number is lent out as a burner' });
           store.removeFromPool(number);
@@ -590,7 +608,7 @@ export async function createRelay({
         if (req.method === 'POST') {
           const { add = [], remove = [] } = await readJson(req);
           if (!Array.isArray(add) || !Array.isArray(remove) || add.length + remove.length > 500) return json(400, { error: 'add and remove are lists of numbers' });
-          const bad = [...add, ...remove].find((n) => !E164_RE.test(String(n)));
+          const bad = [...add, ...remove].find((n) => typeof n !== 'string' || !E164_RE.test(n));
           if (bad !== undefined) return json(400, { error: `not E.164: ${String(bad).slice(0, 20)}` });
           const skipped = add.filter((n) => !store.addToPool(n));
           for (const n of remove) store.removeFromPool(n); // a number already lent stays with its owner until burned
@@ -629,7 +647,7 @@ export async function createRelay({
           return json(e.status || 500, { error: e.message });
         }
       }
-      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url)) return;
+      if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url, { ip: clientIp(req) })) return;
       return json(404, { error: 'not found' });
     }
 
@@ -640,21 +658,21 @@ export async function createRelay({
       const lib = path.join(ROOT, 'node_modules', ...VENDOR_AI[url.pathname]);
       if (!fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME[path.extname(lib)], 'cache-control': 'max-age=86400' });
-      return fs.createReadStream(lib).pipe(res);
+      return fs.createReadStream(lib).on('error', () => res.destroy()).pipe(res);
     }
     if (url.pathname === '/vendor/twilio.min.js') {
       // the Twilio Voice SDK from node_modules, so pages never load third-party script
       const sdk = path.join(ROOT, 'node_modules', '@twilio', 'voice-sdk', 'dist', 'twilio.min.js');
       if (!phoneSvc || !fs.existsSync(sdk)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(sdk).pipe(res);
+      return fs.createReadStream(sdk).on('error', () => res.destroy()).pipe(res);
     }
     if (url.pathname === '/vendor/jsqr.js') {
       // QR reader for device linking (where the browser has no BarcodeDetector), from node_modules
       const lib = path.join(ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js');
       if (!fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
       res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(lib).pipe(res);
+      return fs.createReadStream(lib).on('error', () => res.destroy()).pipe(res);
     }
     const noble = /^\/vendor\/noble\/(post-quantum|hashes|curves)\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.js)$/i.exec(url.pathname);
     if (noble) {
@@ -675,7 +693,7 @@ export async function createRelay({
       res.writeHead(404); return res.end('not found');
     }
     res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }
 
   const onRequest = (req, res) => {
@@ -716,7 +734,10 @@ export async function createRelay({
       for (const [id, m] of mailboxes) if (m.expires < now) mailboxes.delete(id);
       store.sweepTickets(now);
       cidSvc?.sweep();
+      botHub?.sweep?.();
+      linksSvc?.sweep();
       for (const b of Object.values(limits)) b.sweep();
+      phoneSvc?.sweep();
       newAddressNet?.sweep();
     }, 60_000),
     setInterval(() => {
@@ -742,6 +763,9 @@ export async function createRelay({
     socketsPerIp.set(ip, (socketsPerIp.get(ip) || 0) + 1);
     ws.alive = true;
     ws.on('pong', () => { ws.alive = true; });
+    // a malformed frame (bad UTF-8, reserved opcode, over maxPayload) emits 'error' and then closes
+    // the socket; without a listener that error would end the whole relay process
+    ws.on('error', () => {});
     const connKey = randomId();
     const nonce = b64(globalThis.crypto.getRandomValues(new Uint8Array(24)));
     let me = null; // { handle, deviceId, addr }
@@ -798,7 +822,7 @@ export async function createRelay({
         if (msg.type === 'cid_begin') {
           const purpose = msg.purpose;
           if (!['link', 'restore', 'register'].includes(purpose)) return fail('bad purpose');
-          if (purpose === 'link' && !me) return fail('register first');
+          if (purpose === 'link' && (!me || online.get(me.addr) !== ws)) return fail('register first');
           try {
             // a new person can create their Cumulus://ID in the same flow (only when registering)
             const create = msg.create === true && purpose === 'register';
@@ -813,7 +837,7 @@ export async function createRelay({
         try { r = await cidSvc.finish(ws, msg.state, msg.code); } catch (e) { return fail(e.message); }
         const who = { email: r.email, name: r.name };
         if (r.purpose === 'link') {
-          if (!me) return fail('register first');
+          if (!me || online.get(me.addr) !== ws) return fail('register first'); // removed / signed in elsewhere meanwhile
           const owner = store.cidHandle(r.key);
           const mine = store.cidOf(me.handle);
           if (owner && owner !== me.handle) return fail('This Cumulus://ID is already linked to another FabriC++ address.');
@@ -909,11 +933,18 @@ export async function createRelay({
           if (wait) return fail('too many new addresses from this network today; try again later', { retryAfter: wait });
         }
 
-        if (!existing || payload.version > existing.payload.version) applyList(handle, list);
+        // the checks above awaited: another socket may have taken this address or moved its list on
+        const current = store.getList(handle);
+        if (current && !existing && keyId(current.payload.account) !== keyId(payload.account)) return fail('handle taken');
+        if (current && payload.version < current.payload.version && !findDevice(current.payload, deviceId)) return fail('device not on the account');
+        if (!current || payload.version > current.payload.version) applyList(handle, list);
         if (!existing && cidProof && !store.cidHandle(cidProof.key)) store.linkCid(cidProof.key, handle);
         cidProof = null;
+        // a socket that signs in again (as another device or address) gives up the one it had
+        if (me && online.get(me.addr) === ws) { online.delete(me.addr); sfuSvc?.gone(me.addr); }
         me = { handle, deviceId, addr: deviceAddr(handle, deviceId) };
-        online.get(me.addr)?.close(4000, 'signed in elsewhere');
+        const before = online.get(me.addr);
+        if (before && before !== ws) before.close(4000, 'signed in elsewhere');
         online.set(me.addr, ws);
         peerSvc?.close(me.addr, 4000, 'signed in elsewhere');
         send(ws, { type: 'registered', handle, deviceId, list: store.getList(handle), deliveryKey: deliveryKeyOf(handle) });
@@ -927,6 +958,9 @@ export async function createRelay({
       }
 
       if (!me) return fail('register first');
+      // a device removed from the account (or signed in elsewhere) has its socket closed, but what it
+      // sends before the close completes (up to the close timeout, if it ignores the close) is refused
+      if (online.get(me.addr) !== ws) return fail('signed out');
       const myDevice = () => findDevice(store.getList(me.handle).payload, me.deviceId);
 
       switch (msg.type) {
@@ -1013,6 +1047,8 @@ export async function createRelay({
             const over = tooManyDevices(me.handle, cur, next);
             if (over) return fail(over);
           } catch (e) { return fail(e.message); }
+          // checked while awaiting: a newer list may have landed meanwhile; never go back to an older one
+          if (msg.list.payload.version <= store.getList(me.handle).payload.version) return fail('the device list changed meanwhile; try again');
           applyList(me.handle, msg.list);
           notifyAccount(me.handle, { type: 'devices', list: msg.list });
           return send(ws, { type: 'devices_updated', ref: msg.ref });
@@ -1021,6 +1057,9 @@ export async function createRelay({
           if (limited(limits.misc, me.addr)) return;
           const next = { ...defaultConsent() };
           for (const k of Object.keys(PURPOSES)) next[k] = Boolean(msg.consent?.[k]);
+          // the ledger is permanent: only a change is written to it
+          const cur = store.getConsent(me.handle);
+          if (cur && Object.keys(PURPOSES).every((k) => Boolean(cur[k]) === next[k])) return notifyAccount(me.handle, accountFor(me.handle));
           store.tx(() => {
             store.setConsent(me.handle, next);
             store.appendLedger({ kind: 'consent', handle: me.handle, consent: next });
@@ -1159,8 +1198,10 @@ export async function createRelay({
     }
 
     ws.on('message', (raw) => {
+      // only a signed-in device may send more than an envelope: refuse before parsing megabytes
+      if (raw.length > MAX_ENVELOPE_BYTES && !me) return ws.close(1009, 'message too big');
       let msg;
-      try { msg = JSON.parse(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
+      try { msg = parseJson(raw); } catch { return send(ws, { type: 'error', error: 'bad json' }); }
       if (!msg || typeof msg !== 'object') return send(ws, { type: 'error', error: 'bad json' });
       // only a post to a large group or channel may be bigger than an envelope; the poster's plan limits it there
       if (raw.length > MAX_ENVELOPE_BYTES && !(me && msg.type === 'space_post')) return ws.close(1009, 'message too big');
@@ -1170,9 +1211,13 @@ export async function createRelay({
         if (++strikes >= ABUSE_CLOSE_AFTER) ws.close(1008, 'rate limited');
         return;
       }
+      // every message names its type as a string. Anything else ({"type": {"toString": 1}}) throws
+      // wherever it is turned into text, and did so in the error handler below too: an unhandled
+      // rejection, which ends the relay process for everyone
+      if (typeof msg.type !== 'string') return send(ws, { type: 'error', error: 'unknown type', ref: msg.ref });
       onMessage(msg).catch((e) => {
         // a bug or hostile input must cost one request, not the whole relay
-        log(`[relay] error handling ${String(msg.type).slice(0, 32)}: ${e.stack || e}`);
+        log(`[relay] error handling ${msg.type.slice(0, 32)}: ${e?.stack || e}`);
         send(ws, { type: 'error', error: 'internal error', ref: msg.ref });
       });
     });
@@ -1182,6 +1227,9 @@ export async function createRelay({
       if (n) socketsPerIp.set(ip, n); else socketsPerIp.delete(ip);
       if (me && online.get(me.addr) === ws) {
         online.delete(me.addr);
+        sfuSvc?.gone(me.addr);
+      } else if (me && !online.has(me.addr)) {
+        // removed from the account (or closed by another relay) before this close: it leaves large calls too
         sfuSvc?.gone(me.addr);
       }
       if (mailbox) mailboxes.delete(mailbox);
@@ -1215,6 +1263,7 @@ export async function createRelay({
     botsReady,
     expirePhone: () => phoneSvc?.expire(),
     releaseData: () => data?.releaseFinishedDays() ?? 0,
+    autobought: () => phoneSvc?.autobought() ?? Promise.resolve(0),
     verifyLedger: () => store.verifyLedger(),
     close: () => new Promise((r) => {
       for (const t of timers) clearInterval(t);

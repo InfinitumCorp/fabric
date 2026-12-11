@@ -151,12 +151,15 @@ class FabricViewModel(
     fun handleCidReturn(uri: String): Boolean {
         val back = CumulusId.parseReturn(uri, cid.config) ?: return false
         val pending = store.loadPending()
-        store.savePending(null)
+        // Any app can open the return link: only the answer to this sign-in (same state) ends it,
+        // so a forged link cannot cancel a sign-in that is still in the browser.
+        val matches = pending != null && back.state.isNotEmpty() && back.state == pending.state
+        if (matches) store.savePending(null)
         if (back.error.isNotEmpty()) {
             error = "Cumulus ID sign-in was not completed."
             return true
         }
-        if (pending == null || back.state.isEmpty() || back.state != pending.state || back.code.isEmpty()) {
+        if (!matches || pending == null || back.code.isEmpty()) {
             error = "That sign-in didn't match. Please try again."
             return true
         }
@@ -338,6 +341,8 @@ class FabricViewModel(
         viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { revenue.entitlement(token) } }
                 .onSuccess {
+                    // signed out (or into another account) while this was loading: not this session's plan
+                    if (liveToken() != token) return@onSuccess
                     entitlement = it
                     billingOpen = false
                 }
@@ -364,6 +369,7 @@ class FabricViewModel(
             error = null
             try {
                 val url = withContext(Dispatchers.IO) { open(token) }
+                if (liveToken() != token) return@launch // signed out meanwhile: don't open that account's billing
                 billingOpen = true
                 browserUrl = url
             } catch (thrown: Throwable) {

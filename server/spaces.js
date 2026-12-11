@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   const q = (sql) => db.prepare(sql);
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
-  const space = (sid) => (SPACE_ID_RE.test(String(sid)) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
+  const space = (sid) => (typeof sid === 'string' && SPACE_ID_RE.test(sid) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
   const roleOf = (sid, h) => q('SELECT role FROM space_members WHERE sid = ? AND handle = ?').get(sid, h)?.role || null;
   const count = (sid) => q('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(sid).n;
   // a view is counted once per reader, under a hash that differs per space (not linkable across spaces)
@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const last = q('SELECT seq, at FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 1').get(s.id);
     return {
       id: s.id, kind: s.kind, visibility: s.visibility, handle: s.handle, name: s.name, about: s.about, topic: s.topic,
-      owner: s.kind === 'group' || roleOf(s.id, me) !== 'member' ? s.owner : undefined,
+      // channels speak as the channel: only their admins (not subscribers or outsiders) see the owner
+      owner: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? s.owner : undefined,
       epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
       e2ee: s.visibility === 'private',
@@ -172,8 +173,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, me)) throw err('you were removed from this space', 403);
       if (!roleOf(s.id, me)) {
         if (Number(s.requests) === 1) {
-          q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now());
-          push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          // the owner hears about a request once; asking again doesn't ping them again
+          if (q('INSERT OR IGNORE INTO space_requests (sid, handle, at) VALUES (?, ?, ?)').run(s.id, me, now()).changes) {
+            push([s.owner], { type: 'space_request', sid: s.id, handle: me });
+          }
           return { requested: true, space: summary(s, me) };
         }
         const cap = s.kind === 'group' ? entitlements(s.owner).groupMembers : MAX_CHANNEL_SUBSCRIBERS;
@@ -336,6 +339,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     role(me, { sid, handle, role }) {
       const { s } = need(sid, me, 'promote');
       if (!['admin', 'member'].includes(role)) throw err('role: admin or member');
+      if (!isValidHandle(handle)) throw err('bad handle');
       const cur = roleOf(s.id, handle);
       if (!cur) throw err('not a member');
       if (cur === 'owner') throw err('the owner stays the owner');
@@ -347,6 +351,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     remove(me, { sid, handle }) {
       const { s, role } = need(sid, me, 'remove');
+      if (!isValidHandle(handle)) throw err('bad handle');
       const theirs = roleOf(s.id, handle);
       if (!theirs) throw err('not a member');
       if (theirs === 'owner' || (theirs === 'admin' && role !== 'owner')) throw err('not allowed', 403);
@@ -361,7 +366,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     unban(me, { sid, handle }) {
       const { s } = need(sid, me, 'remove');
-      q('DELETE FROM space_bans WHERE sid = ? AND handle = ?').run(s.id, String(handle));
+      if (!isValidHandle(handle)) throw err('bad handle');
+      q('DELETE FROM space_bans WHERE sid = ? AND handle = ?').run(s.id, handle);
       return { unbanned: handle };
     },
 
@@ -377,7 +383,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
     post(me, { sid, id, body }) {
       const { s, role } = need(sid, me, 'post');
-      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? AND deleted = 0 ORDER BY at DESC LIMIT 1').get(s.id, me);
+      // deleted posts count too (their time is kept), or deleting the last post would skip slow mode.
+      // The newest post by insertion order, not by time: after the clock was set back, a post stamped
+      // ahead would otherwise stay "last" and let every new post through until the clock caught up.
+      const last = q('SELECT at FROM space_posts WHERE sid = ? AND author = ? ORDER BY seq DESC LIMIT 1').get(s.id, me);
       if (!slowAllows(last?.at, now(), s.slow_seconds, role !== 'member')) throw err('slow mode: wait before posting again', 429);
       if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) throw err('bad post id');
       const b = postBody(body, s.visibility, entitlements(me).uploadBytes);

@@ -31,6 +31,8 @@ public final class Ads {
     private final AtomicBoolean started = new AtomicBoolean(false);
     private volatile boolean npa = false;
     private boolean wanted = false;
+    private boolean loaded = false; // the current banner has an ad to show
+    private boolean failed = false; // the current banner's last load failed
 
     public Ads(Activity activity, View strip, FrameLayout slot) {
         this.activity = activity;
@@ -66,7 +68,11 @@ public final class Ads {
 
     private void startSdk() {
         if (!started.compareAndSet(false, true)) {
-            if (wanted && banner != null) strip.setVisibility(View.VISIBLE);
+            if (!wanted) return;
+            // only a banner with an ad shows the strip; one whose load failed (offline, no fill) is
+            // loaded again on the next visit instead of showing an empty strip
+            if (loaded) strip.setVisibility(View.VISIBLE);
+            else if (failed) activity.runOnUiThread(this::loadBanner);
             return;
         }
         new Thread(() -> MobileAds.initialize(activity, status -> { })).start();
@@ -75,12 +81,21 @@ public final class Ads {
 
     private void loadBanner() {
         if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (banner != null) banner.destroy();
+        loaded = false;
+        failed = false;
         AdView ad = new AdView(activity);
         ad.setAdUnitId(BuildConfig.ADMOB_BANNER_ID);
         ad.setAdSize(AdSize.BANNER);
         ad.setAdListener(new AdListener() {
-            @Override public void onAdLoaded() { strip.setVisibility(wanted ? View.VISIBLE : View.GONE); }
+            @Override public void onAdLoaded() {
+                if (banner != ad) return;
+                loaded = true;
+                strip.setVisibility(wanted ? View.VISIBLE : View.GONE);
+            }
             @Override public void onAdFailedToLoad(LoadAdError error) {
+                if (banner != ad) return;
+                failed = true;
                 Log.w(TAG, "banner not loaded: " + error.getCode() + " " + error.getMessage());
                 strip.setVisibility(View.GONE);
             }
@@ -102,5 +117,6 @@ public final class Ads {
     public void destroy() {
         if (banner != null) banner.destroy();
         banner = null;
+        loaded = false;
     }
 }

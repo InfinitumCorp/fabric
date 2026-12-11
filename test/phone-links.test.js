@@ -23,7 +23,7 @@ test('links config: Twilio Verify with a long pepper, dev mode, or off', () => {
   assert.equal(linksFromEnv(env).mode, 'twilio');
   assert.equal(linksFromEnv({ ...env, FABRIC_NUMBER_PEPPER: 'short' }), null, 'a weak pepper is refused');
   assert.equal(linksFromEnv({ FABRIC_NUMBER_VERIFY: 'dev' }).mode, 'dev');
-  assert.deepEqual(linksFromEnv({ ...env, FABRIC_LINK_COUNTRIES: '+1,+44,bad' }).countries, ['+1', '+44']);
+  assert.deepEqual(linksFromEnv({ ...env, FABRIC_LINK_COUNTRIES: '+1,+44,bad,+0,+' }).countries, ['+1', '+44']);
 });
 
 test('dev verification is refused when the relay allows a non-local origin', async (t) => {
@@ -93,6 +93,30 @@ test('relay: verify, discover only when opted in, recycle, unlink', async (t) =>
   await cat.ask({ type: 'number_unlink' }, 'number_status');
   assert.equal(relay.store.numberLinkOf('@cat.veil'), null);
   await assert.rejects(cat.ask({ type: 'number_discoverable', on: true }, 'number_status'), /link a number first/);
+});
+
+test('twilio verifier: every request has a deadline, and a dead connection is a plain failure', async () => {
+  const signals = [];
+  const fetchImpl = async (_url, init) => { signals.push(init.signal); throw new TypeError('fetch failed'); };
+  const v = twilioVerifier({ serviceSid: 'VA1', user: 'SK1', pass: 's', fetchImpl });
+  await assert.rejects(v.start('+15551230000'), /could not send the code/);
+  await assert.rejects(v.check('+15551230000', '123456'), /could not check the code/);
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every((s) => s instanceof AbortSignal));
+});
+
+test('relay: wrong codes sent all at once are checked one at a time', async (t) => {
+  const dev = devVerifier(() => {});
+  let checks = 0;
+  const slow = { start: (n) => dev.start(n), check: async (n, c) => { checks++; await new Promise((r) => setTimeout(r, 100)); return dev.check(n, c); } };
+  const { port } = await relayWith(t, { linkVerifier: slow });
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  await ana.ask({ type: 'number_verify_start', number: '+15551110000' }, 'number_code_sent');
+  const wrong = dev.peek('+15551110000') === '999999' ? '999998' : '999999';
+  const rs = await Promise.allSettled(Array.from({ length: 10 }, () => ana.ask({ type: 'number_verify_check', code: wrong }, 'number_linked')));
+  assert.ok(rs.every((r) => r.status === 'rejected'));
+  assert.equal(checks, 1, 'the others were turned away while the first was being checked');
 });
 
 test('relay: limits on codes, wrong guesses and lookups', async (t) => {

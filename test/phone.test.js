@@ -26,6 +26,7 @@ test('phone config needs every Twilio setting', () => {
   const cfg = phoneFromEnv(env);
   assert.equal(cfg.publicUrl, 'https://a.test');
   assert.deepEqual(cfg.countries, ['+1']);
+  assert.deepEqual(phoneFromEnv({ ...env, FABRIC_PHONE_COUNTRIES: '+1, +44,+,44,+0,+1x,' }).countries, ['+1', '+44'], 'calling codes only');
   assert.equal(phoneFromEnv({ ...env, TWILIO_AUTH_TOKEN: '' }), null);
 });
 
@@ -65,6 +66,13 @@ test('webhook signatures follow Twilio’s scheme; numbers are checked before di
   assert.equal(toE164('+44 7700 900123'), '+447700900123');
   assert.equal(toE164('0044 7700 900123'), '+447700900123');
   assert.equal(toE164('123'), null);
+  // national numbers in the relay's first country: the trunk prefix is dropped
+  assert.equal(toE164('07700 900123', '+44'), '+447700900123');
+  assert.equal(toE164('7700 900123', '+44'), '+447700900123');
+  assert.equal(toE164('8 916 123-45-67', '+7'), '+79161234567');
+  assert.equal(toE164('7 916 123 45 67', '+7'), '+79161234567');
+  assert.equal(toE164('916 123 45 67', '+7'), '+79161234567');
+  assert.equal(toE164('06 6982 1234', '+39'), '+390669821234', 'Italy keeps its leading 0');
   assert.equal(formatNumber('+15551234567'), '+1 (555) 123-4567');
 });
 
@@ -235,4 +243,65 @@ test('relay without phone config says so and serves no SDK', async (t) => {
   t.after(() => c.ws.close());
   assert.equal((await c.ask({ type: 'phone_status' }, 'phone_status')).enabled, false);
   await assert.rejects(c.ask({ type: 'phone_token' }, 'phone_token'), /not configured/);
+});
+
+test('relay: a voicemail too big to seal is deleted from Twilio; one whose fetch failed is kept there', async (t) => {
+  const sent = [];
+  let mode = 'fail';
+  const fetchImpl = async (url, init) => {
+    sent.push({ url, init });
+    if (url.endsWith('.mp3')) {
+      if (mode === 'fail') return new Response('busy', { status: 503 });
+      return new Response(new Uint8Array(8), { status: 200, headers: { 'content-length': String(5 * 1024 * 1024) } });
+    }
+    if (init?.method === 'DELETE') return new Response('', { status: 204 });
+    return new Response('{}', { status: 404 });
+  };
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (const [m, sid] of [['fail', 'RE' + 'a'.repeat(32)], ['huge', 'RE' + 'b'.repeat(32)]]) {
+    mode = m;
+    await webhook(port, '/api/phone/recording?n=%2B15550001111&peer=%2B15557654321', { RecordingStatus: 'completed', RecordingSid: sid, RecordingDuration: '5' });
+    const deleted = sent.some((s) => s.init?.method === 'DELETE' && s.url.endsWith(`/Recordings/${sid}.json`));
+    assert.equal(deleted, m === 'huge', `${m}: deleted from Twilio only when it can never be sealed`);
+  }
+});
+
+test('relay: a flood of incoming texts does not grow an account history without bound', async (t) => {
+  const fetchImpl = async () => new Response('{}', { status: 404 });
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (let i = 0; i < 70; i++) {
+    const r = await webhook(port, '/api/phone/sms', { To: '+15550001111', From: '+15557654321', Body: `spam ${i}` });
+    assert.equal(r.status, 200, 'Twilio still gets an answer');
+  }
+  const { events } = await ana.ask({ type: 'phone_log' }, 'phone_log');
+  assert.equal(events.length, 60);
+});
+
+test('relay: a flood of unanswered calls does not grow an account history without bound', async (t) => {
+  const fetchImpl = async () => new Response('{}', { status: 404 });
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, phone: CFG, fetchImpl, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const { port } = relay;
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  const ok = await fetch(`http://127.0.0.1:${port}/api/phone/numbers`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ number: '+15550001111', handle: '@ana.veil' }) });
+  assert.equal(ok.status, 200);
+  for (let i = 0; i < 70; i++) {
+    const r = await webhook(port, '/api/phone/missed?n=%2B15550001111', { DialCallStatus: 'no-answer', From: '+15557654321', CallSid: `CA${i}` });
+    assert.match(r.body, /<Record /, 'the caller still gets voicemail');
+  }
+  const { events } = await ana.ask({ type: 'phone_log' }, 'phone_log');
+  assert.equal(events.length, 60);
 });

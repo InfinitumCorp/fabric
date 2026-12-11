@@ -36,7 +36,7 @@ export function hrvstSignedIn(idToken) {
 export async function mountHrvst() {
   let cfg = { enabled: false };
   try { cfg = await (await fetch('/api/hrvst')).json(); } catch { return; }
-  if (!cfg.enabled || !globalThis.HRVSTUsage) return;
+  if (!cfg?.enabled || !globalThis.HRVSTUsage) return; // a null answer would throw here
   usage = globalThis.HRVSTUsage.init({
     app: cfg.app,
     appName: cfg.appName,

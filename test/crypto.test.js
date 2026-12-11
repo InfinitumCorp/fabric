@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateSigningKey, safetyNumber, normalizeHandle, isValidHandle } from '../shared/crypto.js';
+import { generateSigningKey, generateIdentity, safetyNumber, normalizeHandle, isValidHandle, isPublicJwk } from '../shared/crypto.js';
 
 test('safety numbers match on both sides and change when either account key changes', async () => {
   const a = (await generateSigningKey()).publicJwk;
@@ -20,4 +20,15 @@ test('handles normalize to @name.veil', () => {
   assert.ok(isValidHandle('@alex_01.veil'));
   assert.ok(!isValidHandle('@a.veil'));
   assert.ok(!isValidHandle('@al ex.veil'));
+});
+
+test('a public key is a P-256 point: coordinates of 43 base64url characters, nothing longer', async () => {
+  const { publicJwk } = await generateIdentity();
+  assert.equal(isPublicJwk(publicJwk), true);
+  assert.equal(isPublicJwk((await generateSigningKey()).publicJwk), true);
+  assert.equal(isPublicJwk({ ...publicJwk, x: 'bad' }), false);
+  assert.equal(isPublicJwk({ ...publicJwk, y: publicJwk.y + 'A'.repeat(100000) }), false);
+  assert.equal(isPublicJwk({ ...publicJwk, x: `${publicJwk.x.slice(0, 42)}=` }), false);
+  assert.equal(isPublicJwk({ ...publicJwk, crv: 'P-384' }), false);
+  assert.equal(isPublicJwk(null), false);
 });

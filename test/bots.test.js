@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
-import { isPrivateAddress } from '../server/bots.js';
+import { isPrivateAddress, MAX_BOTS_PER_OWNER } from '../server/bots.js';
+import { botRows } from '../server/bot-forge.js';
 import {
   markupOf, markupFromApi, parseCommand, concernsBot, parseBotLink, commandsFrom, callbackOf, FORGE_HANDLE, isBotHandle,
 } from '../shared/bots.js';
@@ -24,6 +25,18 @@ test('markup: inline buttons, reply keyboards and removal are checked and malfor
   assert.deepEqual(markupFromApi({ inline_keyboard: [[{ text: 'Go', callback_data: 'go' }]] }), { inline: [[{ text: 'Go', data: 'go' }]] });
   assert.deepEqual(markupFromApi('{"keyboard":[["a"]],"resize_keyboard":true}'), { keyboard: [[{ text: 'a' }]], resize: true });
   assert.throws(() => markupFromApi({ nope: 1 }), /inline_keyboard/);
+  // a null row is the developer's mistake to be told about, not a TypeError from inside
+  assert.throws(() => markupFromApi({ inline_keyboard: [null] }), /reply_markup is malformed/);
+});
+
+test('forge /mybots: every bot an owner may have gets a button the app will show', () => {
+  const buttons = (n) => Array.from({ length: n }, (_, i) => ({ text: `+b${i}bot`, data: `bot:@b${i}bot.veil` }));
+  for (let n = 1; n <= MAX_BOTS_PER_OWNER; n++) {
+    const rows = botRows(buttons(n));
+    assert.equal(rows.flat().length, n, `${n} bots`);
+    assert.equal(markupOf({ markup: { inline: rows } })?.inline.flat().length, n, `${n} bots: the app shows them all`);
+  }
+  assert.deepEqual(botRows(buttons(4)).map((r) => r.length), [2, 2], 'two to a row while they fit');
 });
 
 test('commands, mentions, deep links, handles', () => {
@@ -204,6 +217,24 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.equal(badMarkup.error_code, 400);
   });
 
+  await t.test('a poller whose offset is ahead (relay restarted) still gets new updates', async () => {
+    const far = 100000;
+    await api(token, 'getUpdates', { offset: far });
+    await amy.tell(BOT, { kind: 'text', text: 'after restart' });
+    const ups = (await api(token, 'getUpdates', { offset: far, timeout: 5 })).result;
+    const u = ups.find((x) => x.message?.text === 'after restart');
+    assert.ok(u, JSON.stringify(ups));
+    assert.ok(u.update_id >= far);
+    await api(token, 'getUpdates', { offset: ups.at(-1).update_id + 1 });
+  });
+
+  await t.test('chat ids named like Object methods are not chats', async () => {
+    for (const chat_id of ['#hasOwnProperty', '#isPrototypeOf', 'constructor', '__proto__', 'toString']) {
+      const r = await api(token, 'sendMessage', { chat_id, text: 'x' });
+      assert.equal(r.error_code, 403, `${chat_id}: ${JSON.stringify(r)}`);
+    }
+  });
+
   await t.test('commands are public on the profile', async () => {
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'echo', description: 'Say it back' }] })).ok, true);
     await api(token, 'setMyDescription', { description: 'Echoes what you send.' });
@@ -212,6 +243,11 @@ test('bots end to end: make one with +forgebot, drive it over the Bot API', asyn
     assert.deepEqual(info.commands, [{ command: 'echo', description: 'Say it back' }]);
     assert.equal(info.about, 'Echoes what you send.');
     assert.equal((await api(token, 'setMyCommands', { commands: [{ command: 'Bad Name', description: 'x' }] })).error_code, 400);
+    // a list given as text is parsed like a JSON body: an item {"toString": 1} is a bad item (400), not an internal error
+    assert.equal((await api(token, 'setMyCommands', { commands: '[{"command": {"toString": 1}, "description": "x"}]' })).error_code, 400);
+    assert.equal((await api(token, 'getUpdates', { allowed_updates: '[{"toString": 1}]', timeout: 0 })).ok, true);
+    // ... and a list that names no known type means every type, so the bot is not left getting nothing
+    assert.equal((await api(token, 'getWebhookInfo')).result.allowed_updates, undefined);
   });
 
   await t.test('groups: privacy mode passes only commands, mentions and replies', async () => {

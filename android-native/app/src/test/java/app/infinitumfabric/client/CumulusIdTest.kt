@@ -100,6 +100,13 @@ class CumulusIdTest {
     }
 
     @Test
+    fun aMalformedEscapeInAReturnLinkIsIgnoredNotACrash() {
+        // any app or web page can open infinitumfabric://cid/return; a bad %-escape must not throw
+        assertNull(CumulusId.parseReturn("infinitumfabric://cid/return?code=%zz&state=t", config))
+        assertNull(CumulusId.parseReturn("https://infinitumfabric.app/cid/return?code=abc&state=%", config))
+    }
+
+    @Test
     fun redeemPostsAFormVerifiesTheIdTokenAndKeysBySub() {
         val key = TestIdTokens.keyPair()
         val cid = CumulusId(config, OkHttpClient())

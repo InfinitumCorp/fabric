@@ -44,7 +44,13 @@ function createOpenModels() {
   async function available() {
     if (usable !== null) return usable;
     if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return (usable = false);
-    try { usable = Boolean((await (await fetch('/api/models')).json()).available); } catch { usable = false; }
+    // a failed check (offline, relay restarting) is not remembered: the next use asks again,
+    // instead of leaving open models off until the page is reloaded
+    try {
+      const r = await fetch('/api/models');
+      if (!r.ok) return false;
+      usable = Boolean((await r.json()).available);
+    } catch { return false; }
     return usable;
   }
 
@@ -58,7 +64,14 @@ function createOpenModels() {
         waiting.delete(data.id);
         if (data.error) w.reject(new Error(data.error)); else w.resolve(data);
       };
-      worker.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error(e.message || 'model worker failed')); waiting.clear(); worker = null; };
+      // an uncaught error doesn't stop a worker: end it, or it keeps its loaded model in memory
+      // next to the fresh worker the next call starts
+      worker.onerror = (e) => {
+        for (const w of waiting.values()) w.reject(new Error(e.message || 'model worker failed'));
+        waiting.clear();
+        try { worker?.terminate(); } catch { /* already gone */ }
+        worker = null;
+      };
     }
     const id = ++seq;
     return new Promise((resolve, reject) => {

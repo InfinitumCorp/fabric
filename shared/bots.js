@@ -100,7 +100,7 @@ export function markupFromApi(rm) {
   if (typeof rm !== 'object') throw new Error('reply_markup must be an object');
   let p;
   if (rm.inline_keyboard) {
-    p = { inline: rm.inline_keyboard.map?.((row) => row.map?.((b) => ({ text: b?.text, data: b?.callback_data, url: b?.url }))) };
+    p = { inline: rm.inline_keyboard.map?.((row) => row?.map?.((b) => ({ text: b?.text, data: b?.callback_data, url: b?.url }))) };
   } else if (rm.keyboard) {
     p = { keyboard: rm.keyboard, resize: rm.resize_keyboard === true, once: rm.one_time_keyboard === true, placeholder: rm.input_field_placeholder };
   } else if (rm.remove_keyboard === true) {
@@ -113,14 +113,15 @@ export function markupFromApi(rm) {
 
 /** A callback press from a client, checked; null when malformed. */
 export function callbackOf(payload) {
-  if (payload?.kind !== 'bot_cb' || !QID_RE.test(payload.qid) || !ID_RE.test(payload.target)) return null;
+  // typeof first: RegExp#test stringifies, so ['abcdefgh'] would pass and stay an array
+  if (payload?.kind !== 'bot_cb' || typeof payload.qid !== 'string' || !QID_RE.test(payload.qid) || typeof payload.target !== 'string' || !ID_RE.test(payload.target)) return null;
   if (typeof payload.data !== 'string' || !payload.data || bytes(payload.data) > MAX_CB_DATA) return null;
   return { qid: payload.qid, target: payload.target, data: payload.data };
 }
 
 /** A bot's answer to a press, checked; null when malformed. */
 export function answerOf(payload) {
-  if (payload?.kind !== 'bot_answer' || !QID_RE.test(payload.qid)) return null;
+  if (payload?.kind !== 'bot_answer' || typeof payload.qid !== 'string' || !QID_RE.test(payload.qid)) return null;
   return { qid: payload.qid, text: clean(payload.text, 200), alert: payload.alert === true };
 }
 

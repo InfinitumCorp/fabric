@@ -8,10 +8,24 @@
 // person who owns the bot, in that chat.
 
 import { createBotDevice } from './bot-device.js';
-import { callbackOf, parseCommand, FORGE_HANDLE } from '../shared/bots.js';
+import { callbackOf, parseCommand, FORGE_HANDLE, MAX_ROWS, MAX_PER_ROW } from '../shared/bots.js';
 import { Buckets } from './limits.js';
 
 const STEP_TTL_MS = 15 * 60_000;
+// age in [0, ttl); a sweep stamped ahead of the clock (clock stepped back) must not stop sweeping
+const within = (age, ttl) => age >= 0 && age < ttl;
+
+/**
+ * /mybots buttons, two to a row while they fit in the MAX_ROWS rows an inline keyboard may have,
+ * wider when an owner has more bots (up to MAX_BOTS_PER_OWNER), so every bot gets a button:
+ * cutting the list at 8 rows left bots 17-20 with no way to manage or delete them here.
+ */
+export function botRows(buttons) {
+  const per = Math.min(MAX_PER_ROW, Math.max(2, Math.ceil(buttons.length / MAX_ROWS)));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += per) rows.push(buttons.slice(i, i + per));
+  return rows.slice(0, MAX_ROWS);
+}
 
 export function createForge({ hub, state, save, log = console.log, now = Date.now }) {
   const steps = new Map(); // owner -> { step, data, at }
@@ -70,9 +84,8 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
   function listView(owner) {
     const mine = hub.ownedBy(owner);
     if (!mine.length) return { text: 'You have no bots yet.', markup: { inline: [[{ text: 'New bot', data: 'new' }]] } };
-    const rows = [];
-    for (let i = 0; i < mine.length; i += 2) rows.push(mine.slice(i, i + 2).map((b) => ({ text: plus(b.handle), data: `bot:${b.handle}` })));
-    return { text: `Your bots (${mine.length}). Pick one:`, markup: { inline: rows.slice(0, 8) } };
+    const rows = botRows(mine.map((b) => ({ text: plus(b.handle), data: `bot:${b.handle}` })));
+    return { text: `Your bots (${mine.length}). Pick one:`, markup: { inline: rows } };
   }
 
   const tokenText = (h, token) => [
@@ -87,7 +100,7 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
   async function onText(from, text) {
     let cmd = parseCommand(text);
     const s = steps.get(from);
-    let active = s && now() - s.at < STEP_TTL_MS ? s : null;
+    let active = s && within(now() - s.at, STEP_TTL_MS) ? s : null;
     // A command list ("/start - Say hello") or a description is data, and so is the /empty the
     // prompt offers; only /cancel leaves those steps.
     const takesText = active && (active.step === 'commands' || active.step === 'about');
@@ -180,7 +193,17 @@ export function createForge({ hub, state, save, log = console.log, now = Date.no
     return answer();
   }
 
+  // Forge has no timer of its own: stale steps and refilled buckets are dropped as messages come in
+  let swept = now();
+  function sweep() {
+    if (within(now() - swept, 60_000)) return;
+    swept = now();
+    limit.sweep();
+    for (const [k, s] of steps) if (!within(now() - s.at, STEP_TTL_MS)) steps.delete(k);
+  }
+
   async function onMessage({ from, payload }) {
+    sweep();
     if (payload?.group || payload?.gid !== undefined) return; // Forge works in direct chats only
     const cb = callbackOf(payload);
     if (!cb && payload?.kind !== 'text') return;

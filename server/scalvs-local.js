@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { pipeline as streamPipeline } from 'node:stream/promises';
 import { ASSISTANT_MODEL } from '../shared/models.js';
 import { nodeFetch } from './models.js';
+import { idleSweeper } from './scalvs-ai.js';
 
 export const LOCAL_FILES = ['config.json', 'generation_config.json', 'tokenizer.json', 'tokenizer_config.json', 'onnx/model_uint8.onnx'];
 const HISTORY_TURNS = 3;          // user+assistant pairs remembered per chat (a small model loses the thread fast)
@@ -134,6 +135,7 @@ export function createLocalAi({ dir, source, pins = null, dailyPerUser = 50, gen
   let queue = Promise.resolve(); // one generation at a time: they share the CPU
   const chats = new Map();
   const used = new Map();
+  const sweep = idleSweeper(chats, used, now, HISTORY_IDLE_MS);
 
   function warm() {
     ready ??= (async () => {
@@ -158,9 +160,13 @@ export function createLocalAi({ dir, source, pins = null, dailyPerUser = 50, gen
   }
 
   async function ask(handle, text) {
+    sweep();
     if (!quota(handle)) throw Object.assign(new Error('quota'), { userMessage: `You've used today's ${dailyPerUser} AI tasks. Built-in tasks still work; AI tasks reset at midnight UTC.` });
     let g;
     try { g = await warm(); } catch {
+      // nothing ran: asking again while the model downloads must not use up the day's tasks
+      const u = used.get(handle);
+      if (u && u.n > 0) u.n--;
       throw Object.assign(new Error('model unavailable'), { userMessage: 'My AI model is still downloading or failed to load. Built-in tasks work meanwhile; try again in a few minutes.' });
     }
     let chat = chats.get(handle);

@@ -21,7 +21,7 @@ export const TIERS = {
 };
 export const TIER_IDS = Object.keys(TIERS);
 export const MAX_UPLOAD_BYTES = Math.max(...Object.values(TIERS).map((t) => t.uploadBytes));
-export const tierOf = (id) => TIERS[id] || TIERS.free;
+export const tierOf = (id) => (typeof id === 'string' && Object.hasOwn(TIERS, id) ? TIERS[id] : TIERS.free); // 'constructor' is not a plan
 
 /** Rows for the plan comparison, in the order the client shows them. */
 export function compareRows(fmtBytes = (n) => `${Math.round(n / MB)} MB`) {

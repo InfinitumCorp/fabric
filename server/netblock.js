@@ -18,7 +18,15 @@ export function netblock(ip) {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(a);
   if (mapped) a = mapped[1];
   if (net.isIPv4(a)) return `${a.split('.').slice(0, 3).join('.')}.0/24`;
-  if (net.isIPv6(a) && !a.includes('.')) return `${groups6(a).slice(0, 3).join(':')}::/48`;
+  if (net.isIPv6(a)) {
+    a = a.replace(/%.*$/, ''); // zone id
+    const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(a); // trailing dotted part, e.g. 2001:db8::1.2.3.4
+    if (v4) {
+      const [p0, p1, p2, p3] = v4.slice(1).map(Number);
+      a = `${a.slice(0, v4.index)}${((p0 << 8) | p1).toString(16)}:${((p2 << 8) | p3).toString(16)}`;
+    }
+    return `${groups6(a).slice(0, 3).join(':')}::/48`;
+  }
   return a;
 }
 

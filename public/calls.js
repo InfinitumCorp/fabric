@@ -3,7 +3,7 @@
 // per-sender keys rotated on join, leave and every 10 minutes. The SFU only forwards frames it
 // can't decrypt.
 import {
-  parseCallSignal, inviteExpired, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
+  parseCallSignal, inviteExpired, ringLeft, glareYield, offersTo, mergeRoster, nextKid, formatDuration, preferRoom,
   CALL_RING_MS, MEDIA_KEY_BYTES, MAX_CALL_DEVICES, MAX_SFU_DEVICES, SFU_FROM, ROTATE_MS,
 } from '/shared/callproto.js';
 import { b64, unb64, newMessageId } from '/shared/crypto.js';
@@ -90,12 +90,12 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     const g = canvas.getContext('2d');
     let f = 0;
     const draw = () => {
-      g.fillStyle = screen ? '#0d1626' : `hsl(${(f * 3) % 360} 55% 32%)`;
+      g.fillStyle = screen ? '#111820' : `hsl(0 0% ${28 + (f % 5) * 4}%)`;
       g.fillRect(0, 0, canvas.width, canvas.height);
       if (screen) {
-        g.fillStyle = '#1f6feb';
+        g.fillStyle = '#d6dce1';
         g.fillRect(24, 64 + ((f * 4) % 220), 200, 18);
-        g.strokeStyle = '#3d4a5c';
+        g.strokeStyle = '#52606b';
         for (let y = 64; y < canvas.height; y += 30) g.strokeRect(260, y, 340, 20);
       }
       g.fillStyle = '#fff';
@@ -230,15 +230,20 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
   let iceCache = null;
   async function relayInfo(c) {
     if (iceCache && (!iceCache.expires || iceCache.expires - Date.now() > iceCache.ttl / 2)) return (c.ice = iceCache.info);
-    const info = await fetch('/api/ice').then((r) => r.json()).catch(() => ({ iceServers: [] }));
+    // a failed fetch or TURN login serves this call as well as it can but is not kept: kept, it had
+    // no expiry, so every later call this session went without STUN/TURN (and the SFU)
+    let keep = true;
+    const info = await fetch('/api/ice').then((r) => { if (!r.ok) throw new Error(`ice ${r.status}`); return r.json(); })
+      .catch(() => { keep = false; return { iceServers: [] }; });
     let entry = { info, expires: null, ttl: 0 };
+    if (info.turn && !relay) keep = false;
     if (info.turn && relay) {
       try {
         const r = await relay.request({ type: 'ice' });
         entry = { info: { ...info, iceServers: r.iceServers }, expires: r.expires, ttl: r.expires - Date.now() };
-      } catch (e) { console.warn('TURN login', e); }
+      } catch (e) { keep = false; console.warn('TURN login', e); }
     }
-    iceCache = entry;
+    if (keep) iceCache = entry;
     return (c.ice = entry.info);
   }
   const iceServers = async (c) => (await relayInfo(c)).iceServers || [];
@@ -416,7 +421,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
    * picture unencrypted, so the renegotiated download connection never carries my media.)
    */
   async function publishSfu(c, S) {
-    const pc = S.up = new RTCPeerConnection(await sfuPcConfig(c));
+    const pc = new RTCPeerConnection(await sfuPcConfig(c));
+    // left (or rejoined) while the ICE servers were fetched: leaveSfu has already run, so this
+    // connection would never be closed
+    if (c.sfu !== S) { pc.close(); return; }
+    S.up = pc;
     pc.onconnectionstatechange = () => {
       if (c.sfu === S && S.up === pc && pc.connectionState === 'failed') rejoinSfu(c);
     };
@@ -457,7 +466,11 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     if (!S || m.room !== S.room) return;
     S.chain = (S.chain || Promise.resolve()).then(async () => {
       if (c.sfu !== S) return;
-      S.pc ??= await newSfuPc(c, S);
+      if (!S.pc) {
+        const fresh = await newSfuPc(c, S);
+        if (c.sfu !== S) { fresh.close(); return; } // left meanwhile: nothing would close it
+        S.pc = fresh;
+      }
       const pc = S.pc;
       await pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
       for (const t of pc.getTransceivers()) {
@@ -605,10 +618,17 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
   }
 
   async function setupLocal(c, video) {
-    c.mic = await getMic();
-    c.cleanup.push(() => c.mic?.stop());
-    if (video) c.cam = await getCam();
-    c.cleanup.push(() => c.cam?.stop(), () => c.screen?.stop());
+    c.cleanup.push(() => c.mic?.stop(), () => c.cam?.stop(), () => c.screen?.stop());
+    // a call hung up while the permission prompt was open has already run its cleanup: what the
+    // prompt hands over afterwards is stopped here (the mic stayed on after hanging up)
+    const mic = await getMic();
+    if (call !== c) return mic.stop();
+    c.mic = mic;
+    if (video) {
+      const cam = await getCam();
+      if (call !== c) return cam.stop();
+      c.cam = cam;
+    }
     if (mode) {
       c.worker = newWorker(c);
       newKey(c);
@@ -786,7 +806,9 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
     try {
       takeKey(c, L, m);
       const sdp = await makeAnswer(c, L, m.sdp);
-      if (call !== c || c.links.get(from) !== L) return;
+      // the call ended or a newer offer replaced this link meanwhile: its connection was made after
+      // the cleanup ran, so close it here (each link has its own tag: the newer one is untouched)
+      if (call !== c || c.links.get(from) !== L) { closeLink(c, L); return; }
       await send(from, { kind: 'call', op: 'accept', id: c.id, sdp, ...keyFields(c) });
       greet(c, from);
     } catch (e) {
@@ -908,7 +930,7 @@ export function createCalls({ me, myDevice, devicesOf, contacts = () => [], send
       }
     }
     const n = call = newCall({ id: m.id, peer: env.from, from, dir: 'in', video: m.video, state: 'ringing', invite: m });
-    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), Math.max(5000, CALL_RING_MS - (Date.now() - env.ts)));
+    n.timer = setTimeout(() => end(n, `Missed ${word(m.video)} call`), ringLeft(env.ts));
     render();
   }
 

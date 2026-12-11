@@ -24,8 +24,22 @@ import { TIERS, tierOf } from '../shared/tiers.js';
 
 const DAY = 24 * 3600 * 1000;
 const CHECKOUT_TTL = DAY;
+// open checkout links kept per account (older ones are forgotten), so a device can't fill the table
+const MAX_OPEN_CHECKOUTS = 5;
 const STRIPE_TOLERANCE_S = 300;
+// Stripe retries a webhook for up to 3 days; event ids are kept a while longer, then dropped.
+const EVENT_TTL = 30 * DAY;
 const TEST_CHECKOUT_RE = /^https:\/\/(buy\.stripe\.com\/test_[A-Za-z0-9]+|checkout\.stripe\.com\/c\/pay\/cs_test_[A-Za-z0-9_#%-]+)$/;
+
+/**
+ * The subscription an invoice belongs to. API versions from 2025-03-31 ("basil") moved it from
+ * `invoice.subscription` to `invoice.parent.subscription_details.subscription`.
+ */
+export function invoiceSubscription(o) {
+  const s = o?.subscription ?? o?.parent?.subscription_details?.subscription;
+  if (typeof s === 'string') return s;
+  return typeof s?.id === 'string' ? s.id : null;
+}
 
 export const BUNDLE_KEY_RE = /^([0-9]+):(month|year)$/;
 
@@ -87,6 +101,8 @@ CREATE TABLE IF NOT EXISTS plus_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT
 CREATE TABLE IF NOT EXISTS plus_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bundle_checkouts (ref TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT NULL, size INTEGER NOT NULL, period TEXT NOT NULL, bundle_id TEXT NOT NULL);
+-- every Stripe subscription that pays for an account's plan (plus_subs.sub_id keeps only the latest)
+CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NOT NULL);
 `);
   const bundleLinks = payments.bundleLinks || {};
   /** Which bundles can be bought here, as "size:period" keys. */
@@ -99,7 +115,7 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
   /** The plan in force for `handle` right now, with its limits. */
   function entitlements(handle) {
     const r = row(handle);
-    const active = r && r.expires_at > now() && TIERS[r.tier];
+    const active = r && r.expires_at > now() && Object.hasOwn(TIERS, r.tier);
     const t = tierOf(active ? r.tier : 'free');
     return { ...t, tier: t.id, expiresAt: active ? r.expires_at : null, source: active ? r.source : null, showBadge: active ? Boolean(r.badge) : false };
   }
@@ -107,13 +123,14 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
   /** Give `handle` the plan until `until` (extends, never shortens, unless `replace`). */
   function grant(handle, tier, until, { source, ref = null, subId = null, replace = false } = {}) {
     if (!isValidHandle(handle) || !store.getList(handle)) throw Object.assign(new Error('unknown handle'), { status: 400 });
-    if (!TIERS[tier]) throw Object.assign(new Error('unknown plan'), { status: 400 });
+    if (typeof tier !== 'string' || !Object.hasOwn(TIERS, tier)) throw Object.assign(new Error('unknown plan'), { status: 400 });
     const cur = row(handle);
     const expires = replace || !cur || cur.tier !== tier ? until : Math.max(until, cur.expires_at);
     db.prepare(`INSERT INTO plus_subs (handle, tier, source, ref, sub_id, started_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (handle) DO UPDATE SET tier = excluded.tier, source = excluded.source, ref = excluded.ref,
       sub_id = COALESCE(excluded.sub_id, plus_subs.sub_id), expires_at = excluded.expires_at`)
       .run(handle, tier, source, ref, subId, now(), expires);
+    if (subId) db.prepare('INSERT INTO plus_sub_ids (sub_id, handle) VALUES (?, ?) ON CONFLICT (sub_id) DO NOTHING').run(subId, handle);
     log(`[plus] ${tier} for ${handle} until ${new Date(expires).toISOString()} (${source})`);
     onChange(handle);
     return entitlements(handle);
@@ -133,6 +150,8 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
     db.prepare('DELETE FROM plus_checkouts WHERE created_at < ?').run(now() - CHECKOUT_TTL);
     const ref = randomBytes(16).toString('base64url');
     db.prepare('INSERT INTO plus_checkouts (ref, handle, created_at) VALUES (?, ?, ?)').run(ref, handle, now());
+    db.prepare(`DELETE FROM plus_checkouts WHERE handle = ? AND ref NOT IN
+      (SELECT ref FROM plus_checkouts WHERE handle = ? ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_OPEN_CHECKOUTS})`).run(handle, handle);
     const u = new URL(payments.checkoutUrl);
     u.searchParams.set('client_reference_id', ref);
     return { url: u.toString(), testMode: true };
@@ -145,6 +164,8 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
     db.prepare('DELETE FROM bundle_checkouts WHERE created_at < ?').run(now() - CHECKOUT_TTL);
     const ref = randomBytes(16).toString('base64url');
     db.prepare('INSERT INTO bundle_checkouts (ref, handle, size, period, created_at) VALUES (?, ?, ?, ?, ?)').run(ref, handle, size, period, now());
+    db.prepare(`DELETE FROM bundle_checkouts WHERE handle = ? AND ref NOT IN
+      (SELECT ref FROM bundle_checkouts WHERE handle = ? ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_OPEN_CHECKOUTS})`).run(handle, handle);
     const u = new URL(bundleLinks[key]);
     u.searchParams.set('client_reference_id', ref);
     return { url: u.toString(), testMode: true, size, period };
@@ -167,35 +188,67 @@ CREATE TABLE IF NOT EXISTS bundle_subs (sub_id TEXT PRIMARY KEY, handle TEXT NOT
     if (!verifyStripeSignature(signature, rawBody, payments.webhookSecret, now())) return [400, { error: 'bad signature' }];
     let ev;
     try { ev = JSON.parse(rawBody); } catch { return [400, { error: 'bad json' }]; }
+    if (!ev || typeof ev !== 'object') return [400, { error: 'bad json' }];
     if (ev.livemode !== false) return [400, { error: 'live-mode events are refused: this relay only takes test payments' }];
     if (typeof ev.id !== 'string' || db.prepare('SELECT 1 FROM plus_events WHERE id = ?').get(ev.id)) return [200, { duplicate: true }];
-    db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
+    // one transaction: if granting throws, the event id and the checkout row come back, Stripe gets
+    // an error and retries, and the retry is not taken for a duplicate
+    return store.tx(() => {
+      db.prepare('DELETE FROM plus_events WHERE at < ?').run(now() - EVENT_TTL);
+      db.prepare('INSERT INTO plus_events (id, at) VALUES (?, ?)').run(ev.id, now());
+      return stripeEvent(ev);
+    });
+  }
+
+  /**
+   * Whether the account a payment is for still exists. One deleted between checkout and the
+   * webhook can't be granted anything: grant() would throw on every retry, so Stripe would get an
+   * error and retry for days. The payment is logged (its event id, no +name) for a refund instead.
+   */
+  function paidFor(handle, ev) {
+    if (isValidHandle(handle) && store.getList(handle)) return true;
+    log(`[plus] payment ${String(ev.id).slice(0, 80)} is for an account that no longer exists; refund it in Stripe`);
+    return false;
+  }
+
+  function stripeEvent(ev) {
     const o = ev.data?.object || {};
-    if (ev.type === 'checkout.session.completed') {
+    // "completed" also comes for delayed methods (bank debits) before the money is in; those are
+    // granted on checkout.session.async_payment_succeeded instead
+    if (ev.type === 'checkout.session.completed' && o.payment_status !== 'paid' && o.payment_status !== 'no_payment_required') {
+      return [200, { ignored: 'payment not complete yet' }];
+    }
+    if (ev.type === 'checkout.session.completed' || ev.type === 'checkout.session.async_payment_succeeded') {
       const ref = typeof o.client_reference_id === 'string' ? o.client_reference_id : null;
       const b = ref && db.prepare('SELECT handle, size, period FROM bundle_checkouts WHERE ref = ?').get(ref);
       if (b) {
         db.prepare('DELETE FROM bundle_checkouts WHERE ref = ?').run(ref);
+        if (!paidFor(b.handle, ev)) return [200, { ignored: 'account no longer exists' }];
         const ok = bundlePaid({ handle: b.handle, size: b.size, period: b.period, stripeId: String(o.id || ref), subId: typeof o.subscription === 'string' ? o.subscription : null, until: now() + periodMs(b.period) });
         return [200, ok ? { bundle: true } : { ignored: 'burner numbers are off' }];
       }
       const c = ref && db.prepare('SELECT handle FROM plus_checkouts WHERE ref = ?').get(ref);
       if (!c) return [200, { ignored: 'unknown reference' }];
       db.prepare('DELETE FROM plus_checkouts WHERE ref = ?').run(o.client_reference_id);
+      if (!paidFor(c.handle, ev)) return [200, { ignored: 'account no longer exists' }];
       grant(c.handle, 'plus', now() + 31 * DAY, { source: 'stripe-test', ref: String(o.id || '').slice(0, 80), subId: typeof o.subscription === 'string' ? o.subscription : null });
       return [200, { granted: true }];
     }
-    if (ev.type === 'invoice.paid' && typeof o.subscription === 'string') {
+    const invoiceSub = ev.type === 'invoice.paid' ? invoiceSubscription(o) : null;
+    if (invoiceSub) {
       const end = Number(o.lines?.data?.[0]?.period?.end) * 1000;
-      const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(o.subscription);
+      const bs = db.prepare('SELECT handle, size, period FROM bundle_subs WHERE sub_id = ?').get(invoiceSub);
       if (bs) {
         const until = Number.isFinite(end) && end > now() ? end + DAY : now() + periodMs(bs.period);
-        bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: o.subscription, until });
+        if (!paidFor(bs.handle, ev)) return [200, { ignored: 'account no longer exists' }];
+        bundlePaid({ handle: bs.handle, size: bs.size, period: bs.period, subId: invoiceSub, until });
         return [200, { renewed: 'bundle' }];
       }
-      const r = db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(o.subscription);
+      const r = db.prepare('SELECT handle FROM plus_sub_ids WHERE sub_id = ?').get(invoiceSub)
+        || db.prepare('SELECT handle FROM plus_subs WHERE sub_id = ?').get(invoiceSub);
       if (!r) return [200, { ignored: 'unknown subscription' }];
-      grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: o.subscription });
+      if (!paidFor(r.handle, ev)) return [200, { ignored: 'account no longer exists' }];
+      grant(r.handle, 'plus', Number.isFinite(end) && end > now() ? end + DAY : now() + 31 * DAY, { source: 'stripe-test', subId: invoiceSub });
       return [200, { renewed: true }];
     }
     if (ev.type === 'customer.subscription.deleted' && typeof o.id === 'string') {

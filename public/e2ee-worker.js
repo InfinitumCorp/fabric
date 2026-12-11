@@ -29,7 +29,8 @@ function pipe(readable, writable, { dir, kind, peer }) {
       const clear = clearBytesFor(kind, frame.type);
       if (dir === 'send') {
         if (!send) return; // no key yet: drop rather than send in the clear
-        frame.data = await encryptFrame(send.key, frame.data, clear, send.kid);
+        // a failed encrypt drops this frame; a rejected transform would end the whole outgoing stream
+        try { frame.data = await encryptFrame(send.key, frame.data, clear, send.kid); } catch { total.encFail = (total.encFail || 0) + 1; return; }
         total.enc++;
         return ctl.enqueue(frame);
       }
@@ -48,7 +49,16 @@ function pipe(readable, writable, { dir, kind, peer }) {
   })).pipeTo(writable).catch(() => {});
 }
 
-self.onmessage = async ({ data }) => {
+// Messages are handled one at a time in arrival order: key imports are async, and without this a
+// later 'recv-key' could land before an earlier one (evicting the newer key) or a 'drop-peer' could
+// be undone by an import that finishes after it. A bad key costs that message only.
+let queue = Promise.resolve();
+self.onmessage = ({ data }) => {
+  queue = queue.then(() => handle(data)).catch(() => {});
+};
+
+async function handle(data) {
+  if (!data || typeof data !== 'object') return;
   switch (data.type) {
     case 'send-key':
       send = { kid: data.kid, key: await importMediaKey(data.key) };
@@ -77,6 +87,6 @@ self.onmessage = async ({ data }) => {
       pipe(data.readable, data.writable, data);
       break;
   }
-};
+}
 
 self.onrtctransform = ({ transformer: t }) => pipe(t.readable, t.writable, t.options);

@@ -238,6 +238,8 @@ private fun parseIpv6(value: String): ByteArray? {
         return groupsToBytes(full)
     }
     if (value.indexOf("::", marker + 2) >= 0) return null
+    // an embedded IPv4 part comes last: "1.2.3.4::1" is not an address (same as the Expo app's parseIp)
+    if (value.substring(0, marker).contains(".")) return null
     val head = parseIpv6Side(value.substring(0, marker)) ?: return null
     val tail = parseIpv6Side(value.substring(marker + 2)) ?: return null
     val missing = 8 - head.size - tail.size
@@ -304,8 +306,20 @@ private fun readVarint(buf: ByteArray, offset: Int, end: Int): Varint {
     badGeo()
 }
 
+// An unknown varint field may be a full 64-bit value (up to 10 bytes, e.g. a negative int64);
+// it is skipped without decoding so it does not reject the whole list.
+private fun skipVarint(buf: ByteArray, offset: Int, end: Int): Int {
+    var pos = offset
+    while (pos < end && pos - offset < 10) {
+        val b = buf[pos].toInt() and 0xff
+        pos++
+        if (b and 0x80 == 0) return pos
+    }
+    badGeo()
+}
+
 private fun skipValue(buf: ByteArray, offset: Int, end: Int, wire: Int): Int {
-    if (wire == 0) return readVarint(buf, offset, end).next
+    if (wire == 0) return skipVarint(buf, offset, end)
     if (wire == 1) {
         if (offset + 8 > end) badGeo()
         return offset + 8

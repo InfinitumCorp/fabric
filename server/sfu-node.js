@@ -42,11 +42,21 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
     res.writeHead(404); res.end();
   });
   const wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
+  // a control token opens one control connection: a copy seen in a proxy log can't take the relay's place
+  const usedCtl = new Map(); // token -> expiry (s)
+  const firstUse = (token) => {
+    const t = Math.floor(Date.now() / 1000);
+    for (const [k, exp] of usedCtl) if (exp < t) usedCtl.delete(k);
+    if (usedCtl.has(token)) return false;
+    usedCtl.set(token, Number(token.split('.')[0]));
+    return true;
+  };
   server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {}); // a client resetting a refused upgrade must not crash the node
     const url = new URL(req.url, 'http://node');
     const token = url.searchParams.get('token');
     const room = url.searchParams.get('room') || '';
-    const ok = url.pathname === '/ctl' ? checkNodeToken(secret, token, 'ctl')
+    const ok = url.pathname === '/ctl' ? checkNodeToken(secret, token, 'ctl') && firstUse(token)
       : url.pathname === '/link' ? ROOM_RE.test(room) && checkNodeToken(secret, token, 'link', room)
         : false;
     if (!ok) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
@@ -59,6 +69,7 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
     ws.on('message', async (data) => {
       let m;
       try { m = JSON.parse(data); } catch { return; }
+      if (!m || typeof m !== 'object') return; // a bare null, number or string is not a message
       const reply = (r) => { if (m.id != null && ws.readyState === 1) ws.send(JSON.stringify({ id: m.id, r })); };
       try {
         if (m.t === 'ws' && typeof m.addr === 'string' && m.msg && typeof m.msg === 'object') {

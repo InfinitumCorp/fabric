@@ -27,12 +27,38 @@ async function sha256Hex(text: string) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The body, or null past `max` bytes: stops reading there (a chunked upload has no length to check first). */
+export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
 const validKeys = new Map<string, number>(); // hash -> checked at (ms)
 async function authorized(key: string | null) {
   if (!key || key.length < 32) return false;
   const hash = await sha256Hex(key);
   const seen = validKeys.get(hash);
-  if (seen && Date.now() - seen < 60_000) return true;
+  // a stamp ahead of the clock (set back since) is rechecked, so a revoked key isn't kept for that long
+  if (seen && Date.now() - seen >= 0 && Date.now() - seen < 60_000) return true;
   // fabric.* is not exposed over REST, so read it over the function's own database connection
   const rows = await sql`select 1 from fabric.gateway_keys where key_hash = ${hash}`;
   if (rows.length) validKeys.set(hash, Date.now());
@@ -40,11 +66,12 @@ async function authorized(key: string | null) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (!(await authorized(req.headers.get("x-fabric-key")))) return json({ error: "unauthorized" }, 401);
-  const name = new URL(req.url).searchParams.get("name") ?? "";
-  if (!NAME.test(name)) return json({ error: "bad name" }, 400);
-  const object = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${name}.bin`;
   try {
+    // a database error while checking the key answers like any other store error, not an unhandled throw
+    if (!(await authorized(req.headers.get("x-fabric-key")))) return json({ error: "unauthorized" }, 401);
+    const name = new URL(req.url).searchParams.get("name") ?? "";
+    if (!NAME.test(name)) return json({ error: "bad name" }, 400);
+    const object = `${SUPABASE_URL}/storage/v1/object/${BUCKET}/${name}.bin`;
     if (req.method === "GET") {
       const res = await fetch(object, { headers: auth });
       if (res.status === 400 || res.status === 404) return json({ error: "not found" }, 404);
@@ -52,8 +79,10 @@ Deno.serve(async (req: Request) => {
       return new Response(res.body, { headers: { "content-type": "application/octet-stream" } });
     }
     if (req.method === "PUT") {
-      const body = new Uint8Array(await req.arrayBuffer());
-      if (body.length < 32 || body.length > MAX_BYTES) return json({ error: "bad size" }, 413);
+      // refuse a declared oversize body before buffering it
+      if (Number(req.headers.get("content-length") ?? "0") > MAX_BYTES) return json({ error: "bad size" }, 413);
+      const body = await readCapped(req, MAX_BYTES);
+      if (!body || body.length < 32) return json({ error: "bad size" }, 413);
       if (new TextDecoder().decode(body.subarray(0, 4)) !== "FBK1") return json({ error: "not a sealed snapshot" }, 400);
       const res = await fetch(object, {
         method: "POST",

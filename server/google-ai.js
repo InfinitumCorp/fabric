@@ -103,7 +103,8 @@ export function createGoogleAi({ apiKey, env = process.env, fetchImpl = globalTh
   const cool = (id, ms) => cooled.set(id, now() + ms);
 
   async function ranked() {
-    if (list && now() - list.at < LIST_TTL_MS) return list.ranked;
+    // (a list stamped ahead of the clock, before it was set back, counts as stale)
+    if (list && now() - list.at >= 0 && now() - list.at < LIST_TTL_MS) return list.ranked;
     let r = null;
     try {
       const res = await fetchImpl(`${BASE}/models?pageSize=200`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(timeoutMs) });
@@ -152,7 +153,7 @@ export function createGoogleAi({ apiKey, env = process.env, fetchImpl = globalTh
         if (!res.ok) text = await res.text().catch(() => '');
       } catch (e) { cool(model, DEFAULT_COOLDOWN_MS); last = e; continue; }
       if (res.ok) {
-        const j = await res.json();
+        const j = await res.json().catch(() => null); // a cut-off or non-JSON body: try the next model
         const out = j?.choices?.[0]?.message?.content;
         const clean = stripThought(out).trim();
         if (clean) return { text: clean, model };

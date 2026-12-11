@@ -49,13 +49,18 @@ for (const id of only.length ? only : MODEL_IDS) {
   const files = {};
   let revision = null;
   for (const file of modelFiles(id)) {
-    const url = `https://huggingface.co/${id}/resolve/main/${file}`;
-    const res = await head(url);
+    // every file at the one commit that is pinned: main can move while this runs
+    const at = (ref) => `https://huggingface.co/${id}/resolve/${ref}/${file}`;
+    const res = await head(at(revision || 'main'));
     if (res.status === 404 || res.status === 401) continue;
     if (res.status !== 200 && res.status !== 302 && res.status !== 307) {
       throw new Error(`${id}/${file}: HTTP ${res.status}`);
     }
-    revision = revision || (header(res, 'x-repo-commit') || '').trim();
+    if (!revision) {
+      revision = (header(res, 'x-repo-commit') || '').trim();
+      if (!/^[0-9a-f]{40}$/.test(revision)) throw new Error(`${id}: no commit (${revision})`);
+    }
+    const url = at(revision);
     const etag = (header(res, 'x-linked-etag') || '').replaceAll('"', '');
     const linked = Number(header(res, 'x-linked-size'));
     if (/^[0-9a-f]{64}$/.test(etag) && Number.isSafeInteger(linked) && linked > 0) {

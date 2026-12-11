@@ -128,20 +128,20 @@ export function Billing({ token }: { token: string }) {
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: theme.line, backgroundColor: theme.paper, padding: 16, gap: 12, alignSelf: "stretch", marginBottom: 16 },
-  heading: { fontSize: 16, color: theme.ink },
+  card: { borderWidth: 1, borderColor: theme.line, borderRadius: theme.radius.xl, backgroundColor: theme.paper, padding: 16, gap: 12, alignSelf: "stretch", marginBottom: 16 },
+  heading: { fontSize: 16, fontWeight: "400", letterSpacing: -0.32, color: theme.ink },
   sub: { fontSize: 13, color: theme.muted },
   ink: { color: theme.ink },
   row: { flexDirection: "row", gap: 12, borderTopWidth: 1, borderTopColor: theme.line, paddingTop: 8 },
   label: { flex: 1, fontSize: 13, color: theme.ink },
   muted: { fontSize: 13, color: theme.muted },
   fields: { flexDirection: "row", gap: 8 },
-  input: { borderWidth: 1, borderColor: theme.line, height: 40, paddingHorizontal: 10, color: theme.ink, fontSize: 14 },
+  input: { borderWidth: 1, borderColor: theme.line, borderRadius: theme.radius.md, height: 40, paddingHorizontal: 10, color: theme.ink, fontSize: 14 },
   grow: { flex: 1 },
   seats: { width: 72 },
-  btn: { borderWidth: 1, borderColor: theme.ink, minHeight: 40, paddingHorizontal: 14, alignItems: "center", justifyContent: "center" },
+  btn: { borderWidth: 1, borderColor: theme.ink, borderRadius: theme.radius.md, minHeight: 40, paddingHorizontal: 14, alignItems: "center", justifyContent: "center", backgroundColor: theme.paper },
   solid: { backgroundColor: theme.ink },
   solidText: { color: theme.paper, fontSize: 14 },
   btnText: { color: theme.ink, fontSize: 14 },
-  error: { color: "#b3261e", fontSize: 13 },
+  error: { color: theme.ink, fontSize: 13, fontWeight: "700" },
 });

@@ -125,8 +125,28 @@ public class MainActivity extends Activity {
                 Uri u = req.getUrl();
                 if (sameOrigin(u)) return false;
                 if ("fabric".equals(u.getScheme())) { openBotLink(u); return true; }
-                // anything else (docs, checkout pages) opens in the browser, never inside the app
-                try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) { }
+                // anything else (docs, checkout pages) opens in the browser, never inside the app;
+                // only web, mail and phone links: a chat link can't reach content:, market: or other apps' schemes
+                String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(java.util.Locale.ROOT);
+                if (!(scheme.equals("https") || scheme.equals("http") || scheme.equals("mailto") || scheme.equals("tel"))) return true;
+                try {
+                    Intent open = new Intent(Intent.ACTION_VIEW, u);
+                    open.addCategory(Intent.CATEGORY_BROWSABLE);
+                    startActivity(open);
+                } catch (Exception ignored) { }
+                return true;
+            }
+
+            /** The page's renderer died (out of memory, crash): start over instead of taking the app down. */
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (view != web) return false;
+                root.removeView(web);
+                web.destroy();
+                web = null;
+                Intent again = getIntent();
+                finish();
+                startActivity(again);
                 return true;
             }
         });
@@ -166,8 +186,8 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (state != null) web.restoreState(state);
-        else web.loadUrl(withBotLink(relay, getIntent().getData()));
+        // a saved state that can't be restored would leave a blank page: load the relay instead
+        if (state == null || web.restoreState(state) == null) web.loadUrl(withBotLink(relay, getIntent().getData()));
     }
 
     /**
@@ -361,7 +381,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        web.saveState(out);
+        if (web != null) web.saveState(out);
     }
 
     @Override
@@ -370,9 +390,10 @@ public class MainActivity extends Activity {
         // instead of finishing the activity and orphaning the page.
         // The page steps back first (sheet, dialog, chat, sub-screen); only at the chat list does Back
         // leave the app.
+        if (web == null) { moveTaskToBack(true); return; }
         web.evaluateJavascript("(window.fabricBack && window.fabricBack()) === true", (handled) -> {
             if ("true".equals(handled)) return;
-            if (web.canGoBack()) web.goBack(); else moveTaskToBack(true);
+            if (web != null && web.canGoBack()) web.goBack(); else moveTaskToBack(true);
         });
     }
 

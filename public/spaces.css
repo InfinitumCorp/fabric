@@ -1,5 +1,5 @@
-/* Channels, large groups, FabriC++ Plus, sponsored posts. House style: white, hairlines, square
-   corners, ink #111820, accent #2454dd. */
+/* Channels, large groups, FabriC++ Plus, sponsored posts. House style: white, hairlines,
+   rounded edges, ink #111820. Accent is ink. */
 .sp-view { padding: 0; }
 .sp-cols { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; height: 100%; min-height: 0; }
 .sp-side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
@@ -30,7 +30,7 @@ p.sp-privacy { border: 1px solid var(--line); margin: 8px 0; }
 .sp-img { max-width: 100%; display: block; margin-top: 8px; border: 1px solid var(--line); }
 .sp-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .sp-reacts { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
-.sp-react { background: var(--panel); border: 1px solid var(--line); border-radius: 0; padding: 2px 8px; font-size: 13px; cursor: pointer; min-height: 28px; }
+.sp-react { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: 2px 8px; font-size: 13px; cursor: pointer; min-height: 28px; }
 .sp-react:hover { border-color: var(--accent); }
 .sp-react.mine { border-color: var(--ink); background: var(--ink); color: var(--on-ink); }
 .sp-react-add { color: var(--muted); }
@@ -86,7 +86,7 @@ p.sp-privacy { border: 1px solid var(--line); margin: 8px 0; }
 .sp-dialog .pref small strong { color: var(--warn); }
 .sp-ad-why { white-space: nowrap; }
 .contacts .sp-ad-head .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sp-dialog select { padding: 8px; border: 1px solid var(--line); border-radius: 0; background: var(--panel); color: var(--text); }
+.sp-dialog select { padding: 8px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel); color: var(--text); }
 .sp-dialog .ghost.danger { background: var(--panel); color: var(--err); border: 1px solid var(--err); }
 
 /* automatic translation of posts (on this device) */

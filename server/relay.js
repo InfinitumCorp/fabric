@@ -1263,6 +1263,7 @@ export async function createRelay({
     botsReady,
     expirePhone: () => phoneSvc?.expire(),
     releaseData: () => data?.releaseFinishedDays() ?? 0,
+    autobought: () => phoneSvc?.autobought() ?? Promise.resolve(0),
     verifyLedger: () => store.verifyLedger(),
     close: () => new Promise((r) => {
       for (const t of timers) clearInterval(t);

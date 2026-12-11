@@ -23,6 +23,10 @@
 //   FABRIC_BURNER_COOLDOWN_DAYS   how long a burned number rests before anyone else gets it (default 90)
 //   FABRIC_BURNER_CHECKOUT_URL    https page where people buy bundles (shown in the app)
 //   FABRIC_BURNER_CHECKOUT_LINKS  Stripe test-mode links per bundle (server/plus.js): `burner_checkout`
+//   FABRIC_BURNER_AUTOBUY         buy numbers from Twilio when the pool is under FABRIC_BURNER_POOL_LOW:
+//                                 at most this many a UTC day across all relay processes (off by default;
+//                                 this spends money on the Twilio account)
+//   FABRIC_BURNER_AUTOBUY_COUNTRIES  ISO country codes to buy local numbers in, tried in order (default US)
 // Each purchased number's Voice URL is {FABRIC_PUBLIC_URL}/api/phone/incoming and its Messaging
 // URL is {FABRIC_PUBLIC_URL}/api/phone/sms (both HTTP POST).
 
@@ -66,6 +70,8 @@ export function phoneFromEnv(env = process.env) {
       checkoutUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_CHECKOUT_URL || '') ? env.FABRIC_BURNER_CHECKOUT_URL : null,
       lowWater: Math.max(0, Math.floor(Number(env.FABRIC_BURNER_POOL_LOW) || 0)),
       alertUrl: /^https:\/\/[^\s"<>]+$/.test(env.FABRIC_BURNER_POOL_ALERT_URL || '') ? env.FABRIC_BURNER_POOL_ALERT_URL : null,
+      autobuyPerDay: Math.max(0, Math.floor(Number(env.FABRIC_BURNER_AUTOBUY) || 0)),
+      autobuyCountries: (env.FABRIC_BURNER_AUTOBUY_COUNTRIES || 'US').split(',').map((s) => s.trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)),
     },
   };
   try { cfg.numbers = JSON.parse(env.FABRIC_PHONE_NUMBERS || '{}'); } catch { /* ignored: bad JSON */ }
@@ -140,7 +146,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
-  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, lowWater: 0, alertUrl: null, ...cfg.burner };
+  const burnerCfg = { enabled: false, pool: [], cooldownMs: 90 * 86_400_000, checkoutUrl: null, lowWater: 0, alertUrl: null, autobuyPerDay: 0, autobuyCountries: ['US'], ...cfg.burner };
   if (burnerCfg.enabled) for (const n of burnerCfg.pool) store.addToPool(n);
 
   // Pool running low: the operator buys numbers (nothing is bought here). A warning in the log and,
@@ -148,14 +154,84 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   // again at most daily while they stay under it. Nothing about accounts is sent.
   const POOL_ALERT_EVERY_MS = 86_400_000;
   let poolAlertAt = 0;
+  let lastBuy = Promise.resolve(0); // tests wait on it
   function poolState(now = Date.now()) {
     const st = store.poolStats(now);
-    return { ...st, lowWater: burnerCfg.lowWater, low: burnerCfg.lowWater > 0 && st.free < burnerCfg.lowWater };
+    const out = { ...st, lowWater: burnerCfg.lowWater, low: burnerCfg.lowWater > 0 && st.free < burnerCfg.lowWater };
+    if (burnerCfg.autobuyPerDay) {
+      const used = Number(store.db.prepare('SELECT value FROM meta WHERE key = ?').get(`burner_autobuy:${new Date(now).toISOString().slice(0, 10)}`)?.value || 0);
+      out.autobuy = { perDay: burnerCfg.autobuyPerDay, boughtToday: used, countries: burnerCfg.autobuyCountries };
+    }
+    return out;
+  }
+  // Buying numbers (FABRIC_BURNER_AUTOBUY=n): while the pool is low, local numbers with voice and
+  // SMS are bought from Twilio, pointed at this relay's webhooks and added to the pool, at most n a
+  // UTC day. The day's count is kept in the database, so several relay processes share one budget.
+  // Every purchase goes in the ledger. Failures are logged and retried at the next pool check.
+  let buying = false;
+  const dayKey = (now) => `burner_autobuy:${new Date(now).toISOString().slice(0, 10)}`;
+  /** Take one purchase from today's budget; false when it is used up. */
+  const reserve = (now) => store.tx(() => {
+    const k = dayKey(now);
+    const used = Number(store.db.prepare('SELECT value FROM meta WHERE key = ?').get(k)?.value || 0);
+    if (used >= burnerCfg.autobuyPerDay) return false;
+    store.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(k, String(used + 1));
+    return true;
+  });
+  const unreserve = (now) => store.tx(() => {
+    const k = dayKey(now);
+    const used = Number(store.db.prepare('SELECT value FROM meta WHERE key = ?').get(k)?.value || 0);
+    if (used > 0) store.db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(String(used - 1), k);
+  });
+  async function buyOne(country) {
+    const q = new URLSearchParams({ VoiceEnabled: 'true', SmsEnabled: 'true', PageSize: '10' });
+    const r = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/AvailablePhoneNumbers/${country}/Local.json?${q}`, { headers: { authorization: auth }, signal: AbortSignal.timeout(15_000) });
+    const found = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`search in ${country}: ${String(found.message || r.status).slice(0, 200)}`);
+    const number = (found.available_phone_numbers || []).map((a) => a.phone_number)
+      .find((n) => E164_RE.test(String(n)) && !PREMIUM_RE.test(n));
+    if (!number) return null;
+    const b = await fetchImpl(`${API}/Accounts/${cfg.accountSid}/IncomingPhoneNumbers.json`, {
+      method: 'POST',
+      headers: { authorization: auth, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        PhoneNumber: number,
+        VoiceUrl: `${cfg.publicUrl}/api/phone/incoming`, VoiceMethod: 'POST',
+        SmsUrl: `${cfg.publicUrl}/api/phone/sms`, SmsMethod: 'POST',
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const bought = await b.json().catch(() => ({}));
+    if (!b.ok) throw new Error(`buying ${number}: ${String(bought.message || b.status).slice(0, 200)}`);
+    return { number: String(bought.phone_number || number), sid: String(bought.sid || '') };
+  }
+  async function autobuy() {
+    if (buying || !burnerCfg.autobuyPerDay) return 0;
+    buying = true;
+    let n = 0;
+    try {
+      while (poolState().low) {
+        const now = Date.now();
+        if (!reserve(now)) { log(`[phone] burner autobuy: today's limit of ${burnerCfg.autobuyPerDay} reached`); break; }
+        let got = null;
+        for (const country of burnerCfg.autobuyCountries) {
+          try { got = await buyOne(country); } catch (e) { log(`[phone] burner autobuy: ${e.message}`); }
+          if (got) { got.country = country; break; }
+        }
+        if (!got) { unreserve(now); break; } // nothing found or Twilio refused: try again at the next check
+        store.addToPool(got.number);
+        store.appendLedger({ kind: 'burner_bought', number: got.number, country: got.country, sid: got.sid });
+        log(`[phone] burner autobuy: bought ${got.number} (${got.country})`);
+        n++;
+      }
+    } finally { buying = false; }
+    return n;
   }
   function checkPool(now = Date.now()) {
     if (!burnerCfg.enabled || !burnerCfg.lowWater) return null;
     const st = poolState(now);
     if (!st.low) { poolAlertAt = 0; return null; }
+    if (burnerCfg.autobuyPerDay) lastBuy = autobuy().catch((e) => log(`[phone] burner autobuy: ${e.message}`));
     // (an alert stamped ahead of a clock that was set back does not hold the next one off)
     if (poolAlertAt && now - poolAlertAt >= 0 && now - poolAlertAt < POOL_ALERT_EVERY_MS) return null;
     poolAlertAt = now;
@@ -547,7 +623,7 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
   /** Drop rate-limit entries that have refilled (the relay calls this every minute). */
   const sweep = () => { for (const b of Object.values(buckets)) b.sweep(); };
 
-  return { http, ws, expire, sweep, grant, status, pushStatus, poolState, checkPool, burnersEnabled: burnerCfg.enabled };
+  return { http, ws, expire, sweep, grant, status, pushStatus, poolState, checkPool, autobought: () => lastBuy, burnersEnabled: burnerCfg.enabled };
 }
 
 /**

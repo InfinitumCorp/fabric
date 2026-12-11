@@ -226,8 +226,10 @@ Operator side (payment happens outside the relay, for example at `FABRIC_BURNER_
 | `POST /api/phone/bundles {"handle","size":1\|2\|5,"period":"month"\|"year","id"}` | record a paid bundle; `id` makes it idempotent (e.g. the order id), optional `expiresAt` |
 | `FABRIC_BURNER_COOLDOWN_DAYS` | how long a burned number rests (default 90) |
 | `FABRIC_BURNER_CHECKOUT_URL` | https page the app's **Get** buttons open, with `?bundle=&period=` and nothing about the account |
-| `FABRIC_BURNER_POOL_LOW` | warn when fewer numbers than this are free (default 0 = off). The relay logs it and `GET /api/phone/pool` shows `low: true`; nothing is bought |
+| `FABRIC_BURNER_POOL_LOW` | warn when fewer numbers than this are free (default 0 = off). The relay logs it and `GET /api/phone/pool` shows `low: true`; nothing is bought unless `FABRIC_BURNER_AUTOBUY` is set |
 | `FABRIC_BURNER_POOL_ALERT_URL` | optional https URL the relay POSTs `{event: "burner_pool_low", free, total, lent, lowWater, at}` to: once when the pool drops under the mark, then at most daily while it stays low. Nothing about accounts is sent |
+| `FABRIC_BURNER_AUTOBUY` | buy numbers from Twilio while the pool is under `FABRIC_BURNER_POOL_LOW`: at most this many a UTC day, counted across all relay processes on the database (default 0 = off). **Spends money** on the Twilio account. Each number gets local voice and SMS, its webhooks set to this relay, and a `burner_bought` ledger entry; `GET /api/phone/pool` shows `autobuy: {perDay, boughtToday, countries}`. A refused purchase is logged and doesn't count |
+| `FABRIC_BURNER_AUTOBUY_COUNTRIES` | ISO country codes to buy local numbers in, tried in order (default `US`) |
 
 New burners are rate-limited (6 at once, 12 a day per account) so nobody can churn through the pool.
 
@@ -745,7 +747,7 @@ Current status and the open question about this branch versus the Matrix build o
 5. **Transports**: ÆTHER mesh (burner records are already compatible: `aether-mesh` numbers), Spectre CRM logging (opt-in), E(O)N voice.
 6. **Buyer side**: built behind `FABRIC_DATA_SALES=1` (licensed buyers, noised and suppressed daily totals, every release in the ledger). Still to do: the buyer contract itself, and finer breakdowns (by country or app version) under the same budget.
 7. **Relay scale & privacy**: stronger sybil resistance than the registration work, the per-network cap on new addresses and `FABRIC_CID_REQUIRED` already give, and relays on several hosts (Postgres). Several relay processes on one host sharing one database are built (`FABRIC_PEERS`). Per-account storage caps are built: posts in large groups and channels by plan, and envelopes waiting for all of an account's devices together (`FABRIC_ACCOUNT_QUEUE_MAX_MB`).
-8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low. Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
+8. **Burner numbers, further**: live-mode billing, and buying pool numbers from Twilio automatically when the pool runs low (`FABRIC_BURNER_AUTOBUY`, off by default). Built: numbers outside +1 (pools by country, picked per burner), and Stripe test-mode checkout per bundle (`FABRIC_BURNER_CHECKOUT_LINKS`, `burner_checkout`; the signed webhook adds the bundle and extends it on each paid invoice).
 
 ## Repository layout: two client lines
 

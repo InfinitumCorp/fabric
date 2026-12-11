@@ -761,6 +761,6 @@ This repository holds two FABRIC client lines, kept side by side:
 | `server/docker-compose.yml` | Local Synapse dev server for the Matrix track | see `PROGRESS.md` |
 | `landing/` | Public landing page (#12) | Wrangler |
 
-CI: `.github/workflows/relay.yml` runs `npm test`; `.github/workflows/android.yml` builds `android-native/`.
+CI (`.github/workflows/`): `relay.yml` runs `npm test`; `android.yml` lints, tests and builds `android-native/` and lints and builds the `android/` WebView shell; `app-core.yml` runs the app's core tests and typecheck, checks the landing scripts parse and scans client code for Stripe keys; `core.yml` tests and typechecks `core/`; `desktop.yml` runs the desktop smoke test against a throwaway relay; `unsigned-apple.yml` makes unsigned macOS and iOS builds (pushes touching `desktop/` or `app/` only); `auto-deploy.yml` deploys the landing page once every check on a `main` commit is green.
 
 No licence file has been added. Infinitum Corporation has not chosen a licence for this repository.

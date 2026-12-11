@@ -222,8 +222,15 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
     });
   }
 
+  // windows of people who stopped asking are dropped now and then, or the map kept one entry for
+  // everyone who ever wrote to Scalvs for as long as the relay ran
+  let windowsSweptAt = 0;
   function allowTask(handle) {
     const t = now();
+    if (!(t - windowsSweptAt >= 0 && t - windowsSweptAt < TASK_WINDOW_MS)) {
+      windowsSweptAt = t;
+      for (const [h, xs] of windows) if (!xs.some((x) => t - x >= 0 && t - x < TASK_WINDOW_MS)) windows.delete(h);
+    }
     // tasks stamped ahead of the clock (it was set back since) do not count: they would block the
     // person for as long as the clock was off
     const recent = (windows.get(handle) || []).filter((x) => t - x >= 0 && t - x < TASK_WINDOW_MS);

@@ -3,7 +3,7 @@
 // with PKCE S256 and a nonce; the IdP returns to https://infinitumfabric.app/cid/rn, which hands code
 // and state to infinitumfabric-app://cid/return. The ID token is verified against the issuer's JWKS
 // (ES256, iss, aud, exp, nonce) before the session is kept; the person is keyed by its sub.
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
@@ -139,7 +139,12 @@ export function useCumulusId() {
 export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // `disabled={busy}` applies only after the next render; a quick second tap would start a second
+  // sign-in that fails while the first browser is still open
+  const running = useRef(false);
   const start = async (create: boolean) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError("");
     try {
@@ -148,6 +153,7 @@ export function CumulusIdSignIn({ onSignedIn }: { onSignedIn: (s: CidSession) =>
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed. Please try again.");
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };

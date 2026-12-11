@@ -34,11 +34,13 @@ fun FabricAdBanner() {
     val started = remember { AtomicBoolean(false) }
     val holder = remember { FrameLayout(activity) }
     DisposableEffect(activity) {
+        // consent answers can arrive after the banner left the screen: load nothing then
+        val disposed = AtomicBoolean(false)
         val consent = UserMessagingPlatform.getConsentInformation(activity)
         val startSdk = {
-            if (started.compareAndSet(false, true)) {
+            if (!disposed.get() && started.compareAndSet(false, true)) {
                 Thread { MobileAds.initialize(activity) {} }.start()
-                activity.runOnUiThread { load(activity, holder, npa = !consent.canRequestAds()) }
+                activity.runOnUiThread { if (!disposed.get()) load(activity, holder, npa = !consent.canRequestAds()) }
             }
         }
         consent.requestConsentInfoUpdate(
@@ -55,7 +57,13 @@ fun FabricAdBanner() {
             },
         )
         if (consent.canRequestAds()) startSdk()
-        onDispose { }
+        onDispose {
+            // an AdView left alive keeps refreshing (network, battery) and holds the activity
+            disposed.set(true)
+            started.set(false)
+            for (i in 0 until holder.childCount) (holder.getChildAt(i) as? AdView)?.destroy()
+            holder.removeAllViews()
+        }
     }
     AndroidView(factory = { holder })
 }
@@ -78,6 +86,7 @@ private fun load(activity: Activity, slot: FrameLayout, npa: Boolean) {
             }
         }
     }
+    for (i in 0 until slot.childCount) (slot.getChildAt(i) as? AdView)?.destroy()
     slot.removeAllViews()
     slot.addView(ad)
     val req = AdRequest.Builder()

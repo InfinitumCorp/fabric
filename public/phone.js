@@ -70,6 +70,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   let incoming = null;   // Twilio Call ringing here
   let callInfo = null;   // { who, dir, since }
   const events = new Map(); // seq → event
+  // refreshLog() rebuilds `events` from the relay's log after decrypting every row; a pushed event
+  // (or a text sent here) that lands meanwhile isn't in that snapshot and must survive the rebuild,
+  // and of two overlapping refreshes only the newer one may rebuild
+  let logRun = 0;
+  let arrivals = 0;
+  const arrivedAt = new Map(); // seq → arrival number
 
   // ---------- which number ----------
   const activeBurners = () => book().records.filter((r) => r.state === 'active' && r.network === 'pstn');
@@ -159,7 +165,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   function onIncoming(call) {
     const from = call.customParameters?.get?.('from') || call.parameters?.From || 'Unknown caller';
     const via = call.customParameters?.get?.('via') || null;
-    if (active || incoming || inCall()) { call.reject(); return; }
+    if (active || incoming || dialing || inCall()) { call.reject(); return; }
     incoming = call;
     callInfo = { who: from, dir: 'in', since: null, via };
     call.on('cancel', () => done());
@@ -167,13 +173,16 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     renderCall();
   }
 
+  // a second tap on Call while the first is still connecting must not place a second (billed) call
+  let dialing = false;
   async function dial(raw) {
     if (!canPhone()) return note('This account has no phone number yet.');
-    if (active || incoming) return;
+    if (active || incoming || dialing) return;
     if (inCall()) return note('Finish your FabriC++ call first.');
     const to = toE164(raw, status.countries?.[0] || '+1');
     if (!to) return note('Enter a full phone number, like +1 555 123 4567.');
     const via = lineOf(to);
+    dialing = true;
     try {
       const d = await ensureDevice();
       const call = await d.connect({ params: { To: to, ...(via ? { Via: via } : {}) } });
@@ -181,20 +190,26 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       if (callInfo) { callInfo.via = via; renderCall(); }
     } catch (e) {
       note(`Could not place the call: ${e.message || e}`);
+    } finally {
+      dialing = false;
     }
   }
 
+  // one text at a time: a second tap on Send while the first is on its way would send (and bill) it twice
+  let texting = false;
   async function sendText(raw, text) {
     if (!canPhone()) return note('This account has no phone number yet.');
     const to = toE164(raw, status.countries?.[0] || '+1');
     if (!to) return note('Enter a full phone number, like +1 555 123 4567.');
-    if (!text.trim()) return;
+    if (!text.trim() || texting) return;
     const via = lineOf(to);
+    texting = true;
     try {
       const r = await request({ type: 'sms_send', to, text, ...(via ? { via } : {}) });
       const opened = await reveal(r.event);
       if (opened) {
         events.set(opened.seq, opened);
+        arrivedAt.set(opened.seq, ++arrivals);
         noteFabric([opened]);
       }
       $('phone-text').value = '';
@@ -202,6 +217,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       renderLog();
     } catch (e) {
       note(`Text not sent: ${e.message}`);
+    } finally {
+      texting = false;
     }
   }
 
@@ -291,6 +308,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     if (!opened) return;
     e = opened;
     events.set(e.seq, e);
+    arrivedAt.set(e.seq, ++arrivals);
     // someone reached you on a burner: answering them uses that burner too
     if (e.dir === 'in' && e.via && e.peer && e.peer !== 'unknown' && !book().byPeer[e.peer]) {
       const r = recordOf(e.via);
@@ -303,6 +321,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   }
 
   async function refreshLog() {
+    const run = ++logRun;
+    const mark = arrivals;
     try {
       const r = await request({ type: 'phone_log' });
       const list = [];
@@ -310,8 +330,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
         const opened = await reveal(e);
         if (opened) list.push(opened);
       }
+      if (run !== logRun) return;
+      const newer = [...events.values()].filter((e) => (arrivedAt.get(e.seq) || 0) > mark);
+      for (const [seq, n] of arrivedAt) if (n <= mark) arrivedAt.delete(seq);
       events.clear();
       for (const e of list) events.set(e.seq, e);
+      for (const e of newer) if (!events.has(e.seq)) events.set(e.seq, e);
       renderLog();
       noteFabric(list);
     } catch { /* offline */ }
@@ -372,9 +396,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     }
   }
 
+  // one change at a time: overlapping ones could leave on screen a code other than the one the relay keeps
+  let settingCode = false;
   async function setCode(on) {
     const key = accountKey();
-    if (!key) return;
+    if (!key || settingCode) return;
+    settingCode = true;
     const code = on ? newBurnCode() : null;
     try {
       const signed = await signBurnCode(key, { handle: handle(), hash: on ? await burnCodeHash(code) : '' });
@@ -386,6 +413,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
         : 'The emergency burn code is off.';
     } catch (e) {
       $('burner-code-note').textContent = `Could not save the code: ${e.message}`;
+    } finally {
+      settingCode = false;
     }
   }
 

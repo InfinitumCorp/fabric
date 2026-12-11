@@ -9,7 +9,7 @@ Product spec: https://infinitum-corporation.vercel.app/products/fabric
 ```bash
 npm install
 npm start          # http://localhost:8787
-npm test           # relay, crypto and client tests (230+): Scalvs (+scalvs.veil tasks), linked phone numbers, groups, photos, files and voice messages, read receipts, typing, pinned/muted/archived chats, message actions (reply, edit, delete, reactions, forward), post-quantum session setup, Supabase snapshots, burner numbers, open on-device models and outgoing translation, calls at scale (TURN, simulcast, SFU nodes), Cumulus://ID sign-in, on-device AI, QR linking, sealed sender, large calls (SFU), phone, group calls, relay hardening, frame crypto, devices, backups, vault, ratchet, sessions, economy
+npm test           # relay, crypto and client tests (420+): Scalvs (+scalvs.veil tasks), linked phone numbers, groups, photos, files and voice messages, read receipts, typing, pinned/muted/archived chats, message actions (reply, edit, delete, reactions, forward), post-quantum session setup, Supabase snapshots, burner numbers, open on-device models and outgoing translation, calls at scale (TURN, simulcast, SFU nodes), Cumulus://ID sign-in, on-device AI, QR linking, sealed sender, large calls (SFU), phone, group calls, relay hardening, frame crypto, devices, backups, vault, ratchet, sessions, economy
 ```
 
 To try two users in one browser, open `http://localhost:8787/?profile=alex` and
@@ -140,7 +140,9 @@ How the sign-in works:
 1. The relay starts it on your socket. It makes the state, the nonce and the PKCE verifier and keeps them.
 2. A sign-in window goes to CID. If pop-ups are blocked, you get a link to a new tab instead.
 3. CID sends that window back to `/cid-callback.html`, which passes the code to the FabriC++ tab over a
-   same-origin BroadcastChannel.
+   same-origin BroadcastChannel. In the Android app the sign-in window is the phone's browser, which can't
+   reach the app's page: for a sign-in the app started, the relay redirects the browser to
+   `intent://cid?state=…&code=…` (scheme `fabric`), and the app passes code and state to its page the same way.
 4. That tab hands the code to the relay over the socket that started the sign-in. The relay swaps it for an
    ID token itself and checks it: ES256 or RS256 against CID's published keys, issuer, audience, expiry and nonce.
 

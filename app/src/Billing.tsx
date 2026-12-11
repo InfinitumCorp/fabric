@@ -3,7 +3,7 @@
 // key: it sends the person's Cumulus ID access token and opens the Checkout / portal URL it returns.
 // Stripe sends the browser back to https://infinitumfabric.app/billing/rn, which hands the result to
 // infinitumfabric-app://billing/return. Hidden on MIL editions (EXPO_PUBLIC_EDITION=mil).
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import * as WebBrowser from "expo-web-browser";
 import { theme } from "./core/theme";
@@ -36,16 +36,29 @@ export function Billing({ token }: { token: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState("");
 
+  // Only the newest refresh may set state: an answer for an older token (another session) or an
+  // earlier refresh must not overwrite a newer plan, and nothing is set after the card is gone.
+  const run = useRef(0);
   const refresh = useCallback(() => {
-    client.catalog().then(setPlans).catch(() => setError("Plans could not be loaded."));
+    const mine = ++run.current;
+    const live = () => run.current === mine;
+    client.catalog().then((p) => live() && setPlans(p)).catch(() => live() && setError("Plans could not be loaded."));
     client
       .fabricPlan()
-      .then(setCurrent)
-      .catch((e: Error) => setError(e.message));
+      .then((c) => live() && setCurrent(c))
+      .catch((e: Error) => live() && setError(e.message));
   }, [client]);
-  useEffect(refresh, [refresh]);
+  useEffect(() => {
+    refresh();
+    return () => { run.current++; };
+  }, [refresh]);
 
+  // `disabled={busy !== null}` only applies after the next render: two quick taps both got here and
+  // opened two checkouts. The ref blocks the second tap at once.
+  const opening = useRef(false);
   const open = async (key: string, getUrl: () => Promise<string>) => {
+    if (opening.current) return;
+    opening.current = true;
     setBusy(key);
     setError("");
     setNotice(null);
@@ -56,6 +69,7 @@ export function Billing({ token }: { token: string }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Billing is not available right now.");
     } finally {
+      opening.current = false;
       setBusy(null);
     }
   };

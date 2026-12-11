@@ -185,12 +185,12 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
    * Start a sign-in for `owner` (the socket that asked). Returns the URL for the sign-in window.
    * `create` opens Cumulus://ID on its sign-up page; after sign-up it comes back here signed in.
    */
-  async function begin(owner, purpose, { create = false } = {}) {
+  async function begin(owner, purpose, { create = false, app = null } = {}) {
     const c = await discover();
     const state = b64url(randomBytes(24));
     const nonce = b64url(randomBytes(24));
     const { verifier, challenge } = pkce();
-    flows.set(state, { owner, purpose, nonce, verifier, expires: now() + FLOW_TTL_MS });
+    flows.set(state, { owner, purpose, nonce, verifier, expires: now() + FLOW_TTL_MS, ...(app === 'android' ? { app } : {}) });
     const search = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirectUri, scope: 'openid email profile',
       state, nonce, code_challenge: challenge, code_challenge_method: 'S256', prompt: create ? 'create' : 'select_account',
@@ -228,8 +228,17 @@ export function createCid({ issuer, clientId, clientSecret = null, redirectUri, 
     };
   }
 
+  /**
+   * 'android' when this sign-in was started in the Android app. Its sign-in window is the phone's
+   * browser, which cannot reach the app's page, so the way back goes through the app instead.
+   */
+  const appFor = (state) => {
+    const flow = typeof state === 'string' && flows.get(state);
+    return flow && flow.expires >= now() ? flow.app || null : null;
+  };
+
   const forget = (owner) => { for (const [s, f] of flows) if (f.owner === owner) flows.delete(s); };
   const sweep = () => { const t = now(); for (const [s, f] of flows) if (f.expires < t) flows.delete(s); };
 
-  return { begin, finish, forget, sweep, discover };
+  return { begin, finish, forget, sweep, discover, appFor, redirectUri };
 }

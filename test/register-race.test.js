@@ -79,3 +79,35 @@ test('a socket that signs in again as another device gives up the first; consent
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(await ledger(), n + 1);
 });
+
+test('upload_prekeys: a device removed while its prekeys were being checked keeps none', async (t) => {
+  const { generateSignedPreKey, generateOneTimePreKeys, publicPreKeys } = await import('../shared/ratchet.js');
+  const { deviceAddr } = await import('../shared/devices.js');
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  for (let round = 0; round < 3; round++) {
+    const acct = await generateSigningKey();
+    const devs = await Promise.all([0, 1].map(async () => ({ id: newDeviceId(), keys: await generateUserIdentity() })));
+    const entry = (d) => ({ id: d.id, name: 'test', dh: d.keys.dh.publicJwk, sig: d.keys.sig.publicJwk, addedAt: 1 });
+    const handle = `@prerace${round}.veil`;
+    const v1 = await signDeviceList(acct.privateJwk, { handle, version: 1, account: acct.publicJwk, devices: devs.map(entry) });
+    const socks = [];
+    for (const d of devs) {
+      const c = client(relay.port);
+      t.after(() => c.ws.terminate());
+      const hello = await c.next((m) => m.type === 'hello');
+      c.send({ type: 'register', handle, deviceId: d.id, list: v1, proof: await ownershipProof(d.keys.dh.privateJwk, hello.relayKey, hello.nonce) });
+      assert.equal((await c.next((m) => m.type === 'registered' || m.type === 'error')).type, 'registered');
+      socks.push(c);
+    }
+    const [a, b] = socks;
+    const spk = await generateSignedPreKey(devs[1].keys.sig.privateJwk, 1);
+    const up = publicPreKeys(spk, await generateOneTimePreKeys(1, 3));
+    const v2 = await signDeviceList(acct.privateJwk, nextDeviceList(v1.payload, { remove: [devs[1].id] }));
+    b.send({ type: 'upload_prekeys', ...up }); // still checking its signatures when...
+    await a.ask({ type: 'update_devices', list: v2 }, 'devices_updated'); // ...the account removes it
+    await new Promise((r) => setTimeout(r, 150));
+    const addr = deviceAddr(handle, devs[1].id);
+    assert.equal(relay.store.getSpk(addr), null, `round ${round}: no signed prekey kept for the removed device`);
+  }
+});

@@ -491,7 +491,16 @@ export function installDesk(api) {
   function sweepExpired() {
     if (!db().handle) return;
     let gone = 0;
-    for (const t of Object.values(db().threads || {})) gone += expireThread(t);
+    for (const t of Object.values(db().threads || {})) {
+      if (!Array.isArray(t)) continue;
+      const before = t.map((m) => m.id);
+      const n = expireThread(t);
+      if (!n) continue;
+      gone += n;
+      // a disappeared picture or file must not stay reachable in memory until the page closes
+      const left = new Set(t.map((m) => m.id));
+      for (const id of before) if (!left.has(id)) api.dropBlob?.(id);
+    }
     if (!gone) return;
     api.persist(); api.renderContacts();
     if (active()) api.renderMessages();

@@ -555,7 +555,14 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
   for (const r of createDlg.querySelectorAll('input[name="spc-vis"]')) r.onchange = syncCreate;
   $('spc-cancel').onclick = () => createDlg.close();
+  // one create at a time: a double click made the group or channel twice
+  let creating = false;
   $('spc-ok').onclick = async () => {
+    if (creating) return;
+    creating = true;
+    try { await createSpace(); } finally { creating = false; }
+  };
+  async function createSpace() {
     const pub = createKind === 'channel' && createDlg.querySelector('input[name="spc-vis"]:checked').value === 'public';
     try {
       if (pub && !channelHandle($('spc-handle').value)) throw new Error('Pick an address like +name.veil (2–24 letters, digits or _).');
@@ -569,7 +576,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       await openSpace(space.id);
       openInfo();
     } catch (e) { $('spc-error').textContent = e.message; }
-  };
+  }
 
   let joinTarget = null;
   function parseJoin(text) {
@@ -589,7 +596,14 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
   $('spj-cancel').onclick = () => joinDlg.close();
   $('spj-in').oninput = () => { joinTarget = null; $('spj-ok').textContent = 'Look up'; $('spj-preview').replaceChildren(); };
+  // one look-up or join at a time: a second click while the first was out joined twice or looked up again
+  let joining = false;
   $('spj-ok').onclick = async () => {
+    if (joining) return;
+    joining = true;
+    try { await lookUpOrJoin(); } finally { joining = false; }
+  };
+  async function lookUpOrJoin() {
     $('spj-error').textContent = '';
     try {
       if (!joinTarget) {
@@ -611,7 +625,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       await refresh();
       await openSpace(t.space.id);
     } catch (e) { $('spj-error').textContent = e.message; }
-  };
+  }
   $('sp-new-channel').onclick = () => openCreate('channel');
   $('sp-new-group').onclick = () => openCreate('group');
   $('sp-join-btn').onclick = () => openJoin();
@@ -734,14 +748,18 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     $('pl-badge').checked = Boolean(p.showBadge);
     renderBadge();
   }
+  // one checkout at a time: a double click opened two Stripe sessions (two subscriptions if both were paid)
+  let checkingOut = false;
   $('pl-get').onclick = async () => {
+    if (checkingOut) return;
+    checkingOut = true;
     try {
       const r = await request({ type: 'plus_checkout' });
       if (r.stub) { toast('FabriC++ Plus is on (test activation, no payment)'); return; }
       $('pl-msg').textContent = 'Opened the Stripe test-mode checkout. Plus turns on here when Stripe confirms the test payment.';
       if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That checkout link is not an https address.');
       window.open(r.url, '_blank', 'noopener,noreferrer');
-    } catch (e) { $('pl-msg').textContent = e.message; }
+    } catch (e) { $('pl-msg').textContent = e.message; } finally { checkingOut = false; }
   };
   $('pl-badge').onchange = async () => { try { plan = await request({ type: 'plus_badge', show: $('pl-badge').checked }); renderPlus(); } catch (e) { toast(e.message); } };
   function renderBadge() {

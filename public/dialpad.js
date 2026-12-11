@@ -47,6 +47,7 @@ export function mountDialpad(box, { input, onKey, back = Boolean(input) } = {}) 
       const stop = () => clearTimeout(timer);
       b.addEventListener('pointerup', stop);
       b.addEventListener('pointerleave', stop);
+      b.addEventListener('pointercancel', stop); // a touch that turns into a scroll ends here, not in pointerup
       b.addEventListener('click', () => { if (!plus) put('0'); plus = false; });
     } else {
       b.addEventListener('click', () => put(digit));
@@ -74,6 +75,7 @@ export function mountDialpad(box, { input, onKey, back = Boolean(input) } = {}) 
     del.addEventListener('pointerdown', () => { hold = setTimeout(() => { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); }, 700); });
     del.addEventListener('pointerup', () => clearTimeout(hold));
     del.addEventListener('pointerleave', () => clearTimeout(hold));
+    del.addEventListener('pointercancel', () => clearTimeout(hold));
     box.append(del);
   }
   return box;

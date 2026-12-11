@@ -322,3 +322,43 @@ test('ID tokens: signature, algorithm, issuer, audience, time and nonce are all 
   await assert.rejects(verifyIdToken(`${enc([1])}.${enc(good)}.AAAA`, opts), /malformed token/);
   await assert.rejects(verifyIdToken(make(good, { header: { alg: 'toString', kid: 'k1' } }), opts), /not allowed/);
 });
+
+test('a sign-in started in the Android app comes back through the app; others land on the page', async () => {
+  const env = await setup();
+  const base = `http://localhost:${env.relay.port}`;
+  try {
+    const c = client(env.relay.port);
+    await c.next((m) => m.type === 'hello');
+    const { state, url } = await c.ask({ type: 'cid_begin', purpose: 'restore', app: 'android' }, 'cid_started');
+    const back = await signInWindow(url, 0);
+    assert.equal(back.pathname, '/cid-callback.html');
+    // the phone's browser arrives here: it is sent on to the app, code and state intact
+    const r = await fetch(`${base}${back.pathname}${back.search}`, { redirect: 'manual' });
+    assert.equal(r.status, 302);
+    const loc = r.headers.get('location');
+    assert.match(loc, /^intent:\/\/cid\?/);
+    assert.match(loc, /#Intent;scheme=fabric;S\.browser_fallback_url=[^;]+;end$/);
+    const handed = new URLSearchParams(loc.slice('intent://cid?'.length, loc.indexOf('#')));
+    assert.equal(handed.get('state'), state);
+    assert.equal(handed.get('code'), back.searchParams.get('code'));
+    // without the app the browser falls back to the page itself, which is served (no loop)
+    const fallback = new URL(decodeURIComponent(/S\.browser_fallback_url=([^;]+)/.exec(loc)[1]));
+    assert.equal(fallback.pathname, '/cid-callback.html');
+    assert.equal(fallback.searchParams.get('via'), 'browser');
+    assert.equal((await fetch(`${base}${fallback.pathname}${fallback.search}`, { redirect: 'manual' })).status, 200);
+    // the app's page then finishes on the socket that started it, as anywhere else
+    const done = await c.ask({ type: 'cid_finish', state: handed.get('state'), code: handed.get('code') }, 'cid_done');
+    assert.equal(done.purpose, 'restore');
+
+    // a browser sign-in (no app) and an unknown state get the page, never a redirect
+    const web = await c.ask({ type: 'cid_begin', purpose: 'restore' }, 'cid_started');
+    const webBack = await signInWindow(web.url, 0);
+    assert.equal((await fetch(`${base}${webBack.pathname}${webBack.search}`, { redirect: 'manual' })).status, 200);
+    assert.equal((await fetch(`${base}/cid-callback.html?state=nope&code=x`, { redirect: 'manual' })).status, 200);
+    // any other app name is not a way back
+    const odd = await c.ask({ type: 'cid_begin', purpose: 'restore', app: 'ios' }, 'cid_started');
+    const oddBack = await signInWindow(odd.url, 0);
+    assert.equal((await fetch(`${base}${oddBack.pathname}${oddBack.search}`, { redirect: 'manual' })).status, 200);
+    c.close();
+  } finally { await env.close(); }
+});

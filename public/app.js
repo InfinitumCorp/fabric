@@ -62,6 +62,27 @@ function applyTheme(t) {
 try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { applyTheme('system'); }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { /* */ } });
 
+// Android app: a WebView does not download blob: links, so backups, exported chats and received
+// files saved nothing there. The shell takes the bytes and asks where to save them (Android's own
+// "Save to" picker). Browsers download as before.
+if (typeof window.FabricShell?.saveFile === 'function') {
+  // the Blob behind each blob: URL, read directly (the page's CSP does not let fetch() open blob: URLs)
+  const shellBlobs = new Map();
+  const createUrl = URL.createObjectURL.bind(URL);
+  const revokeUrl = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (o) => { const u = createUrl(o); if (o instanceof Blob) shellBlobs.set(u, o); return u; };
+  URL.revokeObjectURL = (u) => { shellBlobs.delete(u); revokeUrl(u); };
+  document.addEventListener('click', (e) => {
+    const a = e.target?.closest?.('a[download]');
+    const b = a && shellBlobs.get(String(a.href));
+    if (!b) return;
+    e.preventDefault();
+    const name = a.download || 'download';
+    blobB64(b).then((b64) => window.FabricShell.saveFile(name, (b.type || '').split(';')[0].trim().toLowerCase(), b64))
+      .catch((err) => console.warn('save file', err));
+  }, true);
+}
+
 const LINK_DEVICE = 'FABRIC/v3/link/device';
 const LINK_DONE = 'FABRIC/v3/link/done';
 const HISTORY_SNAPSHOT = 200; // messages per conversation copied to a newly linked device
@@ -1762,6 +1783,10 @@ function renderKeyWarning() {
   );
   const btn = el('button', 'ghost', 'Accept new key');
   btn.onclick = async () => {
+    // a second click (the button stays up until the session reset below finishes) found no pending
+    // key and pinned `undefined`: the next lookup then re-pinned whatever key it got, with no warning
+    if (!c.pendingAccount || !c.pendingList) return;
+    btn.disabled = true;
     const peer = active;
     c.account = c.pendingAccount; c.list = c.pendingList; c.verified = false;
     delete c.pendingAccount; delete c.pendingList;
@@ -2403,6 +2428,7 @@ async function deleteChat(key) {
   if (g && inGroup(g)) await leaveGroup(key);
   if (g) delete groupsOf()[g.id];
   else if (db.contacts[key]) db.contacts[key].viaGroup = true; // stays a known contact, out of the list
+  for (const m of db.threads[key] || []) dropBlob(m.id); // its pictures and files leave memory too
   delete db.threads[key]; delete db.unread[key]; delete prefsOf()[key];
   if (active === key) closeThread();
   persist(); renderContacts();
@@ -3096,8 +3122,18 @@ if (new URLSearchParams(location.search).get('media') === 'test') {
   globalThis.__fabricQr = { draw: drawQr, read: readQr, startLink };
 }
 
-async function removeDevice(id) {
+// One removal at a time: each signs the next list from db.self.list, so a second removal started
+// before the first was stored signed a list that still had the first device and was refused.
+let removeChain = Promise.resolve();
+function removeDevice(id) {
+  const run = removeChain.then(() => removeDeviceNow(id));
+  removeChain = run.catch(() => {});
+  return run;
+}
+
+async function removeDeviceNow(id) {
   const msg = $('dev-msg');
+  if (!db.self.list.payload.devices.some((d) => d.id === id)) { renderSecurity(); return; }
   try {
     const list = await signDeviceList(identity.account.privateKey, nextDeviceList(db.self.list.payload, { remove: [id] }));
     await request({ type: 'update_devices', list });
@@ -3111,6 +3147,16 @@ async function removeDevice(id) {
 }
 
 // ---------- backup & restore ----------
+// One backup at a time. Each run without a typed key makes a new recovery key: two at once (a double
+// click, or a file backup during Save to Cumulus) sealed two copies under two keys and showed only
+// the last key, which might not open the copy kept.
+let backupBusy = false;
+async function oneBackup(fn) {
+  if (backupBusy) throw new Error('A backup is already being made. Wait for it to finish.');
+  backupBusy = true;
+  try { return await fn(); } finally { backupBusy = false; }
+}
+
 /** An encrypted backup, under the recovery key typed in (if any) or a new one. */
 async function makeBackup() {
   const typed = $('backup-reuse').value.trim();
@@ -3134,12 +3180,14 @@ $('backup-form').onsubmit = async (e) => {
   const msg = $('backup-msg');
   msg.className = 'small'; msg.textContent = '';
   try {
-    const { file, reused } = await makeBackup();
+    const { file, reused } = await oneBackup(makeBackup);
     const blob = new Blob([JSON.stringify(file)], { type: 'application/json' });
     const a = el('a');
     a.href = URL.createObjectURL(blob);
     a.download = `fabric-backup-${db.handle.slice(1).replace('.veil', '')}-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); // in the page, so the Android app's save handler sees the click
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     msg.textContent = reused ? 'Backup file downloaded. It opens with the recovery key you entered.' : 'Backup file downloaded.';
   } catch (err) {
@@ -3226,13 +3274,28 @@ function cidMirrorFirst() {
   return THROTTLED_ZONES.test(zone) || langs.some((l) => /^(ru|be)\b/i.test(l));
 }
 
-async function cidSignIn(purpose, note, { create = false } = {}) {
+// A second tap while a sign-in of the same kind is open joins it instead of starting another flow
+// (which re-pointed the window, and the first flow then failed with "timed out" ten minutes later).
+const cidInFlight = new Map(); // purpose -> promise
+function cidSignIn(purpose, note, opts) {
+  const open = cidInFlight.get(purpose);
+  if (open) return open;
+  const p = cidSignInOnce(purpose, note, opts).finally(() => { cidInFlight.delete(purpose); });
+  cidInFlight.set(purpose, p);
+  return p;
+}
+
+async function cidSignInOnce(purpose, note, { create = false } = {}) {
   if (!cidChannel) throw new Error('This browser cannot do Cumulus://ID sign-in.');
   if (!hello) throw new Error('Relay not reachable yet — try again in a moment.');
   // opened right away, inside the tap, so pop-up blockers allow it
   const win = window.open('', 'fabric-cid', 'popup,width=480,height=700');
   let started;
-  try { started = await request({ type: 'cid_begin', purpose, ...(create ? { create: true } : {}) }); } catch (e) { win?.close(); throw e; }
+  // in the Android app the sign-in window is the phone's browser, which can't reach this page: the
+  // relay then sends the browser back through the app, which passes code and state to this page
+  let app = {};
+  try { if (window.FabricShell?.takesCidReturn?.() === true) app = { app: 'android' }; } catch { /* a browser */ }
+  try { started = await request({ type: 'cid_begin', purpose, ...(create ? { create: true } : {}), ...app }); } catch (e) { win?.close(); throw e; }
   const hosts = [started.url, ...(Array.isArray(started.mirrors) ? started.mirrors : [])];
   if (hosts.length > 1 && cidMirrorFirst()) hosts.push(hosts.shift());
   const [first, other] = hosts;
@@ -3374,8 +3437,11 @@ $('backup-cloud').onclick = async () => {
   try {
     // read now: a status update during the upload redraws the switch
     const keep = $('backup-auto').checked && !$('backup-auto').disabled;
-    const { file, reused, recovery } = await makeBackup();
-    await uploadToCumulus(file);
+    const { reused, recovery } = await oneBackup(async () => {
+      const made = await makeBackup();
+      await uploadToCumulus(made.file);
+      return made;
+    });
     // "Keep it up to date": this device keeps the key, inside its encrypted vault, to seal the daily copy
     autoWanted = false;
     if (keep) db.cloudAuto = { key: recovery, at: Date.now() };
@@ -3435,8 +3501,11 @@ async function autoBackup() {
     auto: db.cloudAuto, primary: db.primary, linked: Boolean(cidState?.linked),
     passphrase: (await vault.meta())?.mode === 'passphrase', online: registered,
   });
-  if (state !== 'due') return;
+  // not beside a manual backup: an automatic upload under the old key finishing after Save to Cumulus
+  // put a new key's copy there would leave a copy only the old key opens
+  if (state !== 'due' || backupBusy) return;
   autoBackupRunning = true;
+  backupBusy = true;
   const auto = db.cloudAuto;
   auto.tried = Date.now();
   try {
@@ -3448,6 +3517,7 @@ async function autoBackup() {
     if (db.cloudAuto === auto) auto.error = String(err.message || err).slice(0, 200);
   } finally {
     autoBackupRunning = false;
+    backupBusy = false;
     persist();
     renderCid();
   }
@@ -3864,6 +3934,7 @@ $('thread-search').onsubmit = (e) => e.preventDefault();
 $('thread-search-q').oninput = (e) => { threadQuery = e.target.value.trim().toLowerCase(); renderMessages(); };
 $('clear-chat').onclick = () => {
   if (!active || !confirm(`Delete every message in ${chatName(active)} from this device? Others keep their copy.`)) return;
+  for (const m of db.threads[active] || []) dropBlob(m.id); // its pictures and files leave memory too
   db.threads[active] = [];
   persist(); renderMessages(); renderContacts();
 };
@@ -3886,7 +3957,7 @@ $('composer').addEventListener('submit', () => setTimeout(growText));
 desk = installDesk({
   $, el, toast, svgIcon, profile: PROFILE,
   db: () => db, active: () => active, persist, prefsOf, userPrefs, setChatPref, chatKeys, chatName, chatAvatar, isGroupKey,
-  openThread, renderContacts, renderThreadHead, switchTab, openThreadSearch, jumpTo, blobUrl, growText, sendAttachment,
+  openThread, renderContacts, renderThreadHead, switchTab, openThreadSearch, jumpTo, blobUrl, dropBlob, growText, sendAttachment,
   sendText: (...a) => sendText(...a), composeMode: () => composeCtx?.mode || null,
   replyExtra: () => { if (composeCtx?.mode !== 'reply') return {}; const r = { reply: composeCtx.quote }; clearComposeCtx(); return r; },
   startEdit: (m) => { setComposeCtx({ mode: 'edit', id: m.id, original: m.text }); $('text').value = m.text; growText(); $('text').focus(); },

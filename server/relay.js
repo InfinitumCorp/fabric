@@ -652,6 +652,24 @@ export async function createRelay({
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+    // Cumulus://ID back from a sign-in the Android app started: that sign-in ran in the phone's
+    // browser, whose page cannot reach the app's, so this hop sends the browser on to the app
+    // (fabric://cid, an Android intent link; a redirect, so the browser lets it open the app). The
+    // app hands code and state to its page, which finishes on the socket that started the sign-in,
+    // as everywhere else. Without the app, the browser falls back to this page (via=browser).
+    if (url.pathname === '/cid-callback.html' && cidSvc && !url.searchParams.has('via')
+      && cidSvc.appFor(url.searchParams.get('state')) === 'android') {
+      const back = new URLSearchParams();
+      for (const k of ['state', 'code', 'error', 'error_description']) {
+        const v = url.searchParams.get(k);
+        if (v != null) back.set(k, v.slice(0, k === 'code' ? 2048 : 512));
+      }
+      const fallback = new URL(cidSvc.redirectUri); // this page, at the address Cumulus://ID knows
+      fallback.search = `${back}&via=browser`;
+      const intent = `intent://cid?${back}#Intent;scheme=fabric;S.browser_fallback_url=${encodeURIComponent(fallback.toString())};end`;
+      res.writeHead(302, { location: intent, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+      return res.end();
+    }
     // static: /shared/* from shared/, everything else from public/
     if (modelProxy && await modelProxy.handle(req, res, url, clientIp(req))) return;
     if (VENDOR_AI[url.pathname]) {
@@ -826,7 +844,8 @@ export async function createRelay({
           try {
             // a new person can create their Cumulus://ID in the same flow (only when registering)
             const create = msg.create === true && purpose === 'register';
-            const { state, url, mirrors } = await cidSvc.begin(ws, purpose, { create });
+            const app = msg.app === 'android' ? 'android' : null;
+            const { state, url, mirrors } = await cidSvc.begin(ws, purpose, { create, app });
             return send(ws, { type: 'cid_started', ref: msg.ref, state, url, mirrors });
           } catch (e) {
             log(`[relay] CID unavailable: ${e.message}`);
@@ -1030,6 +1049,9 @@ export async function createRelay({
             if (!(await verifySignedPreKey(myDevice().sig, spk))) return fail('bad signed prekey');
             // the post-quantum half is optional (older clients), but if present it must verify
             if (spk.pq != null && !(await verifyPqPreKey(myDevice().sig, spk))) return fail('bad post-quantum prekey');
+            // checked while awaiting: this device may have been removed (its prekeys dropped) or signed
+            // in elsewhere meanwhile; storing now would leave prekeys for a device that is gone
+            if (online.get(me.addr) !== ws || !myDevice()) return fail('signed out');
             store.setSpk(me.addr, {
               id: Number(spk.id), pub: publicOnly(spk.pub), sig: String(spk.sig),
               ...(spk.pq ? { pq: { pub: String(spk.pq.pub), sig: String(spk.pq.sig) } } : {}),

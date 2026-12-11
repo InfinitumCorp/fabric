@@ -156,11 +156,13 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         let ok = false;
         p.checking = true;
         try { ok = await verifier.check(p.number, code); } catch (e) { return fail(e.message); } finally { p.checking = false; }
+        // a new code may have been requested while this one was checked: leave that one pending
+        const drop = () => { if (pending.get(me.handle) === p) pending.delete(me.handle); };
         if (!ok) {
-          if (++p.wrong >= MAX_WRONG) { pending.delete(me.handle); return fail('too many wrong codes; send a new one'); }
+          if (++p.wrong >= MAX_WRONG) { drop(); return fail('too many wrong codes; send a new one'); }
           return fail(`wrong code (${MAX_WRONG - p.wrong} tries left)`);
         }
-        pending.delete(me.handle);
+        drop();
         const before = store.numberLinkOf(me.handle);
         const prev = store.linkNumber(p.mac, me.handle, now(), before?.discoverable ?? false, await entryFor(oprfSk, p.number, me.handle));
         // a recycled number: whoever had it before loses the link, and is told

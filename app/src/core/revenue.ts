@@ -171,7 +171,10 @@ export function createRevenueClient(opts: Opts & { timeoutMs?: number }) {
     async becomeBusiness(name?: string): Promise<{ id: string; name: string; kind: string }> {
       const body: Record<string, string> = { kind: "business" };
       if (name && name.trim()) body.name = name.trim().slice(0, 200);
-      return call("POST", "/v1/me/org", body);
+      const data = await call("POST", "/v1/me/org", body);
+      // typed as strings for the caller: anything else in the answer is dropped, not passed on
+      const str = (v: unknown) => (typeof v === "string" ? v : "");
+      return { id: str(data.id), name: str(data.name), kind: str(data.kind) };
     },
     /** Stripe Checkout URL for a plan. */
     async startCheckout(planId: string, quantity: number, returnUrl: string): Promise<string> {

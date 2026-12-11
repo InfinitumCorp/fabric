@@ -27,6 +27,31 @@ async function sha256Hex(text: string) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** The body, or null past `max` bytes: stops reading there (a chunked upload has no length to check first). */
+export async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
 const validKeys = new Map<string, number>(); // hash -> checked at (ms)
 async function authorized(key: string | null) {
   if (!key || key.length < 32) return false;
@@ -56,8 +81,8 @@ Deno.serve(async (req: Request) => {
     if (req.method === "PUT") {
       // refuse a declared oversize body before buffering it
       if (Number(req.headers.get("content-length") ?? "0") > MAX_BYTES) return json({ error: "bad size" }, 413);
-      const body = new Uint8Array(await req.arrayBuffer());
-      if (body.length < 32 || body.length > MAX_BYTES) return json({ error: "bad size" }, 413);
+      const body = await readCapped(req, MAX_BYTES);
+      if (!body || body.length < 32) return json({ error: "bad size" }, 413);
       if (new TextDecoder().decode(body.subarray(0, 4)) !== "FBK1") return json({ error: "not a sealed snapshot" }, 400);
       const res = await fetch(object, {
         method: "POST",

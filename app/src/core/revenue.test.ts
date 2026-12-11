@@ -131,6 +131,13 @@ test("upgrade to Business switches the org to business, then opens Checkout with
   ]);
 });
 
+test("becoming a business returns the org as strings only", async () => {
+  const calls: Call[] = [];
+  const org = await client({ "POST /v1/me/org": { id: "org_1", name: { x: 1 }, kind: "business", extra: true } }, calls).becomeBusiness();
+  assert.deepEqual(org, { id: "org_1", name: "", kind: "business" });
+  assert.deepEqual(calls[0].body, { kind: "business" });
+});
+
 test("manage billing opens the Stripe portal", async () => {
   const calls: Call[] = [];
   const url = await client({ "POST /v1/billing/portal": { url: "https://billing.stripe.com/p/session/x" } }, calls).billingPortal(

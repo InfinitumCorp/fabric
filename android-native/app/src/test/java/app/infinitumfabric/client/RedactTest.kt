@@ -23,4 +23,13 @@ class RedactTest {
         }
         assertEquals("cookie consent banner shown", redact("cookie consent banner shown"))
     }
+
+    @Test
+    fun phoneNumbersAndBasicAuthAreRedacted() {
+        val out = redact("call +15557654321 or +1 555-765-4321 with Basic dXNlcjpwYXNzd29yZA== about basic stuff, diff +120 -45")
+        for (leak in listOf("5557654321", "765-4321", "dXNlcjpwYXNzd29yZA")) assertFalse(out, out.contains(leak))
+        assertTrue(out, out.contains("[phone]"))
+        assertTrue(out, out.contains("basic stuff"))
+        assertTrue(out, out.contains("+120 -45"))
+    }
 }

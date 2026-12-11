@@ -3290,7 +3290,11 @@ async function cidSignInOnce(purpose, note, { create = false } = {}) {
   // opened right away, inside the tap, so pop-up blockers allow it
   const win = window.open('', 'fabric-cid', 'popup,width=480,height=700');
   let started;
-  try { started = await request({ type: 'cid_begin', purpose, ...(create ? { create: true } : {}) }); } catch (e) { win?.close(); throw e; }
+  // in the Android app the sign-in window is the phone's browser, which can't reach this page: the
+  // relay then sends the browser back through the app, which passes code and state to this page
+  let app = {};
+  try { if (window.FabricShell?.takesCidReturn?.() === true) app = { app: 'android' }; } catch { /* a browser */ }
+  try { started = await request({ type: 'cid_begin', purpose, ...(create ? { create: true } : {}), ...app }); } catch (e) { win?.close(); throw e; }
   const hosts = [started.url, ...(Array.isArray(started.mirrors) ? started.mirrors : [])];
   if (hosts.length > 1 && cidMirrorFirst()) hosts.push(hosts.shift());
   const [first, other] = hosts;

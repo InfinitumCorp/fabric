@@ -45,6 +45,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="fabric" android:host="bot" />
             </intent-filter>
+            <!-- Cumulus://ID sign-in back from the phone's browser: fabric://cid?state=...&code=... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fabric" android:host="cid" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

@@ -220,7 +220,33 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        openBotLink(intent.getData());
+        if (!finishCidSignIn(intent.getData())) openBotLink(intent.getData());
+    }
+
+    /**
+     * Cumulus://ID sign-in runs in the phone's browser, whose callback page can't reach this
+     * WebView; the relay sends the browser on to fabric://cid?state=...&code=... instead. Code and
+     * state go to the page exactly as the callback page would pass them (the "fabric-cid"
+     * BroadcastChannel). The page takes only the state of a sign-in it started, and the relay
+     * finishes it only on the socket that started it, so a link made up by anyone else does nothing.
+     */
+    private boolean finishCidSignIn(Uri u) {
+        if (u == null || !"fabric".equals(u.getScheme()) || !"cid".equals(u.getHost())) return false;
+        String state = u.getQueryParameter("state");
+        if (web == null || state == null || !state.matches("[A-Za-z0-9_-]{8,128}")) return true;
+        String code = u.getQueryParameter("code");
+        String error = u.getQueryParameter("error");
+        String about = u.getQueryParameter("error_description");
+        try {
+            org.json.JSONObject msg = new org.json.JSONObject()
+                .put("type", "code")
+                .put("state", state)
+                .put("code", code != null && code.length() <= 2048 ? code : org.json.JSONObject.NULL)
+                .put("error", error != null && error.length() <= 64 ? error : org.json.JSONObject.NULL)
+                .put("errorDescription", about != null && about.length() <= 512 ? about : org.json.JSONObject.NULL);
+            web.evaluateJavascript("(() => { const c = new BroadcastChannel('fabric-cid'); c.postMessage(" + msg + "); c.close(); })()", null);
+        } catch (org.json.JSONException ignored) { }
+        return true;
     }
 
     private void openBotLink(Uri link) {
@@ -269,6 +295,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setDarkBars(boolean dark) {
             runOnUiThread(() -> applyBars(dark));
+        }
+
+        /** This app takes Cumulus://ID sign-ins back from the browser (fabric://cid, see finishCidSignIn). */
+        @JavascriptInterface
+        public boolean takesCidReturn() {
+            return true;
         }
 
         /** Whether this device can place calls over its own SIM (phones yes, most tablets no). */

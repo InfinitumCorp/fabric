@@ -70,6 +70,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   let incoming = null;   // Twilio Call ringing here
   let callInfo = null;   // { who, dir, since }
   const events = new Map(); // seq → event
+  // refreshLog() rebuilds `events` from the relay's log after decrypting every row; a pushed event
+  // (or a text sent here) that lands meanwhile isn't in that snapshot and must survive the rebuild,
+  // and of two overlapping refreshes only the newer one may rebuild
+  let logRun = 0;
+  let arrivals = 0;
+  const arrivedAt = new Map(); // seq → arrival number
 
   // ---------- which number ----------
   const activeBurners = () => book().records.filter((r) => r.state === 'active' && r.network === 'pstn');
@@ -195,6 +201,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
       const opened = await reveal(r.event);
       if (opened) {
         events.set(opened.seq, opened);
+        arrivedAt.set(opened.seq, ++arrivals);
         noteFabric([opened]);
       }
       $('phone-text').value = '';
@@ -291,6 +298,7 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
     if (!opened) return;
     e = opened;
     events.set(e.seq, e);
+    arrivedAt.set(e.seq, ++arrivals);
     // someone reached you on a burner: answering them uses that burner too
     if (e.dir === 'in' && e.via && e.peer && e.peer !== 'unknown' && !book().byPeer[e.peer]) {
       const r = recordOf(e.via);
@@ -303,6 +311,8 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
   }
 
   async function refreshLog() {
+    const run = ++logRun;
+    const mark = arrivals;
     try {
       const r = await request({ type: 'phone_log' });
       const list = [];
@@ -310,8 +320,12 @@ export function createPhone({ request, inCall = () => false, vault = null, openE
         const opened = await reveal(e);
         if (opened) list.push(opened);
       }
+      if (run !== logRun) return;
+      const newer = [...events.values()].filter((e) => (arrivedAt.get(e.seq) || 0) > mark);
+      for (const [seq, n] of arrivedAt) if (n <= mark) arrivedAt.delete(seq);
       events.clear();
       for (const e of list) events.set(e.seq, e);
+      for (const e of newer) if (!events.has(e.seq)) events.set(e.seq, e);
       renderLog();
       noteFabric(list);
     } catch { /* offline */ }

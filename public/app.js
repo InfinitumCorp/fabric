@@ -1761,6 +1761,10 @@ function renderKeyWarning() {
   );
   const btn = el('button', 'ghost', 'Accept new key');
   btn.onclick = async () => {
+    // a second click (the button stays up until the session reset below finishes) found no pending
+    // key and pinned `undefined`: the next lookup then re-pinned whatever key it got, with no warning
+    if (!c.pendingAccount || !c.pendingList) return;
+    btn.disabled = true;
     const peer = active;
     c.account = c.pendingAccount; c.list = c.pendingList; c.verified = false;
     delete c.pendingAccount; delete c.pendingList;

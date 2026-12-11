@@ -29,10 +29,14 @@ const syncForm = () => {
 form.addEventListener('input', syncForm);
 syncForm();
 
+let saving = false;
 form.onsubmit = async (e) => {
   e.preventDefault();
   $('new-err').textContent = '';
   const v = (n) => form[n].value.trim();
+  // a double click on Save made the campaign twice (two live campaigns serving the same ad)
+  if (saving) return;
+  saving = true;
   try {
     await api('/api/ads/campaigns', {
       name: v('name'), advertiser: v('advertiser'), headline: v('headline'), body: v('body'), url: v('url'), cta: v('cta') || undefined,
@@ -42,7 +46,7 @@ form.onsubmit = async (e) => {
     });
     form.reset(); syncForm();
     load();
-  } catch (err) { $('new-err').textContent = err.message; }
+  } catch (err) { $('new-err').textContent = err.message; } finally { saving = false; }
 };
 
 let loads = 0;

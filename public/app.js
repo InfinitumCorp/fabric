@@ -2406,6 +2406,7 @@ async function deleteChat(key) {
   if (g && inGroup(g)) await leaveGroup(key);
   if (g) delete groupsOf()[g.id];
   else if (db.contacts[key]) db.contacts[key].viaGroup = true; // stays a known contact, out of the list
+  for (const m of db.threads[key] || []) dropBlob(m.id); // its pictures and files leave memory too
   delete db.threads[key]; delete db.unread[key]; delete prefsOf()[key];
   if (active === key) closeThread();
   persist(); renderContacts();
@@ -3927,7 +3928,7 @@ $('composer').addEventListener('submit', () => setTimeout(growText));
 desk = installDesk({
   $, el, toast, svgIcon, profile: PROFILE,
   db: () => db, active: () => active, persist, prefsOf, userPrefs, setChatPref, chatKeys, chatName, chatAvatar, isGroupKey,
-  openThread, renderContacts, renderThreadHead, switchTab, openThreadSearch, jumpTo, blobUrl, growText, sendAttachment,
+  openThread, renderContacts, renderThreadHead, switchTab, openThreadSearch, jumpTo, blobUrl, dropBlob, growText, sendAttachment,
   sendText: (...a) => sendText(...a), composeMode: () => composeCtx?.mode || null,
   replyExtra: () => { if (composeCtx?.mode !== 'reply') return {}; const r = { reply: composeCtx.quote }; clearComposeCtx(); return r; },
   startEdit: (m) => { setComposeCtx({ mode: 'edit', id: m.id, original: m.text }); $('text').value = m.text; growText(); $('text').focus(); },

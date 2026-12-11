@@ -33,6 +33,7 @@ import app.infinitumfabric.client.domain.isValidHandle
 import app.infinitumfabric.client.domain.normalizeHandle
 import app.infinitumfabric.client.domain.redact
 import app.infinitumfabric.client.domain.signInNotice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -430,16 +431,24 @@ class FabricViewModel(
         }
     }
 
+    // Jobs still running. With two at once (sign-in return + a screen load), the first to finish
+    // cleared [busy] while the second was still working.
+    private var running = 0
+
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch {
+            running++
             busy = true
             error = null
             try {
                 block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled // the screen went away: not an error to show
             } catch (thrown: Throwable) {
                 error = redact(thrown.message ?: thrown.javaClass.simpleName)
             } finally {
-                busy = false
+                running--
+                busy = running > 0
             }
         }
     }

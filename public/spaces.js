@@ -555,7 +555,14 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
   for (const r of createDlg.querySelectorAll('input[name="spc-vis"]')) r.onchange = syncCreate;
   $('spc-cancel').onclick = () => createDlg.close();
+  // one create at a time: a double click made the group or channel twice
+  let creating = false;
   $('spc-ok').onclick = async () => {
+    if (creating) return;
+    creating = true;
+    try { await createSpace(); } finally { creating = false; }
+  };
+  async function createSpace() {
     const pub = createKind === 'channel' && createDlg.querySelector('input[name="spc-vis"]:checked').value === 'public';
     try {
       if (pub && !channelHandle($('spc-handle').value)) throw new Error('Pick an address like +name.veil (2–24 letters, digits or _).');
@@ -569,7 +576,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       await openSpace(space.id);
       openInfo();
     } catch (e) { $('spc-error').textContent = e.message; }
-  };
+  }
 
   let joinTarget = null;
   function parseJoin(text) {
@@ -589,7 +596,14 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
   }
   $('spj-cancel').onclick = () => joinDlg.close();
   $('spj-in').oninput = () => { joinTarget = null; $('spj-ok').textContent = 'Look up'; $('spj-preview').replaceChildren(); };
+  // one look-up or join at a time: a second click while the first was out joined twice or looked up again
+  let joining = false;
   $('spj-ok').onclick = async () => {
+    if (joining) return;
+    joining = true;
+    try { await lookUpOrJoin(); } finally { joining = false; }
+  };
+  async function lookUpOrJoin() {
     $('spj-error').textContent = '';
     try {
       if (!joinTarget) {
@@ -611,7 +625,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       await refresh();
       await openSpace(t.space.id);
     } catch (e) { $('spj-error').textContent = e.message; }
-  };
+  }
   $('sp-new-channel').onclick = () => openCreate('channel');
   $('sp-new-group').onclick = () => openCreate('group');
   $('sp-join-btn').onclick = () => openJoin();

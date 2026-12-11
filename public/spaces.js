@@ -734,14 +734,18 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     $('pl-badge').checked = Boolean(p.showBadge);
     renderBadge();
   }
+  // one checkout at a time: a double click opened two Stripe sessions (two subscriptions if both were paid)
+  let checkingOut = false;
   $('pl-get').onclick = async () => {
+    if (checkingOut) return;
+    checkingOut = true;
     try {
       const r = await request({ type: 'plus_checkout' });
       if (r.stub) { toast('FabriC++ Plus is on (test activation, no payment)'); return; }
       $('pl-msg').textContent = 'Opened the Stripe test-mode checkout. Plus turns on here when Stripe confirms the test payment.';
       if (!String(r.url).toLowerCase().startsWith('https://')) throw new Error('That checkout link is not an https address.');
       window.open(r.url, '_blank', 'noopener,noreferrer');
-    } catch (e) { $('pl-msg').textContent = e.message; }
+    } catch (e) { $('pl-msg').textContent = e.message; } finally { checkingOut = false; }
   };
   $('pl-badge').onchange = async () => { try { plan = await request({ type: 'plus_badge', show: $('pl-badge').checked }); renderPlus(); } catch (e) { toast(e.message); } };
   function renderBadge() {

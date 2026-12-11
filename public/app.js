@@ -62,6 +62,27 @@ function applyTheme(t) {
 try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { applyTheme('system'); }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { try { applyTheme(localStorage.getItem(THEME_KEY)); } catch { /* */ } });
 
+// Android app: a WebView does not download blob: links, so backups, exported chats and received
+// files saved nothing there. The shell takes the bytes and asks where to save them (Android's own
+// "Save to" picker). Browsers download as before.
+if (typeof window.FabricShell?.saveFile === 'function') {
+  // the Blob behind each blob: URL, read directly (the page's CSP does not let fetch() open blob: URLs)
+  const shellBlobs = new Map();
+  const createUrl = URL.createObjectURL.bind(URL);
+  const revokeUrl = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (o) => { const u = createUrl(o); if (o instanceof Blob) shellBlobs.set(u, o); return u; };
+  URL.revokeObjectURL = (u) => { shellBlobs.delete(u); revokeUrl(u); };
+  document.addEventListener('click', (e) => {
+    const a = e.target?.closest?.('a[download]');
+    const b = a && shellBlobs.get(String(a.href));
+    if (!b) return;
+    e.preventDefault();
+    const name = a.download || 'download';
+    blobB64(b).then((b64) => window.FabricShell.saveFile(name, (b.type || '').split(';')[0].trim().toLowerCase(), b64))
+      .catch((err) => console.warn('save file', err));
+  }, true);
+}
+
 const LINK_DEVICE = 'FABRIC/v3/link/device';
 const LINK_DONE = 'FABRIC/v3/link/done';
 const HISTORY_SNAPSHOT = 200; // messages per conversation copied to a newly linked device
@@ -3163,7 +3184,9 @@ $('backup-form').onsubmit = async (e) => {
     const a = el('a');
     a.href = URL.createObjectURL(blob);
     a.download = `fabric-backup-${db.handle.slice(1).replace('.veil', '')}-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a); // in the page, so the Android app's save handler sees the click
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     msg.textContent = reused ? 'Backup file downloaded. It opens with the recovery key you entered.' : 'Backup file downloaded.';
   } catch (err) {

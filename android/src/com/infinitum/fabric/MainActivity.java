@@ -49,6 +49,9 @@ public class MainActivity extends Activity {
     private static final int PERMS = 1;
     private static final int PICK_FILE = 2;
     private static final int GEO = 3;
+    private static final int SAVE_FILE = 4;
+    /** Largest file the page can hand over for saving (a backup with photos, an exported chat). */
+    private static final int MAX_SAVE_BYTES = 64 * 1024 * 1024;
     private GeolocationPermissions.Callback geoPending;
     private String geoOrigin;
 
@@ -57,6 +60,7 @@ public class MainActivity extends Activity {
     private Ads ads;
     private PermissionRequest pending;
     private ValueCallback<Uri[]> filePicked;
+    private byte[] saveBytes; // waiting for the person to pick where it goes
     private FrameLayout root;
     private View boot;
 
@@ -289,6 +293,35 @@ public class MainActivity extends Activity {
          * in: the person presses Call in Android's dialer, so the app holds no call permission and a
          * page can never place a call by itself.
          */
+        /**
+         * Save a file the page made (a backup, an exported chat, a received file). A WebView does not
+         * download blob: links, so the page hands the bytes over here. Android's own "Save to" picker
+         * asks where it goes: the page cannot write anywhere by itself.
+         */
+        @JavascriptInterface
+        public boolean saveFile(String name, String mime, String base64) {
+            if (base64 == null || base64.length() > MAX_SAVE_BYTES / 3 * 4 + 4) return false;
+            byte[] bytes;
+            try {
+                bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT);
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+            String title = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+            if (title.isEmpty() || title.length() > 120) title = "download";
+            String type = mime != null && mime.matches("[a-z0-9.+-]+/[a-z0-9.+-]+") ? mime : "application/octet-stream";
+            String chosenTitle = title;
+            runOnUiThread(() -> {
+                saveBytes = bytes;
+                Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(type)
+                    .putExtra(Intent.EXTRA_TITLE, chosenTitle);
+                try { startActivityForResult(pick, SAVE_FILE); } catch (Exception e) { saveBytes = null; }
+            });
+            return true;
+        }
+
         @JavascriptInterface
         public boolean carrierCall(String number) {
             if (number == null || !number.matches("\\+?[0-9*#]{3,20}")) return false;
@@ -301,6 +334,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
+        if (code == SAVE_FILE) {
+            byte[] bytes = saveBytes;
+            saveBytes = null;
+            Uri target = result == RESULT_OK && data != null ? data.getData() : null;
+            if (bytes == null || target == null) return; // cancelled
+            new Thread(() -> {
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(target)) {
+                    if (out != null) out.write(bytes);
+                } catch (Exception ignored) { }
+            }).start();
+            return;
+        }
         if (code == PICK_FILE) {
             if (filePicked != null) filePicked.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
             filePicked = null;

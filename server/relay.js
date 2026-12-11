@@ -1030,6 +1030,9 @@ export async function createRelay({
             if (!(await verifySignedPreKey(myDevice().sig, spk))) return fail('bad signed prekey');
             // the post-quantum half is optional (older clients), but if present it must verify
             if (spk.pq != null && !(await verifyPqPreKey(myDevice().sig, spk))) return fail('bad post-quantum prekey');
+            // checked while awaiting: this device may have been removed (its prekeys dropped) or signed
+            // in elsewhere meanwhile; storing now would leave prekeys for a device that is gone
+            if (online.get(me.addr) !== ws || !myDevice()) return fail('signed out');
             store.setSpk(me.addr, {
               id: Number(spk.id), pub: publicOnly(spk.pub), sig: String(spk.sig),
               ...(spk.pq ? { pq: { pub: String(spk.pq.pub), sig: String(spk.pq.sig) } } : {}),

@@ -3099,8 +3099,18 @@ if (new URLSearchParams(location.search).get('media') === 'test') {
   globalThis.__fabricQr = { draw: drawQr, read: readQr, startLink };
 }
 
-async function removeDevice(id) {
+// One removal at a time: each signs the next list from db.self.list, so a second removal started
+// before the first was stored signed a list that still had the first device and was refused.
+let removeChain = Promise.resolve();
+function removeDevice(id) {
+  const run = removeChain.then(() => removeDeviceNow(id));
+  removeChain = run.catch(() => {});
+  return run;
+}
+
+async function removeDeviceNow(id) {
   const msg = $('dev-msg');
+  if (!db.self.list.payload.devices.some((d) => d.id === id)) { renderSecurity(); return; }
   try {
     const list = await signDeviceList(identity.account.privateKey, nextDeviceList(db.self.list.payload, { remove: [id] }));
     await request({ type: 'update_devices', list });
@@ -3239,7 +3249,18 @@ function cidMirrorFirst() {
   return THROTTLED_ZONES.test(zone) || langs.some((l) => /^(ru|be)\b/i.test(l));
 }
 
-async function cidSignIn(purpose, note, { create = false } = {}) {
+// A second tap while a sign-in of the same kind is open joins it instead of starting another flow
+// (which re-pointed the window, and the first flow then failed with "timed out" ten minutes later).
+const cidInFlight = new Map(); // purpose -> promise
+function cidSignIn(purpose, note, opts) {
+  const open = cidInFlight.get(purpose);
+  if (open) return open;
+  const p = cidSignInOnce(purpose, note, opts).finally(() => { cidInFlight.delete(purpose); });
+  cidInFlight.set(purpose, p);
+  return p;
+}
+
+async function cidSignInOnce(purpose, note, { create = false } = {}) {
   if (!cidChannel) throw new Error('This browser cannot do Cumulus://ID sign-in.');
   if (!hello) throw new Error('Relay not reachable yet — try again in a moment.');
   // opened right away, inside the tap, so pop-up blockers allow it

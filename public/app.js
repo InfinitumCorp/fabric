@@ -3447,8 +3447,11 @@ async function autoBackup() {
     auto: db.cloudAuto, primary: db.primary, linked: Boolean(cidState?.linked),
     passphrase: (await vault.meta())?.mode === 'passphrase', online: registered,
   });
-  if (state !== 'due') return;
+  // not beside a manual backup: an automatic upload under the old key finishing after Save to Cumulus
+  // put a new key's copy there would leave a copy only the old key opens
+  if (state !== 'due' || backupBusy) return;
   autoBackupRunning = true;
+  backupBusy = true;
   const auto = db.cloudAuto;
   auto.tried = Date.now();
   try {
@@ -3460,6 +3463,7 @@ async function autoBackup() {
     if (db.cloudAuto === auto) auto.error = String(err.message || err).slice(0, 200);
   } finally {
     autoBackupRunning = false;
+    backupBusy = false;
     persist();
     renderCid();
   }

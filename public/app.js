@@ -3906,6 +3906,7 @@ $('thread-search').onsubmit = (e) => e.preventDefault();
 $('thread-search-q').oninput = (e) => { threadQuery = e.target.value.trim().toLowerCase(); renderMessages(); };
 $('clear-chat').onclick = () => {
   if (!active || !confirm(`Delete every message in ${chatName(active)} from this device? Others keep their copy.`)) return;
+  for (const m of db.threads[active] || []) dropBlob(m.id); // its pictures and files leave memory too
   db.threads[active] = [];
   persist(); renderMessages(); renderContacts();
 };

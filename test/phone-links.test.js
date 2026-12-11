@@ -119,6 +119,20 @@ test('relay: wrong codes sent all at once are checked one at a time', async (t) 
   assert.equal(checks, 1, 'the others were turned away while the first was being checked');
 });
 
+test('relay: a code checked while a new one is requested leaves the new one pending', async (t) => {
+  const dev = devVerifier(() => {});
+  const slow = { start: (n) => dev.start(n), check: async (n, c) => { await new Promise((r) => setTimeout(r, 100)); return dev.check(n, c); } };
+  const { port } = await relayWith(t, { linkVerifier: slow });
+  const ana = await signIn(port, '@ana.veil');
+  t.after(() => ana.ws.close());
+  await ana.ask({ type: 'number_verify_start', number: '+15551110000' }, 'number_code_sent');
+  const first = ana.ask({ type: 'number_verify_check', code: dev.peek('+15551110000') }, 'number_linked');
+  await ana.ask({ type: 'number_verify_start', number: '+15551110001' }, 'number_code_sent'); // while the first is checked
+  await first;
+  const linked = await ana.ask({ type: 'number_verify_check', code: dev.peek('+15551110001') }, 'number_linked');
+  assert.equal(linked.type, 'number_linked', 'the newer code still works');
+});
+
 test('relay: limits on codes, wrong guesses and lookups', async (t) => {
   const { verifier, port } = await relayWith(t);
   const ana = await signIn(port, '@ana.veil');

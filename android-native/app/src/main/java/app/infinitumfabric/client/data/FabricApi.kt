@@ -80,7 +80,10 @@ class FabricApi(
             .get()
             .build()
         http.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
+            // the relay is the person's choice: a reply bigger than any real one is refused, not read into memory
+            val source = response.body?.source()
+            if (source != null && source.request(MAX_BODY_BYTES + 1)) throw ApiException(response.code, "response_too_large")
+            val text = source?.buffer?.readUtf8().orEmpty()
             if (!response.isSuccessful) {
                 val code = redact(
                     try {
@@ -97,6 +100,9 @@ class FabricApi(
     }
 
     companion object {
+        /** Largest relay reply read (the biggest real one, /api/purposes, is a few KB). */
+        const val MAX_BODY_BYTES = 1L shl 20
+
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)

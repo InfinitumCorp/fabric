@@ -127,6 +127,17 @@ class FabricClientTest {
     }
 
     @Test
+    fun oversizedReplyIsRefusedNotRead() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                json("""{"ok":true,"pad":"${"x".repeat((FabricApi.MAX_BODY_BYTES + 16).toInt())}"}""")
+        }
+        val api = FabricApi(baseUrl = "http://127.0.0.1:${server.port}/", policy = loopback)
+        val error = assertThrows(app.infinitumfabric.client.data.ApiException::class.java) { api.health() }
+        assertEquals("response_too_large", error.code)
+    }
+
+    @Test
     fun handlesAndMoneyMatchTheRelay() {
         assertTrue(isValidHandle("@ada.veil"))
         assertTrue(isValidHandle("  @ADA.veil "))

@@ -53,7 +53,12 @@ export function Billing({ token }: { token: string }) {
     return () => { run.current++; };
   }, [refresh]);
 
+  // `disabled={busy !== null}` only applies after the next render: two quick taps both got here and
+  // opened two checkouts. The ref blocks the second tap at once.
+  const opening = useRef(false);
   const open = async (key: string, getUrl: () => Promise<string>) => {
+    if (opening.current) return;
+    opening.current = true;
     setBusy(key);
     setError("");
     setNotice(null);
@@ -64,6 +69,7 @@ export function Billing({ token }: { token: string }) {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Billing is not available right now.");
     } finally {
+      opening.current = false;
       setBusy(null);
     }
   };

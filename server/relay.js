@@ -290,7 +290,8 @@ export async function createRelay({
   // ---------- economy ----------
   function weights() {
     const out = {};
-    for (const h of store.handles()) out[h] = contributionWeight(store.getConsent(h), store.counters(h));
+    // accounts without a consent record weigh 0, so only those with one are read
+    for (const [h, e] of store.economyInputs()) out[h] = contributionWeight(e.consent, e.counters);
     return out;
   }
 

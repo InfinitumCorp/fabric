@@ -77,6 +77,8 @@ export function openStore(file = null, { importJson = null } = {}) {
     getAccount: q('SELECT list FROM accounts WHERE handle = ?'),
     putAccount: q('INSERT INTO accounts (handle, list, version) VALUES (?, ?, ?) ON CONFLICT (handle) DO UPDATE SET list = excluded.list, version = excluded.version'),
     handles: q('SELECT handle FROM accounts'),
+    allConsent: q('SELECT c.handle, c.consent FROM consent c JOIN accounts a ON a.handle = c.handle'),
+    allCounters: q('SELECT handle, purpose, n FROM counters'),
     getSpk: q('SELECT spk FROM spks WHERE addr = ?'),
     setSpk: q('INSERT INTO spks (addr, spk) VALUES (?, ?) ON CONFLICT (addr) DO UPDATE SET spk = excluded.spk'),
     opkCount: q('SELECT COUNT(*) AS n FROM opks WHERE addr = ?'),
@@ -240,6 +242,21 @@ export function openStore(file = null, { importJson = null } = {}) {
     getConsent: (handle) => parse(st.getConsent.get(handle), 'consent'),
     setConsent: (handle, c) => st.setConsent.run(handle, JSON.stringify(c)),
     counters: (handle) => Object.fromEntries(st.counters.all(handle).map((r) => [r.purpose, r.n])),
+    /**
+     * Consent and counters of every account that has a consent record, in two queries (a
+     * per-account lookup made each earnings preview read the whole store row by row).
+     */
+    economyInputs() {
+      const out = new Map();
+      for (const r of st.allConsent.all()) {
+        out.set(r.handle, { consent: JSON.parse(r.consent), counters: {} });
+      }
+      for (const r of st.allCounters.all()) {
+        const e = out.get(r.handle);
+        if (e) e.counters[r.purpose] = r.n;
+      }
+      return out;
+    },
     /** Add to a counter, at most `cap` per UTC day. Returns how much was counted. */
     bump(handle, purpose, n, cap, now = Date.now()) {
       return tx(() => {

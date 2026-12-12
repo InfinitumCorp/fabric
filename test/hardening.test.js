@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import https from 'node:https';
 import { execFileSync } from 'node:child_process';
 import WebSocket from 'ws';
@@ -339,6 +340,34 @@ test('without a token, forwarded requests are never treated as local', async (t)
   const post = (headers) => fetch(`http://127.0.0.1:${relay.port}/api/economy/settle`, { method: 'POST', headers, body: '{"revenue":1}' });
   assert.equal((await post({ 'x-forwarded-for': '203.0.113.9' })).status, 403);
   assert.equal((await post({})).status, 200);
+});
+
+test('without a token, another website cannot act as the operator through a local browser', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken: null, ...quiet });
+  t.after(() => relay.close());
+  // http.request, not fetch: fetch does not let a caller set Host
+  const settle = (headers) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: relay.port, path: '/api/economy/settle', method: 'POST', headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end('{"revenue":1}');
+  });
+  const host = `localhost:${relay.port}`;
+  // CSRF: a "simple" cross-site POST needs no preflight
+  assert.equal(await settle({ host, origin: 'https://evil.example', 'content-type': 'text/plain' }), 403);
+  assert.equal(await settle({ host, origin: 'null' }), 403);
+  assert.equal(await settle({ host, origin: 'http://localhost:1' }), 403);
+  assert.equal(await settle({ host, 'sec-fetch-site': 'cross-site' }), 403);
+  assert.equal(await settle({ host, 'sec-fetch-site': 'same-site' }), 403);
+  // DNS rebinding: a foreign name that resolves to 127.0.0.1 is same-origin to the browser
+  assert.equal(await settle({ host: `evil.example:${relay.port}`, origin: `http://evil.example:${relay.port}` }), 403);
+  assert.equal(await settle({ host: 'localhost.evil.example' }), 403);
+  // the machine itself: scripts, and the relay's own pages
+  assert.equal(await settle({ host }), 200);
+  assert.equal(await settle({ host: `[::1]:${relay.port}` }), 200);
+  assert.equal(await settle({ host, origin: `http://${host}`, 'sec-fetch-site': 'same-origin' }), 200);
 });
 
 test('websocket origin check and connection limits', async (t) => {

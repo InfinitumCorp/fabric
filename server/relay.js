@@ -90,6 +90,19 @@ const VENDOR_AI = {
 };
 const TIERS_PUBLIC = () => Object.values(TIERS);
 const LOCAL = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const LOOPBACK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+
+/**
+ * A request made on this machine, for this machine: not proxied, not a web page somewhere else
+ * using the local browser (CSRF), and not a foreign name resolved to 127.0.0.1 (DNS rebinding).
+ */
+function isDirectLocal(req) {
+  const { host = '', origin, 'x-forwarded-for': forwarded, 'sec-fetch-site': site } = req.headers;
+  if (!LOCAL.has(req.socket.remoteAddress) || forwarded !== undefined || !LOOPBACK_HOST.test(host)) return false;
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
+  if (origin === undefined) return true;
+  try { return new URL(origin).host === host.toLowerCase(); } catch { return false; }
+}
 
 const randomId = () => b64(globalThis.crypto.getRandomValues(new Uint8Array(18))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' })[c]);
 
@@ -430,8 +443,9 @@ export async function createRelay({
       const m = /^Bearer (.+)$/.exec(req.headers.authorization || '');
       return Boolean(m) && sameSecret(m[1], operatorToken);
     }
-    // no token: dev mode. Behind a proxy every request looks local, so forwarded ones never count.
-    return LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
+    // no token: dev mode. Behind a proxy every request looks local, so forwarded ones never count,
+    // and neither do requests another website made through a browser on this machine.
+    return isDirectLocal(req);
   }
 
   // byte-exact (signatures such as Stripe's are over the raw body); `max` counts bytes

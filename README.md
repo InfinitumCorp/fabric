@@ -591,7 +591,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 
 | Variable | What it does |
 |---|---|
-| `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement only works from the machine itself (no proxy). |
+| `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement and the other operator routes only work from the machine itself: no proxy, a `localhost`, `127.0.0.1` or `[::1]` address, and no request made by another website through a browser there. |
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
 | `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy): the last entry, the one your proxy added. With N proxies of yours in a row (a CDN, then nginx) set it to N. Entries further left are the client's own and are ignored. |

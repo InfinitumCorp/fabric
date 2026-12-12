@@ -12,6 +12,7 @@ import {
   installVerified,
   loadLock,
   parseSha256Sum,
+  readCapped,
   repoRoot,
   sha256Hex,
   type GeoDatasetSpec,
@@ -251,4 +252,20 @@ test("an unknown 64-bit varint field (negative int64) is skipped, not treated as
   const lists = loadGeoLists(Uint8Array.from(lenField(1, geoip)), Uint8Array.from([]));
   assert.equal(lists.countryOf("1.2.3.4"), "US");
   assert.throws(() => decodeGeoIp(Uint8Array.from([(9 << 3) | 0, 0xff, 0xff])), /truncated/);
+});
+
+test("readCapped stops an oversized download instead of buffering it", async () => {
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  await assert.rejects(readCapped(new Response(endless), 4096), /exceeds/);
+  assert.ok(pulled <= 8, `read ${pulled} chunks of an endless body`);
+  const declared = new Response("x", { headers: { "content-length": String(10_000) } });
+  await assert.rejects(readCapped(declared, 4096), /exceeds/);
+  const ok = await readCapped(new Response(new Uint8Array([1, 2, 3])), 4096);
+  assert.deepEqual([...ok], [1, 2, 3]);
 });

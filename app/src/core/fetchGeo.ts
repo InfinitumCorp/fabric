@@ -160,9 +160,42 @@ async function download(url: string, id: "geoip" | "geosite"): Promise<{ bytes: 
   const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(120_000) });
   assertDownloadHost(response.url);
   if (!response.ok) throw new Error(`stop: download failed ${response.status} for ${url}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength > DOWNLOAD_CAP) throw new Error("stop: geo download exceeds 48MB");
+  const bytes = await readCapped(response, DOWNLOAD_CAP);
   return { bytes, finalUrl: response.url };
+}
+
+/**
+ * The body, read no further than `cap` bytes: an oversized reply stops the download as soon as it
+ * passes the cap (or at once from its Content-Length) instead of being buffered whole first.
+ */
+export async function readCapped(response: Response, cap: number): Promise<Uint8Array> {
+  const tooBig = () => new Error(`stop: geo download exceeds ${Math.round(cap / 1048576)}MB`);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > cap) {
+    await response.body?.cancel().catch(() => {});
+    throw tooBig();
+  }
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      throw tooBig();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return out;
 }
 
 export type FetchReport = { filename: string; sha256: string; bytes: number; path: string };

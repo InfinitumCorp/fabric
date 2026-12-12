@@ -39,10 +39,10 @@ export function FirmSuite({ state = { kind: "early" } }: { state?: FirmState }) 
         </View>
       ))}
       <View style={styles.actions}>
-        <Pressable accessibilityRole="link" style={[styles.btn, styles.solid]} onPress={() => Linking.openURL(links.wallet)}>
+        <Pressable accessibilityRole="link" style={[styles.btn, styles.solid]} onPress={() => { Linking.openURL(links.wallet).catch(() => {}); }}>
           <Text style={styles.solidText}>{state.kind === "wallet" ? "Open FIRM Wallet™" : "Get early access"}</Text>
         </Pressable>
-        <Pressable accessibilityRole="link" style={styles.btn} onPress={() => Linking.openURL(links.network)}>
+        <Pressable accessibilityRole="link" style={styles.btn} onPress={() => { Linking.openURL(links.network).catch(() => {}); }}>
           <Text style={styles.btnText}>Firmament Network™ CPO ↗</Text>
         </Pressable>
       </View>

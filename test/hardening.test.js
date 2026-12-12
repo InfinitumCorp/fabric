@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import https from 'node:https';
 import { execFileSync } from 'node:child_process';
 import WebSocket from 'ws';
@@ -341,6 +342,34 @@ test('without a token, forwarded requests are never treated as local', async (t)
   assert.equal((await post({})).status, 200);
 });
 
+test('without a token, another website cannot act as the operator through a local browser', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken: null, ...quiet });
+  t.after(() => relay.close());
+  // http.request, not fetch: fetch does not let a caller set Host
+  const settle = (headers) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: relay.port, path: '/api/economy/settle', method: 'POST', headers }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end('{"revenue":1}');
+  });
+  const host = `localhost:${relay.port}`;
+  // CSRF: a "simple" cross-site POST needs no preflight
+  assert.equal(await settle({ host, origin: 'https://evil.example', 'content-type': 'text/plain' }), 403);
+  assert.equal(await settle({ host, origin: 'null' }), 403);
+  assert.equal(await settle({ host, origin: 'http://localhost:1' }), 403);
+  assert.equal(await settle({ host, 'sec-fetch-site': 'cross-site' }), 403);
+  assert.equal(await settle({ host, 'sec-fetch-site': 'same-site' }), 403);
+  // DNS rebinding: a foreign name that resolves to 127.0.0.1 is same-origin to the browser
+  assert.equal(await settle({ host: `evil.example:${relay.port}`, origin: `http://evil.example:${relay.port}` }), 403);
+  assert.equal(await settle({ host: 'localhost.evil.example' }), 403);
+  // the machine itself: scripts, and the relay's own pages
+  assert.equal(await settle({ host }), 200);
+  assert.equal(await settle({ host: `[::1]:${relay.port}` }), 200);
+  assert.equal(await settle({ host, origin: `http://${host}`, 'sec-fetch-site': 'same-origin' }), 200);
+});
+
 test('websocket origin check and connection limits', async (t) => {
   const limits = defaultLimits();
   limits.connectIp = new Buckets(3, 0.001); // the rejected origin never takes a token
@@ -417,4 +446,41 @@ test('relay: malformed %-escapes in a path are a client error, not a logged serv
   assert.equal(bot.status, 401);
   assert.equal((await bot.json()).ok, false);
   assert.ok(!logs.some((m) => /URIError/.test(m)), logs.join('\n'));
+});
+
+test('operator report review: list and resolve over HTTP, operator only', async (t) => {
+  const operatorToken = 'op-' + 'r'.repeat(40);
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken, ...quiet });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const auth = { authorization: `Bearer ${operatorToken}` };
+  const a = await account('@reporter.veil');
+  const ac = await signIn(relay.port, a, { prekeys: false });
+  const r = await ac.c.ask({ type: 'report', handle: '@spammer.veil', category: 'spam', note: 'links' }, 'report');
+  assert.match(r.id, /^[A-Za-z0-9_-]{16}$/);
+  ac.c.close();
+
+  assert.equal((await fetch(`${base}/api/reports`)).status, 403);
+  assert.equal((await fetch(`${base}/api/reports`, { headers: { authorization: 'Bearer nope' } })).status, 403);
+  assert.equal((await fetch(`${base}/api/reports`, { method: 'POST', body: JSON.stringify({ id: r.id, resolution: 'dismissed' }) })).status, 403);
+
+  const got = await fetch(`${base}/api/reports`, { headers: auth });
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('cache-control'), 'no-store');
+  const list = await got.json();
+  assert.equal(list.open, 1);
+  assert.equal(list.reports[0].id, r.id);
+  assert.equal(list.reports[0].reporter, '@reporter.veil');
+  assert.equal(list.reports[0].target, '@spammer.veil');
+
+  const post = (body) => fetch(`${base}/api/reports`, { method: 'POST', headers: auth, body });
+  assert.equal((await post(JSON.stringify({ id: r.id, resolution: 'nuke' }))).status, 400);
+  assert.equal((await post(JSON.stringify({ id: 'Z'.repeat(16), resolution: 'actioned' }))).status, 404);
+  const done = await post(JSON.stringify({ id: r.id, resolution: 'actioned' }));
+  assert.equal(done.status, 200);
+  assert.equal((await done.json()).resolution, 'actioned');
+  assert.equal((await (await fetch(`${base}/api/reports`, { headers: auth })).json()).open, 0);
+  const all = await (await fetch(`${base}/api/reports?all=1`, { headers: auth })).json();
+  assert.equal(all.reports[0].resolution, 'actioned');
+  assert.equal((await fetch(`${base}/api/reports`, { method: 'DELETE', headers: auth })).status, 405);
 });

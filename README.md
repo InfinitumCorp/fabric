@@ -594,7 +594,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 
 | Variable | What it does |
 |---|---|
-| `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement only works from the machine itself (no proxy). |
+| `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement and the other operator routes only work from the machine itself: no proxy, a `localhost`, `127.0.0.1` or `[::1]` address, and no request made by another website through a browser there. |
 | `FABRIC_TLS_CERT`, `FABRIC_TLS_KEY` | PEM files. Serves HTTPS/WSS and sends HSTS. |
 | `FABRIC_ORIGINS` | Comma-separated origins allowed to open a WebSocket. Default: the relay's own host. |
 | `FABRIC_TRUST_PROXY=1` | Take the client IP from `X-Forwarded-For` (only behind your own proxy): the last entry, the one your proxy added. With N proxies of yours in a row (a CDN, then nginx) set it to N. Entries further left are the client's own and are ignored. |
@@ -604,6 +604,7 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 | `FABRIC_DATA_SALES` | `1` turns on the buyer side of the data economy (off by default). Licensed buyers can then download daily totals per purpose across the accounts that opted in, never anything per account. See `server/data-sales.js`. |
 | `FABRIC_DATA_K`, `FABRIC_DATA_EPSILON`, `FABRIC_DATA_CLIP` | Privacy settings for those totals. `K`: days with fewer contributors after noise are suppressed (default 20). `EPSILON`: differential-privacy budget per day and purpose (default 1, split between the contributor count and the total). `CLIP`: most one account adds to a day's total (default 50). Each day is noised once and stored, so asking again returns the same numbers. |
 | `GET`/`POST /api/data/buyers` | Operator: list buyers, or add one `{id, name, licence, purposes, expiresAt}` (the reply holds its token, shown once) or revoke one `{id, revoke: true}`. |
+| `GET`/`POST /api/reports` | Operator: abuse report queue. `GET` lists open reports newest first with the open count (`?all=1` includes resolved ones, `?target=@handle`, `?limit=` up to 200, `?before=` epoch ms to page). `POST {id, resolution: "dismissed"\|"actioned"}` closes one; the first outcome sticks. After a report is closed, the same report again is a new row. |
 | `GET /api/data/aggregate?purpose=&from=&to=` | Buyer (`Authorization: Bearer fdb_…`): released days in the range, at most 366. Every download, and every buyer added or revoked, is recorded in the ledger. |
 | `FABRIC_PEERS` | Several relay processes on one database: the other processes' base URLs, comma-separated (for example `http://127.0.0.1:8788`). All share `FABRIC_DB` on the same disk. When one process stores an envelope for a device connected to another, it tells that process, which delivers it at once. Keep these addresses private. Linking a new device and backup tickets work across processes too. Live calls, Cumulus://ID sign-ins and rate limits stay per process, so put the processes behind sticky sessions (by client IP). See `server/peers.js`. |
 | `FABRIC_PEER_SECRET` | Shared by all the processes in `FABRIC_PEERS`, at least 32 characters. **Secret**: anyone holding it can push messages to connected devices. |

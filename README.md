@@ -143,6 +143,9 @@ How the sign-in works:
    same-origin BroadcastChannel. In the Android app the sign-in window is the phone's browser, which can't
    reach the app's page: for a sign-in the app started, the relay redirects the browser to
    `intent://cid?state=…&code=…` (scheme `fabric`), and the app passes code and state to its page the same way.
+   The desktop app's sign-in window is the computer's browser: for a sign-in it started, the relay hands the code
+   straight to the socket that started it and sends the browser to `fabric://cid` (no code in it), which only
+   brings the app's window forward. Android sign-ins get the same hand-over in case the browser doesn't open the app.
 4. That tab hands the code to the relay over the socket that started the sign-in. The relay swaps it for an
    ID token itself and checks it: ES256 or RS256 against CID's published keys, issuer, audience, expiry and nonce.
 

@@ -46,6 +46,8 @@ Status on 2026-12-02. The full feature list, settings and layout are in [README.
 - **Desktop code signing.** Windows needs a code-signing certificate (Azure Trusted Signing is about $10 a month); macOS needs the Apple Developer Program ($99 a year). Not bought; builds stay unsigned until William decides.
 - **SSH to the Yandex servers** times out from the office PC since its public IP changed; the security group needs the new IP. HTTPS to the relay works.
 - **Release keystore**: backed up to the private Cloudflare R2 bucket `infinitum-key-backups`. A second copy on an Infinitum server is still wanted.
+- **Expo app (`app/`) has no Amplitude yet.** The web client, landing page and native Android app have it; the Expo app needs the official React Native SDK added as a dependency (page views and sessions only, same settings as the others).
+- **Android WebView shell changes of 2026-12-12 not yet tried on a phone end to end**: Cumulus://ID sign-in coming back through the app (`fabric://cid`) and saving backups and files through Android's "Save to" picker. Both compile against the Android 36 SDK and the relay half is tested; they need a fresh `android/` build and one real sign-in and one backup download on a phone.
 - Roadmap items (number linking phases 2 and 3, $FAB, SFU regions, and more) are listed in README.md under "Roadmap".
 
 ## Run the tests

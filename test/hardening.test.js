@@ -484,3 +484,50 @@ test('operator report review: list and resolve over HTTP, operator only', async 
   assert.equal(all.reports[0].resolution, 'actioned');
   assert.equal((await fetch(`${base}/api/reports`, { method: 'DELETE', headers: auth })).status, 405);
 });
+
+test('operator suspension: signed-in devices are closed and sign-in is refused until lifted', async (t) => {
+  const operatorToken = 'op-' + 's'.repeat(40);
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken, ...quiet });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const auth = { authorization: `Bearer ${operatorToken}` };
+  const post = (body, headers = auth) => fetch(`${base}/api/suspensions`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const a = await account('@spammer.veil');
+  const { c } = await signIn(relay.port, a, { prekeys: false });
+  const closed = new Promise((r) => c.ws.once('close', (code) => r(code)));
+
+  assert.equal((await fetch(`${base}/api/suspensions`)).status, 403);
+  assert.equal((await post({ handle: a.handle, action: 'suspend' }, {})).status, 403);
+  assert.equal((await post({ handle: a.handle, action: 'ban' })).status, 400);
+  assert.equal((await post({ handle: 'not a handle', action: 'suspend' })).status, 400);
+  assert.equal((await post({ handle: a.handle, action: 'suspend', days: -3 })).status, 400);
+  const res = await post({ handle: a.handle, action: 'suspend', reason: 'spam', days: 7 });
+  assert.equal(res.status, 200);
+  assert.ok((await res.json()).until > Date.now());
+  assert.equal(await closed, 4003);
+
+  const list = await fetch(`${base}/api/suspensions`, { headers: auth });
+  assert.equal(list.headers.get('cache-control'), 'no-store');
+  assert.deepEqual((await list.json()).suspensions.map((s) => s.handle), [a.handle]);
+
+  const again = client(relay.port);
+  const hello = await again.next((m) => m.type === 'hello');
+  again.send({ type: 'register', handle: a.handle, deviceId: a.dev.id, list: a.list, proof: await ownershipProof(a.dev.keys.dh.privateJwk, hello.relayKey, hello.nonce) });
+  const refused = await again.next((m) => m.type === 'registered' || m.type === 'error');
+  assert.equal(refused.type, 'error');
+  assert.equal(refused.error, 'account suspended');
+  assert.ok(refused.until > Date.now());
+  again.close();
+
+  // a wrong proof learns nothing about the suspension
+  const stranger = client(relay.port);
+  await stranger.next((m) => m.type === 'hello');
+  stranger.send({ type: 'register', handle: a.handle, deviceId: a.dev.id, list: a.list, proof: 'AAAA' });
+  assert.equal((await stranger.next((m) => m.type === 'error')).error, 'proof failed');
+  stranger.close();
+
+  assert.deepEqual(await (await post({ handle: a.handle, action: 'lift' })).json(), { handle: a.handle, lifted: true });
+  const back = await signIn(relay.port, a, { prekeys: false });
+  back.c.close();
+  assert.equal((await fetch(`${base}/api/suspensions`, { method: 'DELETE', headers: auth })).status, 405);
+});

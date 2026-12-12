@@ -450,6 +450,8 @@ async function handle(msg) {
       return;
     case 'storage':
       return renderStorage(msg);
+    case 'cid_code': // the relay's hand-over for a sign-in the app started (see cidSignInOnce)
+      return takeCidCode({ state: msg.state, code: msg.code, error: msg.error, errorDescription: msg.errorDescription });
     case 'cid_status':
       cidState = msg;
       if (!msg.linked && (db.cid || db.cloudAuto)) { delete db.cid; delete db.cloudAuto; persist(); }
@@ -3245,15 +3247,16 @@ $('restore-form').onsubmit = async (e) => {
 // sign-in, and the relay swaps it for an ID token. No CID token ever reaches this page.
 const cidWaits = new Map(); // state -> { resolve, reject }
 const cidChannel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('fabric-cid') : null;
+/** Code and state back from Cumulus://ID, for a sign-in this tab started (others are ignored). */
+function takeCidCode(d) {
+  const w = typeof d?.state === 'string' && cidWaits.get(d.state);
+  if (!w) return; // another tab's sign-in
+  cidWaits.delete(d.state);
+  cidChannel?.postMessage({ type: 'taken', state: d.state });
+  w.resolve(d);
+}
 if (cidChannel) {
-  cidChannel.onmessage = (e) => {
-    const d = e.data;
-    const w = d?.type === 'code' && cidWaits.get(d.state);
-    if (!w) return; // another tab's sign-in
-    cidWaits.delete(d.state);
-    cidChannel.postMessage({ type: 'taken', state: d.state });
-    w.resolve(d);
-  };
+  cidChannel.onmessage = (e) => { if (e.data?.type === 'code') takeCidCode(e.data); };
 }
 let cidPending = null; // { email, name } after a sign-in for a new address
 let cloudBackup = null; // backup file fetched from Cumulus for restoring
@@ -3292,8 +3295,11 @@ async function cidSignInOnce(purpose, note, { create = false } = {}) {
   let started;
   // in the Android app the sign-in window is the phone's browser, which can't reach this page: the
   // relay then sends the browser back through the app, which passes code and state to this page
+  // (the desktop app too: its sign-in window is the computer's browser, and the relay hands the
+  // code to this page's socket)
   let app = {};
   try { if (window.FabricShell?.takesCidReturn?.() === true) app = { app: 'android' }; } catch { /* a browser */ }
+  if (!app.app && typeof window.FabricDesktop?.version === 'string') app = { app: 'desktop' };
   try { started = await request({ type: 'cid_begin', purpose, ...(create ? { create: true } : {}), ...app }); } catch (e) { win?.close(); throw e; }
   const hosts = [started.url, ...(Array.isArray(started.mirrors) ? started.mirrors : [])];
   if (hosts.length > 1 && cidMirrorFirst()) hosts.push(hosts.shift());

@@ -657,12 +657,30 @@ export async function createRelay({
     // (fabric://cid, an Android intent link; a redirect, so the browser lets it open the app). The
     // app hands code and state to its page, which finishes on the socket that started the sign-in,
     // as everywhere else. Without the app, the browser falls back to this page (via=browser).
-    if (url.pathname === '/cid-callback.html' && cidSvc && !url.searchParams.has('via')
-      && cidSvc.appFor(url.searchParams.get('state')) === 'android') {
+    //
+    // A sign-in the desktop app started ran in the computer's browser, which cannot reach the app's
+    // page either. The relay hands the code straight to the socket that started the sign-in (the
+    // only one that can finish it) and sends the browser to fabric://cid, which only brings the
+    // app's window forward: the link carries no code, so no other program can catch one. The
+    // Android sign-in gets the same hand-over, in case the browser does not open the app.
+    const cidApp = url.pathname === '/cid-callback.html' && cidSvc && !url.searchParams.has('via')
+      ? cidSvc.appFor(url.searchParams.get('state')) : null;
+    if (cidApp && req.method === 'GET') {
       const back = new URLSearchParams();
       for (const k of ['state', 'code', 'error', 'error_description']) {
         const v = url.searchParams.get(k);
         if (v != null) back.set(k, v.slice(0, k === 'code' ? 2048 : 512));
+      }
+      const owner = cidSvc.handBack(back.get('state'));
+      if (owner) {
+        send(owner, {
+          type: 'cid_code', state: back.get('state'), code: back.get('code'),
+          error: back.get('error'), errorDescription: back.get('error_description'),
+        });
+      }
+      if (cidApp === 'desktop') {
+        res.writeHead(302, { location: 'fabric://cid', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+        return res.end();
       }
       const fallback = new URL(cidSvc.redirectUri); // this page, at the address Cumulus://ID knows
       fallback.search = `${back}&via=browser`;
@@ -844,7 +862,7 @@ export async function createRelay({
           try {
             // a new person can create their Cumulus://ID in the same flow (only when registering)
             const create = msg.create === true && purpose === 'register';
-            const app = msg.app === 'android' ? 'android' : null;
+            const app = msg.app === 'android' || msg.app === 'desktop' ? msg.app : null;
             const { state, url, mirrors } = await cidSvc.begin(ws, purpose, { create, app });
             return send(ws, { type: 'cid_started', ref: msg.ref, state, url, mirrors });
           } catch (e) {

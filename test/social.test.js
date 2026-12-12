@@ -123,3 +123,34 @@ test('report review: an older reports table gains the review columns', () => {
   assert.equal(social.resolveReport('B'.repeat(16), 'dismissed').resolvedAt, 9);
   createSocial({ store }); // opening again is harmless
 });
+
+test('suspensions: timed and indefinite terms, expiry, lift, report link closes the report', () => {
+  const { store, social, tick } = setup();
+  assert.equal(social.suspension('@spammer.veil'), null);
+  const s = social.suspend('@spammer.veil', { reason: 'spam\nlinks', days: 1 });
+  assert.equal(s.until, 1_000 + 24 * 3600_000);
+  assert.equal(s.reason, 'spam links', 'control characters flattened');
+  assert.equal(social.suspension('@spammer.veil').until, s.until);
+  tick(24 * 3600_000);
+  assert.equal(social.suspension('@spammer.veil'), null, 'the term ran out');
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM suspensions').get().n, 0, 'and the row is gone');
+
+  const r = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'abuse' });
+  const other = social.report('@me_1.veil', { handle: '@other.veil', category: 'spam' });
+  assert.throws(() => social.suspend('@spammer.veil', { report: other.id }), /another account/);
+  assert.throws(() => social.suspend('@spammer.veil', { report: 'Z'.repeat(16) }), (e) => e.status === 404);
+  assert.throws(() => social.suspend('@spammer.veil', { report: 'nope' }), (e) => e.status === 400);
+  for (const days of [0, -1, 'x', 99_999]) assert.throws(() => social.suspend('@spammer.veil', { days }), (e) => e.status === 400);
+  assert.throws(() => social.suspend('', {}), (e) => e.status === 400);
+  const forever = social.suspend('@spammer.veil', { report: r.id, reason: 'x'.repeat(500) });
+  assert.equal(forever.until, null);
+  assert.equal(forever.reason.length, 200);
+  const closed = social.listReports({ all: true, target: '@spammer.veil' }).reports[0];
+  assert.equal(closed.resolution, 'actioned');
+  tick(10 * 365 * 24 * 3600_000);
+  assert.ok(social.suspension('@spammer.veil'), 'no days: until lifted');
+  assert.deepEqual(social.listSuspensions().suspensions.map((x) => x.handle), ['@spammer.veil']);
+  assert.deepEqual(social.unsuspend('@spammer.veil'), { handle: '@spammer.veil', lifted: true });
+  assert.deepEqual(social.unsuspend('@spammer.veil'), { handle: '@spammer.veil', lifted: false });
+  assert.equal(social.suspension('@spammer.veil'), null);
+});

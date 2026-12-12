@@ -10,6 +10,9 @@ const REPORTS_PER_DAY = 50; // per reporting account
 const RESOLUTIONS = new Set(['dismissed', 'actioned']);
 const REPORT_ID_RE = /^[A-Za-z0-9_-]{16}$/;
 const LIST_MAX = 200;
+const HANDLE_MAX = 64;
+const REASON_MAX = 200;
+const SUSPEND_DAYS_MAX = 3650;
 
 export function createSocial({ store, now = () => Date.now() }) {
   const db = store.db;
@@ -17,6 +20,7 @@ export function createSocial({ store, now = () => Date.now() }) {
 CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, at INTEGER NOT NULL, reporter TEXT NOT NULL, target TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS reports_by_reporter ON reports (reporter, at);
 CREATE TABLE IF NOT EXISTS presence (handle TEXT PRIMARY KEY, visibility TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS suspensions (handle TEXT PRIMARY KEY, at INTEGER NOT NULL, until INTEGER, reason TEXT NOT NULL, report TEXT);
 `);
   // older databases predate the operator review columns
   const cols = new Set(db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name));
@@ -93,5 +97,58 @@ CREATE TABLE IF NOT EXISTS presence (handle TEXT PRIMARY KEY, visibility TEXT NO
     return { id, resolvedAt: t, resolution };
   }
 
-  return { report, setPresence, getPresence, listReports, resolveReport };
+  /**
+   * Operator suspension: the account can't sign in until it is lifted or `days` run out (no
+   * `days` means until lifted). Suspending again replaces the earlier term. `report` links the
+   * report that led to it and, if that report is still open, closes it as actioned.
+   */
+  function suspend(handle, { reason = '', days, report: reportId } = {}) {
+    if (typeof handle !== 'string' || !handle || handle.length > HANDLE_MAX) throw Object.assign(new Error('handle: an address'), { status: 400 });
+    let until = null;
+    if (days !== undefined && days !== null && days !== '') {
+      const d = Number(days);
+      if (!(d > 0 && d <= SUSPEND_DAYS_MAX)) throw Object.assign(new Error(`days: 1 to ${SUSPEND_DAYS_MAX}, or leave out for until lifted`), { status: 400 });
+      until = now() + Math.round(d * DAY_MS);
+    }
+    if (reportId !== undefined && reportId !== null && (typeof reportId !== 'string' || !REPORT_ID_RE.test(reportId))) throw Object.assign(new Error('report: a report id'), { status: 400 });
+    if (reportId) {
+      const r = q('SELECT target FROM reports WHERE id = ?').get(reportId);
+      if (!r) throw Object.assign(new Error('no such report'), { status: 404 });
+      if (r.target !== handle) throw Object.assign(new Error('that report is about another account'), { status: 400 });
+    }
+    const t = now();
+    const why = String(reason ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, REASON_MAX);
+    q('INSERT INTO suspensions (handle, at, until, reason, report) VALUES (?, ?, ?, ?, ?) ON CONFLICT (handle) DO UPDATE SET at = excluded.at, until = excluded.until, reason = excluded.reason, report = excluded.report')
+      .run(handle, t, until, why, reportId || null);
+    if (reportId) q('UPDATE reports SET resolved_at = ?, resolution = ? WHERE id = ? AND resolved_at IS NULL').run(t, 'actioned', reportId);
+    return { handle, at: t, until, reason: why, report: reportId || null };
+  }
+
+  /** Lift a suspension. Lifting one that isn't there is not an error. */
+  function unsuspend(handle) {
+    if (typeof handle !== 'string' || !handle || handle.length > HANDLE_MAX) throw Object.assign(new Error('handle: an address'), { status: 400 });
+    return { handle, lifted: q('DELETE FROM suspensions WHERE handle = ?').run(handle).changes > 0 };
+  }
+
+  /** The current suspension, or null. One that ran out is removed on the way. */
+  function suspension(handle) {
+    if (typeof handle !== 'string' || !handle) return null;
+    const row = q('SELECT handle, at, until, reason, report FROM suspensions WHERE handle = ?').get(handle);
+    if (!row) return null;
+    if (row.until !== null && row.until <= now()) {
+      q('DELETE FROM suspensions WHERE handle = ? AND until = ?').run(handle, row.until);
+      return null;
+    }
+    return { ...row };
+  }
+
+  /** Active suspensions, newest first. */
+  function listSuspensions({ limit = 50 } = {}) {
+    const n = Math.min(Math.max(Math.trunc(Number(limit)) || 50, 1), LIST_MAX);
+    const t = now();
+    q('DELETE FROM suspensions WHERE until IS NOT NULL AND until <= ?').run(t);
+    return { suspensions: q('SELECT handle, at, until, reason, report FROM suspensions ORDER BY at DESC, handle LIMIT ?').all(n).map((r) => ({ ...r })) };
+  }
+
+  return { report, setPresence, getPresence, listReports, resolveReport, suspend, unsuspend, suspension, listSuspensions };
 }

@@ -612,6 +612,28 @@ export async function createRelay({
         const { id, resolution } = (await readJson(req)) || {};
         try { return json(200, social.resolveReport(id, resolution)); } catch (e) { return json(e.status || 500, { error: e.message }); }
       }
+      if (url.pathname === '/api/suspensions') {
+        // operator: accounts that may not sign in (server/social.js)
+        if (!isOperator(req)) return json(403, { error: 'operator only' });
+        if (req.method === 'GET') return json(200, social.listSuspensions({ limit: url.searchParams.get('limit') ?? undefined }), { 'cache-control': 'no-store' });
+        if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+        const { handle, action, reason, days, report } = (await readJson(req)) || {};
+        if (action !== 'suspend' && action !== 'lift') return json(400, { error: 'action: suspend or lift' });
+        if (!isValidHandle(handle)) return json(400, { error: 'handle: an address' });
+        try {
+          if (action === 'lift') return json(200, social.unsuspend(handle));
+          const out = social.suspend(handle, { reason, days, report });
+          // signed-in devices go now, here and on peer relays
+          for (const d of store.getList(handle)?.payload.devices || []) {
+            const addr = deviceAddr(handle, d.id);
+            const w = online.get(addr);
+            if (w) { online.delete(addr); sfuSvc?.gone(addr); w.close(4003, 'account suspended'); }
+            peerSvc?.close(addr, 4003, 'account suspended');
+          }
+          log(`[relay] ${handle} suspended`);
+          return json(200, out);
+        } catch (e) { return json(e.status || 500, { error: e.message }); }
+      }
       if (url.pathname === '/api/phone/numbers') {
         // operator: which account owns which purchased number
         if (!isOperator(req)) return json(403, { error: 'operator only' });
@@ -990,6 +1012,9 @@ export async function createRelay({
         let expected;
         try { expected = await ownershipProof(relayIdentity.privateJwk, dev.dh, nonce); } catch { return fail('bad key'); }
         if (typeof proof !== 'string' || !timingSafeEqualB64(proof, expected)) return fail('proof failed');
+        // told only after the proof, so a stranger can't probe which accounts are suspended
+        const susp = existing ? social.suspension(handle) : null;
+        if (susp) return fail('account suspended', susp.until ? { until: susp.until } : {});
         // checked last, so failed attempts don't use it up; a CID that has no address yet is scarce enough
         if (!existing && !cidBacked && newAddressNet && !isLoopback(ip)) {
           const wait = newAddressNet.take(netblock(ip));

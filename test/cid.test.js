@@ -362,3 +362,33 @@ test('a sign-in started in the Android app comes back through the app; others la
     c.close();
   } finally { await env.close(); }
 });
+
+test('a sign-in started in the desktop app: the code goes to the socket that started it, the browser to fabric://cid', async () => {
+  const env = await setup();
+  const base = `http://localhost:${env.relay.port}`;
+  try {
+    const c = client(env.relay.port);
+    const other = client(env.relay.port);
+    await c.next((m) => m.type === 'hello');
+    await other.next((m) => m.type === 'hello');
+    const { state, url } = await c.ask({ type: 'cid_begin', purpose: 'restore', app: 'desktop' }, 'cid_started');
+    const back = await signInWindow(url, 0);
+    assert.equal(back.pathname, '/cid-callback.html');
+    // the computer's browser arrives here: it is sent to the app, with no code in the link
+    const r = await fetch(`${base}${back.pathname}${back.search}`, { redirect: 'manual' });
+    assert.equal(r.status, 302);
+    assert.equal(r.headers.get('location'), 'fabric://cid');
+    // the code went to the socket that started the sign-in, and only there
+    const handed = await c.next((m) => m.type === 'cid_code');
+    assert.equal(handed.state, state);
+    assert.equal(handed.code, back.searchParams.get('code'));
+    await assert.rejects(other.next((m) => m.type === 'cid_code'), /timeout/);
+    // handed over once: the same address again only brings the app forward
+    assert.equal((await fetch(`${base}${back.pathname}${back.search}`, { redirect: 'manual' })).status, 302);
+    await assert.rejects(c.next((m) => m.type === 'cid_code'), /timeout/);
+    const done = await c.ask({ type: 'cid_finish', state: handed.state, code: handed.code }, 'cid_done');
+    assert.equal(done.purpose, 'restore');
+    c.close();
+    other.close();
+  } finally { await env.close(); }
+});

@@ -21,7 +21,11 @@ let arming = null;
 async function arm() {
   if (!usage || !readToken() || arming) return;
   arming = (async () => {
-    try { await usage.enable(); } catch { return; }
+    // ask first: the collector's own check from init() goes out before consent exists, and when it
+    // answered after enable() (both were in flight at once) it switched sharing off again, losing
+    // app.open on a first launch. Consent is now posted only after this second check has answered,
+    // so the first one is long done by then; consent already on record is not posted again.
+    try { if (!(await usage.refresh())) await usage.enable(); } catch { return; }
     usage.track('app.open');
   })().finally(() => { arming = null; });
   await arming;

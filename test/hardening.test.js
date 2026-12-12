@@ -531,3 +531,44 @@ test('operator suspension: signed-in devices are closed and sign-in is refused u
   back.c.close();
   assert.equal((await fetch(`${base}/api/suspensions`, { method: 'DELETE', headers: auth })).status, 405);
 });
+
+test('operator suspension: a suspended account looks unknown to others (lookup, bundle, send, presence) until lifted', async (t) => {
+  const operatorToken = 'op-' + 'h'.repeat(40);
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken, ...quiet });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const auth = { authorization: `Bearer ${operatorToken}` };
+  const post = (body) => fetch(`${base}/api/suspensions`, { method: 'POST', headers: auth, body: JSON.stringify(body) });
+  const a = await account('@hidden.veil');
+  const b = await account('@watcher.veil');
+  const sa = await signIn(relay.port, a);
+  sa.c.send({ type: 'presence_set', visibility: 'everyone', state: 'here', ref: 'p' });
+  await sa.c.next((m) => m.type === 'presence_set');
+  const { c } = await signIn(relay.port, b, { prekeys: false });
+
+  const reject = async (o, type) => { try { await c.ask(o, type); } catch (e) { return e.message; } return 'no error'; };
+  const envelope = (id) => ({ id, from: b.handle, fromDevice: b.dev.id, to: a.handle, toDevice: a.dev.id, ts: Date.now(), header: {}, ct: 'x' });
+
+  // visible before
+  assert.equal((await c.ask({ type: 'lookup', handle: a.handle }, 'directory')).handle, a.handle);
+  assert.equal((await c.ask({ type: 'presence_get', handle: a.handle }, 'presence_get')).visible, true);
+
+  assert.equal((await post({ handle: a.handle, action: 'suspend', reason: 'abuse' })).status, 200);
+  assert.equal(await reject({ type: 'lookup', handle: a.handle }, 'directory'), 'unknown handle');
+  assert.equal(await reject({ type: 'bundle', addr: a.addr }, 'bundle'), 'unknown device');
+  const { type, ref, ...hidden } = await c.ask({ type: 'presence_get', handle: a.handle }, 'presence_get');
+  assert.deepEqual(hidden, { handle: a.handle, visible: false });
+  c.send({ type: 'send', envelope: envelope('m1') });
+  const refused = await c.next((m) => (m.type === 'error' || m.type === 'ack') && (m.ref === 'm1' || m.id === 'm1'));
+  assert.equal(refused.type, 'error');
+  assert.equal(refused.error, 'unknown recipient device');
+
+  // lifting brings it back exactly as it was
+  await post({ handle: a.handle, action: 'lift' });
+  assert.equal((await c.ask({ type: 'lookup', handle: a.handle }, 'directory')).handle, a.handle);
+  assert.ok((await c.ask({ type: 'bundle', addr: a.addr }, 'bundle')).bundle.spk);
+  assert.equal((await c.ask({ type: 'presence_get', handle: a.handle }, 'presence_get')).visible, true);
+  c.send({ type: 'send', envelope: envelope('m2') });
+  assert.equal((await c.next((m) => m.type === 'ack' && m.id === 'm2')).queued, true);
+  c.close();
+});

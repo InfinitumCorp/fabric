@@ -156,6 +156,7 @@ export function installExtras(api) {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
     c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+    bmp.close?.(); // the decoded full-size photo is not kept until garbage collection
     for (const q of [0.9, 0.75, 0.6, 0.45]) {
       let blob = await new Promise((r) => c.toBlob(r, 'image/webp', q));
       if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => c.toBlob(r, 'image/png'));

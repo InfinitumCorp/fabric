@@ -245,7 +245,7 @@ export async function createRelay({
     else peerSvc?.toDevices([addr], msg);
     return Boolean(w);
   };
-  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
+  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: (h) => social.suspension(h) !== null }); // social is set on the next line, before any request
   const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   // dataSales.noise is for tests only; without it releases use Laplace noise.

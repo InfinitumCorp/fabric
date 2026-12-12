@@ -15,7 +15,7 @@ const PAGE = 50;
 const rid = (n = 16) => randomBytes(n).toString('base64url');
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
-export function createSpaces({ store, entitlements, log = () => {}, now = () => Date.now(), push = () => {}, secret }) {
+export function createSpaces({ store, entitlements, log = () => {}, now = () => Date.now(), push = () => {}, secret, hidden = () => false }) {
   const db = store.db;
   db.exec(`
 CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, kind TEXT NOT NULL, visibility TEXT NOT NULL, handle TEXT UNIQUE,
@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   const q = (sql) => db.prepare(sql);
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
+  // A public channel is found by its address only while its owner's account isn't hidden
+  // (suspended by the operator); nothing is deleted, so it comes back when the suspension lifts.
+  const publicByHandle = (handle) => {
+    const h = channelHandle(handle);
+    const s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
+    return s && !hidden(s.owner) ? s : null;
+  };
   const space = (sid) => (typeof sid === 'string' && SPACE_ID_RE.test(sid) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
   const roleOf = (sid, h) => q('SELECT role FROM space_members WHERE sid = ? AND handle = ?').get(sid, h)?.role || null;
   const count = (sid) => q('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(sid).n;
@@ -153,8 +160,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         const s = space(inv.sid);
         return { space: { ...summary(s, me), owner: undefined } };
       }
-      const h = channelHandle(handle);
-      const s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
+      const s = publicByHandle(handle);
       if (!s) throw err('no public channel at that address', 404);
       return { space: summary(s, me) };
     },
@@ -166,8 +172,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         if (!inv || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw err('invite link expired or revoked', 404);
         s = space(inv.sid);
       } else {
-        const h = channelHandle(handle);
-        s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
+        s = publicByHandle(handle);
         if (!s) throw err('no public channel at that address', 404);
       }
       if (q('SELECT 1 FROM space_bans WHERE sid = ? AND handle = ?').get(s.id, me)) throw err('you were removed from this space', 403);
@@ -467,8 +472,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
   /** Read-only preview of a public channel for people without an account (or not subscribed). */
   function publicPreview(handle) {
-    const h = channelHandle(handle);
-    const s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
+    const s = publicByHandle(handle);
     if (!s) return null;
     const posts = q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 20').all(s.id).reverse().map((p) => ({ ...postOut(p, null), author: null }));
     const { owner, role, ...sum } = summary(s, null);

@@ -321,11 +321,6 @@ public class MainActivity extends Activity {
         }
 
         /**
-         * Hand a number to the phone's own dialer, over the carrier. ACTION_DIAL only fills the number
-         * in: the person presses Call in Android's dialer, so the app holds no call permission and a
-         * page can never place a call by itself.
-         */
-        /**
          * Save a file the page made (a backup, an exported chat, a received file). A WebView does not
          * download blob: links, so the page hands the bytes over here. Android's own "Save to" picker
          * asks where it goes: the page cannot write anywhere by itself.
@@ -354,6 +349,11 @@ public class MainActivity extends Activity {
             return true;
         }
 
+        /**
+         * Hand a number to the phone's own dialer, over the carrier. ACTION_DIAL only fills the number
+         * in: the person presses Call in Android's dialer, so the app holds no call permission and a
+         * page can never place a call by itself.
+         */
         @JavascriptInterface
         public boolean carrierCall(String number) {
             if (number == null || !number.matches("\\+?[0-9*#]{3,20}")) return false;

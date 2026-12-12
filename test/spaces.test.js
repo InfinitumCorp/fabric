@@ -118,6 +118,8 @@ test('large groups and channels on the relay', async (t) => {
   const rm = await a.ask({ type: 'space_remove', sid: g.id, handle: C.handle });
   assert.equal(rm.rotate, true);
   await c.next((m) => m.type === 'space_gone' && m.sid === g.id);
+  const told = await b.next((m) => m.type === 'space_member' && m.handle === C.handle && m.op !== 'join');
+  assert.equal(told.op, 'remove', 'the rest of the group hears of the removal, without a second key change');
   await assert.rejects(c.ask({ type: 'space_posts', sid: g.id }), /not a member/);
   await assert.rejects(c.ask({ type: 'space_join', invite: invite.code }), /expired|removed/);
   const rot = await a.ask({ type: 'space_rotate', sid: g.id });

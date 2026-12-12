@@ -360,6 +360,9 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         q('INSERT OR IGNORE INTO space_bans (sid, handle) VALUES (?, ?)').run(s.id, handle);
       });
       push([handle], { type: 'space_gone', sid: s.id });
+      // group members see each other, so the rest are told (as for a join or a leave); 'remove', not
+      // 'leave': the remover's own device rotates the key, the owner's must not rotate it again
+      if (s.kind === 'group') push(membersOf(s.id), { type: 'space_member', sid: s.id, handle, op: 'remove' });
       // the relay stops serving them at once; for private spaces the admin's device rotates the key
       return { removed: handle, rotate: s.visibility === 'private' };
     },

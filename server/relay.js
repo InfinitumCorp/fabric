@@ -600,6 +600,17 @@ export async function createRelay({
         if (!(r > 0 && r <= 1e9)) return json(400, { error: 'revenue out of range' });
         return json(200, settle(r));
       }
+      if (url.pathname === '/api/reports') {
+        // operator: abuse report review queue (server/social.js)
+        if (!isOperator(req)) return json(403, { error: 'operator only' });
+        if (req.method === 'GET') {
+          const p = url.searchParams;
+          return json(200, social.listReports({ all: p.get('all') === '1', target: p.get('target') ?? undefined, limit: p.get('limit') ?? undefined, before: p.get('before') ?? undefined }), { 'cache-control': 'no-store' });
+        }
+        if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+        const { id, resolution } = (await readJson(req)) || {};
+        try { return json(200, social.resolveReport(id, resolution)); } catch (e) { return json(e.status || 500, { error: e.message }); }
+      }
       if (url.pathname === '/api/phone/numbers') {
         // operator: which account owns which purchased number
         if (!isOperator(req)) return json(403, { error: 'operator only' });

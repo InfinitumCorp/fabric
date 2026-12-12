@@ -71,3 +71,55 @@ test('reports: the daily cap counts the last 24 hours up to now, not reports sta
   tick(-29 * 86_400_000); // ...and is set back
   assert.match(social.report('@me_1.veil', { handle: '@one_more.veil', category: 'spam' }).id, /^[A-Za-z0-9_-]{16}$/);
 });
+
+test('report review: open queue newest first, resolve once, filters and limits', () => {
+  const { social, tick } = setup();
+  const a = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam', note: 'ads' });
+  tick(10);
+  const b = social.report('@me_2.veil', { handle: '@spammer.veil', category: 'abuse' });
+  tick(10);
+  const c = social.report('@me_1.veil', { handle: '@other.veil', category: 'other' });
+  let l = social.listReports();
+  assert.equal(l.open, 3);
+  assert.deepEqual(l.reports.map((r) => r.id), [c.id, b.id, a.id]);
+  assert.deepEqual(l.reports[2], { id: a.id, at: 1_000, reporter: '@me_1.veil', target: '@spammer.veil', category: 'spam', note: 'ads', resolvedAt: null, resolution: null });
+  assert.deepEqual(social.listReports({ target: '@spammer.veil' }).reports.map((r) => r.id), [b.id, a.id]);
+  assert.deepEqual(social.listReports({ limit: 1 }).reports.map((r) => r.id), [c.id]);
+  assert.deepEqual(social.listReports({ before: 1_020 }).reports.map((r) => r.id), [b.id, a.id]);
+  assert.equal(social.listReports({ limit: 'junk' }).reports.length, 3);
+
+  tick(5);
+  assert.deepEqual(social.resolveReport(a.id, 'dismissed'), { id: a.id, resolvedAt: 1_025, resolution: 'dismissed' });
+  tick(5);
+  const again = social.resolveReport(a.id, 'actioned');
+  assert.equal(again.resolution, 'dismissed', 'first outcome sticks');
+  assert.equal(again.already, true);
+  l = social.listReports();
+  assert.equal(l.open, 2);
+  assert.ok(!l.reports.some((r) => r.id === a.id), 'resolved ones leave the open queue');
+  assert.equal(social.listReports({ all: true }).reports.find((r) => r.id === a.id).resolution, 'dismissed');
+
+  for (const [id, res, status] of [['short', 'dismissed', 400], [a.id, 'banned', 400], [undefined, 'actioned', 400], ['A'.repeat(16), 'actioned', 404]]) {
+    assert.throws(() => social.resolveReport(id, res), (e) => e.status === status, `${id} ${res}`);
+  }
+});
+
+test('report review: once resolved, the same report again the same day is a new incident', () => {
+  const { social } = setup();
+  const a = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  assert.equal(social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' }).id, a.id);
+  social.resolveReport(a.id, 'actioned');
+  const b = social.report('@me_1.veil', { handle: '@spammer.veil', category: 'spam' });
+  assert.notEqual(b.id, a.id);
+  assert.equal(social.listReports().open, 1);
+});
+
+test('report review: an older reports table gains the review columns', () => {
+  const store = openStore(null);
+  store.db.exec('CREATE TABLE reports (id TEXT PRIMARY KEY, at INTEGER NOT NULL, reporter TEXT NOT NULL, target TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL)');
+  store.db.prepare('INSERT INTO reports VALUES (?, ?, ?, ?, ?, ?)').run('B'.repeat(16), 5, '@a_1.veil', '@b_1.veil', 'spam', '');
+  const social = createSocial({ store, now: () => 9 });
+  assert.equal(social.listReports().open, 1);
+  assert.equal(social.resolveReport('B'.repeat(16), 'dismissed').resolvedAt, 9);
+  createSocial({ store }); // opening again is harmless
+});

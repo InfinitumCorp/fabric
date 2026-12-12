@@ -447,3 +447,40 @@ test('relay: malformed %-escapes in a path are a client error, not a logged serv
   assert.equal((await bot.json()).ok, false);
   assert.ok(!logs.some((m) => /URIError/.test(m)), logs.join('\n'));
 });
+
+test('operator report review: list and resolve over HTTP, operator only', async (t) => {
+  const operatorToken = 'op-' + 'r'.repeat(40);
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken, ...quiet });
+  t.after(() => relay.close());
+  const base = `http://127.0.0.1:${relay.port}`;
+  const auth = { authorization: `Bearer ${operatorToken}` };
+  const a = await account('@reporter.veil');
+  const ac = await signIn(relay.port, a, { prekeys: false });
+  const r = await ac.c.ask({ type: 'report', handle: '@spammer.veil', category: 'spam', note: 'links' }, 'report');
+  assert.match(r.id, /^[A-Za-z0-9_-]{16}$/);
+  ac.c.close();
+
+  assert.equal((await fetch(`${base}/api/reports`)).status, 403);
+  assert.equal((await fetch(`${base}/api/reports`, { headers: { authorization: 'Bearer nope' } })).status, 403);
+  assert.equal((await fetch(`${base}/api/reports`, { method: 'POST', body: JSON.stringify({ id: r.id, resolution: 'dismissed' }) })).status, 403);
+
+  const got = await fetch(`${base}/api/reports`, { headers: auth });
+  assert.equal(got.status, 200);
+  assert.equal(got.headers.get('cache-control'), 'no-store');
+  const list = await got.json();
+  assert.equal(list.open, 1);
+  assert.equal(list.reports[0].id, r.id);
+  assert.equal(list.reports[0].reporter, '@reporter.veil');
+  assert.equal(list.reports[0].target, '@spammer.veil');
+
+  const post = (body) => fetch(`${base}/api/reports`, { method: 'POST', headers: auth, body });
+  assert.equal((await post(JSON.stringify({ id: r.id, resolution: 'nuke' }))).status, 400);
+  assert.equal((await post(JSON.stringify({ id: 'Z'.repeat(16), resolution: 'actioned' }))).status, 404);
+  const done = await post(JSON.stringify({ id: r.id, resolution: 'actioned' }));
+  assert.equal(done.status, 200);
+  assert.equal((await done.json()).resolution, 'actioned');
+  assert.equal((await (await fetch(`${base}/api/reports`, { headers: auth })).json()).open, 0);
+  const all = await (await fetch(`${base}/api/reports?all=1`, { headers: auth })).json();
+  assert.equal(all.reports[0].resolution, 'actioned');
+  assert.equal((await fetch(`${base}/api/reports`, { method: 'DELETE', headers: auth })).status, 405);
+});

@@ -87,8 +87,19 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     return { s, role };
   }
 
+  // A post by a hidden (suspended) account is as good as absent to everyone but its author.
+  const unseen = (p, me) => p.author !== me && hidden(p.author);
+
+  // The newest live post this reader can see (no bodies are loaded; same scan bound as a page).
+  function lastVisible(sid, me) {
+    const sql = 'SELECT seq, at, author FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?';
+    const newest = q(sql).get(sid, 1);
+    if (!newest || !unseen(newest, me)) return newest;
+    return q(sql).all(sid, PAGE * 20).find((p) => !unseen(p, me));
+  }
+
   function summary(s, me) {
-    const last = q('SELECT seq, at FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 1').get(s.id);
+    const last = lastVisible(s.id, me);
     return {
       id: s.id, kind: s.kind, visibility: s.visibility, handle: s.handle, name: s.name, about: s.about, topic: s.topic,
       // channels speak as the channel: only their admins (not subscribers or outsiders) see the owner
@@ -131,7 +142,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       scanned += rows.length;
       for (const p of rows) {
         if (out.length >= n) break;
-        if (p.author === me || !hidden(p.author)) out.push(p);
+        if (!unseen(p, me)) out.push(p);
       }
       cursor = rows[rows.length - 1].seq;
     }
@@ -463,7 +474,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     react(me, { sid, seq, emoji }) {
       const { s } = need(sid, me, 'react');
       const p = q('SELECT * FROM space_posts WHERE seq = ? AND sid = ? AND deleted = 0').get(Number(seq), s.id);
-      if (!p) throw err('unknown post', 404);
+      if (!p || unseen(p, me)) throw err('unknown post', 404);
       if (emoji === null) q('DELETE FROM space_reactions WHERE seq = ? AND handle = ?').run(p.seq, me);
       else if (!REACTIONS.includes(emoji)) throw err('unsupported reaction');
       else q('INSERT INTO space_reactions (seq, handle, emoji) VALUES (?, ?, ?) ON CONFLICT (seq, handle) DO UPDATE SET emoji = excluded.emoji').run(p.seq, me, emoji);
@@ -479,8 +490,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const out = {};
       store.tx(() => {
         for (const seq of seqs.slice(0, 100).map(Number).filter(Number.isInteger)) {
-          const p = q('SELECT seq FROM space_posts WHERE seq = ? AND sid = ?').get(seq, s.id);
-          if (!p) continue;
+          const p = q('SELECT seq, author FROM space_posts WHERE seq = ? AND sid = ?').get(seq, s.id);
+          if (!p || unseen(p, me)) continue;
           if (q('INSERT OR IGNORE INTO space_views (seq, viewer) VALUES (?, ?)').run(seq, v).changes) q('UPDATE space_posts SET views = views + 1 WHERE seq = ?').run(seq);
           out[seq] = q('SELECT views FROM space_posts WHERE seq = ?').get(seq).views;
         }

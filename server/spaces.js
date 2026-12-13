@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   // links left behind before that rule existed
   q(`UPDATE space_invites SET revoked = 1 WHERE revoked = 0 AND NOT EXISTS (SELECT 1 FROM space_members m
     WHERE m.sid = space_invites.sid AND m.handle = space_invites.created_by AND m.role IN ('owner', 'admin'))`).run();
+  // A join request is used up once the person is in: kept, an admin could "approve" it after they had
+  // left and add them back unasked. This clears the ones left behind before joining did that.
+  q('DELETE FROM space_requests WHERE EXISTS (SELECT 1 FROM space_members m WHERE m.sid = space_requests.sid AND m.handle = space_requests.handle)').run();
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
   // A public channel is found by its address only while its owner's account isn't hidden
@@ -236,6 +239,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
         store.tx(() => {
           q("INSERT INTO space_members (sid, handle, role, joined_at) VALUES (?, ?, 'member', ?)").run(s.id, me, now());
           if (inv) q('UPDATE space_invites SET uses = uses + 1 WHERE code = ?').run(inv.code);
+          q('DELETE FROM space_requests WHERE sid = ? AND handle = ?').run(s.id, me);
         });
         if (s.kind === 'group') push(membersOf(s.id), { type: 'space_member', sid: s.id, handle: me, op: 'join' });
       }

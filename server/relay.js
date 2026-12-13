@@ -245,7 +245,7 @@ export async function createRelay({
     else peerSvc?.toDevices([addr], msg);
     return Boolean(w);
   };
-  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces') });
+  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: (h) => social.suspension(h) !== null }); // social is set on the next line, before any request
   const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   // dataSales.noise is for tests only; without it releases use Laplace noise.
@@ -397,9 +397,13 @@ export async function createRelay({
   };
 
   /** A prekey bundle for one device, or an error string. `requester` keys the drain limits. */
+  // A suspended account looks like one that doesn't exist to everyone else: no lookup, no
+  // bundles, no new messages, no presence. Its data stays put so lifting restores it as it was.
+  const suspended = (handle) => social.suspension(handle) !== null;
+
   function bundleFor(requester, addrText) {
     const { handle, deviceId } = parseAddr(String(addrText || ''));
-    const list = store.getList(handle);
+    const list = suspended(handle) ? null : store.getList(handle);
     const dev = list && findDevice(list.payload, deviceId);
     if (!dev) return 'unknown device';
     const addr = deviceAddr(handle, deviceId);
@@ -964,7 +968,7 @@ export async function createRelay({
         if (me ? limited(msg.type === 'lookup' ? limits.lookup : limits.mailbox, me.addr) : limited(anonBucket, ip)) return;
         if (msg.type === 'lookup') {
           if (!isValidHandle(msg.handle)) return fail('unknown handle');
-          const list = store.getList(msg.handle);
+          const list = suspended(msg.handle) ? null : store.getList(msg.handle);
           return list ? send(ws, { type: 'directory', handle: msg.handle, list, ref: msg.ref }) : fail('unknown handle');
         }
         if (msg.type === 'mailbox_open') return send(ws, { type: 'mailbox_id', id: openMailbox(), ref: msg.ref });
@@ -1058,7 +1062,7 @@ export async function createRelay({
           if (limited(limits.send, me.addr, 1, ref)) return;
           if (e.from !== me.handle || e.fromDevice !== me.deviceId) return send(ws, { type: 'error', error: 'sender mismatch', ...ref });
           if (!isValidHandle(e.to) || !DEVICE_ID_RE.test(String(e.toDevice))) return send(ws, { type: 'error', error: 'unknown recipient device', ...ref });
-          const list = store.getList(e.to);
+          const list = suspended(e.to) ? null : store.getList(e.to);
           if (!list || !findDevice(list.payload, e.toDevice)) return send(ws, { type: 'error', error: 'unknown recipient device', ...ref });
           if (typeof e.id !== 'string' || e.id.length > 64 || !e.header || typeof e.header !== 'object' || typeof e.ct !== 'string') {
             return send(ws, { type: 'error', error: 'bad envelope', ...ref });
@@ -1254,7 +1258,7 @@ export async function createRelay({
         case 'presence_get': {
           if (!me) return fail('register first');
           if (limited(limits.lookup, me.addr)) return;
-          return send(ws, { type: 'presence_get', ref: msg.ref, ...social.getPresence(msg.handle) });
+          return send(ws, { type: 'presence_get', ref: msg.ref, ...(suspended(msg.handle) ? { handle: msg.handle, visible: false } : social.getPresence(msg.handle)) });
         }
         default:
           if (/^space_/.test(String(msg.type))) {

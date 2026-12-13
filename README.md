@@ -100,8 +100,8 @@ three-person video call.
 | Variable | Meaning |
 |---|---|
 | `FABRIC_TURN_URLS` | Comma-separated `turn:`/`turns:` URLs of your TURN server. |
-| `FABRIC_TURN_SECRET` | The TURN server's shared secret (coturn `static-auth-secret`). |
-| `FABRIC_TURN_TTL` | Login lifetime in seconds, 300–86400 (default 3600). |
+| `FABRIC_TURN_SECRET` | The TURN server's shared secret (coturn `static-auth-secret`), at least 16 characters. |
+| `FABRIC_TURN_TTL` | Login lifetime in whole seconds, 300–86400 (default 3600). |
 
 The relay never stores TURN passwords. A signed-in device asks for a login over its socket and
 gets one that expires: `<expiry>:<random id>` signed with HMAC-SHA1, so TURN logs never name

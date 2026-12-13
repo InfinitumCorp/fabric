@@ -449,3 +449,75 @@ test('webhooks are delivered to the address that was just checked, and refused w
   assert.equal(posts.length, 1);
   assert.match((await api(token, 'getWebhookInfo')).result.last_error_message || '', /public address/);
 });
+
+test('a suspended owner\'s bots are suspended with them, until lifted', async (t) => {
+  const operatorToken = 'op-' + 'b'.repeat(40);
+  const relay = await createRelay({ port: 0, dataFile: null, operatorToken, log: () => {}, bots: { stateDir: null, allowLocalWebhooks: true } });
+  t.after(() => relay.close());
+  await relay.botsReady;
+  const api = async (token, method, body = {}) => {
+    const r = await fetch(`${relay.url}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return r.json();
+  };
+  const operate = async (handle, action) => {
+    const r = await fetch(`${relay.url}/api/suspensions`, { method: 'POST', headers: { authorization: `Bearer ${operatorToken}` }, body: JSON.stringify({ handle, action }) });
+    assert.equal(r.status, 200);
+  };
+  const info = async () => (await fetch(`${relay.url}/api/bots/info?handle=%2Bshopbot`)).json();
+  let delivered = 0;
+  let answer = 500;
+  const hook = http.createServer((req, res) => { delivered++; req.resume(); res.writeHead(answer); res.end(); });
+  await new Promise((r) => hook.listen(0, '127.0.0.1', r));
+  t.after(() => { hook.closeAllConnections(); hook.close(); });
+
+  const BOT = '@shopbot.veil';
+  const owner = await person(relay.port, '@owen.veil');
+  const user = await person(relay.port, '@uma.veil');
+  let token;
+  for (const text of ['/newbot', 'Shop', '+shopbot']) {
+    await owner.tell(FORGE_HANDLE, { kind: 'text', text });
+    const reply = (await owner.hear()).payload.text;
+    token = /\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})\n/.exec(reply)?.[1] ?? token;
+  }
+  assert.ok(token);
+  await user.tell(BOT, { kind: 'text', text: '/start' });
+  const first = await api(token, 'getUpdates', { timeout: 5 });
+  assert.equal(first.result[0].message.text, '/start');
+
+  // a long poll that is already waiting ends at once
+  const waiting = api(token, 'getUpdates', { offset: first.result[0].update_id + 1, timeout: 30 });
+  await new Promise((r) => setTimeout(r, 200));
+  await operate(owner.handle, 'suspend');
+  assert.equal((await waiting).error_code, 403);
+  for (const method of ['getMe', 'getUpdates', 'setWebhook']) assert.equal((await api(token, method)).error_code, 403, method);
+  assert.equal((await api(token, 'sendMessage', { chat_id: user.handle, text: 'still here' })).error_code, 403);
+  assert.deepEqual(await info(), { bot: false });
+  await assert.rejects(user.c.ask({ type: 'lookup', handle: BOT }, 'directory'), /unknown handle/);
+
+  await operate(owner.handle, 'lift');
+  assert.equal((await info()).bot, true);
+  assert.equal((await api(token, 'sendMessage', { chat_id: user.handle, text: 'back' })).ok, true);
+  assert.equal((await user.hear()).payload.text, 'back');
+
+  // webhook deliveries (here a retry of a failed one) stop too, and the update is kept
+  assert.equal((await api(token, 'setWebhook', { url: `http://127.0.0.1:${hook.address().port}/` })).ok, true);
+  await user.tell(BOT, { kind: 'text', text: 'order 1' });
+  while (!delivered) await new Promise((r) => setTimeout(r, 20));
+  await operate(owner.handle, 'suspend');
+  answer = 200;
+  const before = delivered;
+  await new Promise((r) => setTimeout(r, 1500)); // past the first retry delay (1 s)
+  assert.equal(delivered, before, 'nothing is delivered while suspended');
+  await operate(owner.handle, 'lift');
+  await api(token, 'deleteWebhook');
+  assert.equal((await api(token, 'getUpdates', { timeout: 5 })).result[0].message.text, 'order 1');
+
+  // suspending the bot's own address: the same, and its device is back once lifted
+  await operate(BOT, 'suspend');
+  assert.equal((await api(token, 'getMe')).error_code, 403);
+  await operate(BOT, 'lift');
+  for (let i = 0; i < 100 && !(await info()).online; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal((await info()).online, true);
+  assert.equal((await api(token, 'sendMessage', { chat_id: user.handle, text: 'again' })).ok, true);
+  assert.equal((await user.hear()).payload.text, 'again');
+});

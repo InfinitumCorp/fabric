@@ -75,7 +75,7 @@ export const isPrivateAddress = (ip) => !isPublicAddress(ip);
  * @param {Function} o.isTaken       (handle) => true when a FabriC++ account already has that handle
  * @param {boolean} [o.allowLocalWebhooks]  allow http://localhost webhooks (development, tests)
  */
-export async function createBots({ stateDir = null, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
+export async function createBots({ stateDir = null, blocked = () => false, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
   const hubSecret = rid(24); // lets the hub's own bot sockets past per-IP limits on loopback
   const files = stateDir ? { index: path.join(stateDir, 'index.json'), dev: (h) => path.join(stateDir, `${h.slice(1)}.json`) } : null;
   // Bot state files hold token hashes and ratchet state — secret like data/fabric.db. Through
@@ -217,6 +217,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
   }
 
   function flush(r) {
+    if (blocked(r.meta.handle)) return; // updates wait (up to UPDATE_TTL_MS) for the suspension to lift
     if (r.meta.webhook) return pumpHook(r);
     if (r.poll && r.queue.length) endPoll(r, null);
   }
@@ -340,6 +341,8 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     return known.length ? known : null;
   }
 
+  const suspendedError = () => new ApiError(403, 'Forbidden: this bot or its owner\'s account is suspended');
+
   // ---------- webhooks ----------
   /**
    * The webhook URL and the one address it is delivered to: checked here, and connected to as is,
@@ -363,9 +366,15 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
 
   async function pumpHook(r) {
     if (r.hook.busy || !r.meta.webhook || stopped) return;
+    if (blocked(r.meta.handle)) {
+      clearTimeout(r.hook.retry); // look again later: the suspension may have been lifted
+      r.hook.retry = setTimeout(() => pumpHook(r), 60_000);
+      r.hook.retry.unref?.();
+      return;
+    }
     r.hook.busy = true;
     try {
-      while (r.meta.webhook && pending(r).length && !stopped) {
+      while (r.meta.webhook && pending(r).length && !stopped && !blocked(r.meta.handle)) {
         const u = r.queue[0];
         const hook = r.meta.webhook;
         let ok = false;
@@ -590,6 +599,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
     try {
       const meta = botForToken(safeDecode(m[1]));
       if (!meta) throw new ApiError(401, 'Unauthorized: unknown or replaced token');
+      if (blocked(meta.handle)) throw suspendedError();
       const r = live.get(meta.handle);
       if (!r) throw new ApiError(503, 'Service Unavailable: the bot is starting');
       const method = methods[m[2]];
@@ -597,6 +607,7 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       const w = limits.api.take(meta.handle);
       if (w) throw new ApiError(429, `Too Many Requests: retry after ${w}`, { retry_after: w });
       const q = await bodyOf(req, url);
+      if (blocked(meta.handle)) throw suspendedError(); // suspended while the body was arriving
       req.on('close', () => { if (r.poll && !res.writableEnded && m[2] === 'getUpdates') endPoll(r, conflict('connection closed')); });
       const result = await method(r, q);
       reply(200, { ok: true, result });
@@ -628,6 +639,8 @@ export async function createBots({ stateDir = null, isTaken = () => false, allow
       return Boolean(index.bots[handle] && s && keyId(s.account.publicJwk) === keyId(accountJwk));
     },
     handleHttp,
+    /** Called when the operator suspends an account: end the long polls of bots now blocked. */
+    halt() { for (const r of live.values()) if (r.poll && blocked(r.meta.handle)) endPoll(r, suspendedError()); },
     /** Start every bot's device against the relay at this URL; resolves once all are signed in. */
     async start(url, opts = {}) {
       relayUrl = url;

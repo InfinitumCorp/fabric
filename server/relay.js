@@ -245,7 +245,12 @@ export async function createRelay({
     else peerSvc?.toDevices([addr], msg);
     return Boolean(w);
   };
-  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: (h) => social.suspension(h) !== null }); // social is set on the next line, before any request
+  // A suspended account looks like one that doesn't exist to everyone else: no lookup, no
+  // bundles, no new messages, no presence. Its data stays put so lifting restores it as it was.
+  // Its bots go with it (their tokens are in its hands). Only called once requests are served,
+  // by when `social` and `botHub` below are set.
+  const suspended = (handle) => social.suspension(handle) !== null || social.suspension(botHub?.get(handle)?.owner) !== null;
+  const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: suspended });
   const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
   // dataSales.noise is for tests only; without it releases use Laplace noise.
@@ -259,7 +264,7 @@ export async function createRelay({
   // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
   const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
   const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
-  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), log }) : null;
+  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), blocked: suspended, log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
   const fromHub = (req) => Boolean(botHub) && LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for']
     && typeof req.headers['x-fabric-bot-hub'] === 'string' && sameSecret(req.headers['x-fabric-bot-hub'], botHub.hubSecret);
@@ -397,10 +402,6 @@ export async function createRelay({
   };
 
   /** A prekey bundle for one device, or an error string. `requester` keys the drain limits. */
-  // A suspended account looks like one that doesn't exist to everyone else: no lookup, no
-  // bundles, no new messages, no presence. Its data stays put so lifting restores it as it was.
-  const suspended = (handle) => social.suspension(handle) !== null;
-
   function bundleFor(requester, addrText) {
     const { handle, deviceId } = parseAddr(String(addrText || ''));
     const list = suspended(handle) ? null : store.getList(handle);
@@ -513,7 +514,7 @@ export async function createRelay({
         if (h === SCALVS_HANDLE && bot) {
           return json(200, { bot: true, system: true, handle: h, name: 'Scalvs', about: 'SCALVS.ai runs tasks for you. Send help to see them.', privacy: true, commands: [{ command: 'help', description: 'What Scalvs can do' }, { command: 'ping', description: 'Check it is there' }] });
         }
-        return json(200, botHub ? botHub.info(h) : { bot: false });
+        return json(200, botHub && !suspended(h) ? botHub.info(h) : { bot: false });
       }
       if (url.pathname === '/api/scalvs') return json(200, { enabled: Boolean(bot), handle: bot ? bot.handle : null, ai: Boolean(scalvsAi), ...(scalvsAi?.model ? { model: scalvsAi.model } : {}) });
       if (url.pathname === '/api/cid') return json(200, { enabled: Boolean(cidSvc), required: Boolean(cidSvc && cid.required) });
@@ -634,6 +635,7 @@ export async function createRelay({
             if (w) { online.delete(addr); sfuSvc?.gone(addr); w.close(4003, 'account suspended'); }
             peerSvc?.close(addr, 4003, 'account suspended');
           }
+          botHub?.halt();
           log(`[relay] ${handle} suspended`);
           return json(200, out);
         } catch (e) { return json(e.status || 500, { error: e.message }); }
@@ -1017,7 +1019,9 @@ export async function createRelay({
         try { expected = await ownershipProof(relayIdentity.privateJwk, dev.dh, nonce); } catch { return fail('bad key'); }
         if (typeof proof !== 'string' || !timingSafeEqualB64(proof, expected)) return fail('proof failed');
         // told only after the proof, so a stranger can't probe which accounts are suspended
-        const susp = existing ? social.suspension(handle) : null;
+        // The relay's own bot devices stay signed in (the Bot API refuses them instead, see
+        // server/bots.js): refused here, one would not come back on lift, and would stall start-up.
+        const susp = existing && !fromHub(req) ? social.suspension(handle) : null;
         if (susp) return fail('account suspended', susp.until ? { until: susp.until } : {});
         // checked last, so failed attempts don't use it up; a CID that has no address yet is scarce enough
         if (!existing && !cidBacked && newAddressNet && !isLoopback(ip)) {

@@ -116,6 +116,28 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     };
   }
 
+  // The newest `n` live posts before `before` (null: from the end), oldest first, leaving out posts
+  // whose author is hidden (suspended) unless the reader wrote them. Hidden posts are skipped and the
+  // page refilled from older ones, so a page isn't cut short; nothing is deleted, so they come back
+  // when the suspension lifts. The scan is bounded so a space full of hidden posts can't stall the relay.
+  function visiblePosts(sid, me, n, before) {
+    const out = [];
+    let cursor = before;
+    for (let scanned = 0; out.length < n && scanned < PAGE * 20;) {
+      const rows = cursor !== null
+        ? q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND seq < ? ORDER BY seq DESC LIMIT ?').all(sid, cursor, PAGE)
+        : q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?').all(sid, PAGE);
+      if (!rows.length) break;
+      scanned += rows.length;
+      for (const p of rows) {
+        if (out.length >= n) break;
+        if (p.author === me || !hidden(p.author)) out.push(p);
+      }
+      cursor = rows[rows.length - 1].seq;
+    }
+    return out.reverse();
+  }
+
   function membersOf(sid) { return q('SELECT handle FROM space_members WHERE sid = ?').all(sid).map((r) => r.handle); }
 
   function communityOut(id, me) {
@@ -424,10 +446,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     posts(me, { sid, before, limit = PAGE }) {
       const { s } = need(sid, me, 'read');
       const n = Math.min(PAGE, Math.max(1, Number(limit) | 0));
-      const rows = before
-        ? q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND seq < ? ORDER BY seq DESC LIMIT ?').all(s.id, Number(before), n)
-        : q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?').all(s.id, n);
-      return { sid: s.id, posts: rows.reverse().map((p) => postOut(p, me)) };
+      return { sid: s.id, posts: visiblePosts(s.id, me, n, before ? Number(before) : null).map((p) => postOut(p, me)) };
     },
 
     delete_post(me, { sid, seq }) {
@@ -482,7 +501,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   function publicPreview(handle) {
     const s = publicByHandle(handle);
     if (!s) return null;
-    const posts = q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 20').all(s.id).reverse().map((p) => ({ ...postOut(p, null), author: null }));
+    const posts = visiblePosts(s.id, null, 20, null).map((p) => ({ ...postOut(p, null), author: null }));
     const { owner, role, ...sum } = summary(s, null);
     return { space: sum, posts };
   }

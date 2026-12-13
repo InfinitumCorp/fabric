@@ -63,3 +63,43 @@ test('spaces: invite links stop working while the space owner or the link maker 
   spaces.join('@dan.veil', { invite: byAdmin.code });
   assert.ok(svc.isMember(space.id, '@dan.veil'));
 });
+
+test('spaces: a suspended author\'s posts are left out of the feed and the preview until lifted', () => {
+  const store = openStore(null);
+  const off = new Set();
+  const svc = createSpaces({ store, secret: 's', entitlements: () => TIERS.free, hidden: (h) => off.has(h) });
+  const spaces = svc.ops;
+  const box = () => ({ e: 0, iv: Buffer.alloc(12, 1).toString('base64'), ct: Buffer.alloc(32, 2).toString('base64') });
+  let n = 0;
+  const pid = () => `post-${String(++n).padStart(4, '0')}`;
+  const { space: g } = spaces.create('@ann.veil', { kind: 'group', visibility: 'private', name: 'Ann Group' });
+  const { invite } = spaces.invite_create('@ann.veil', { sid: g.id });
+  spaces.join('@ben.veil', { invite: invite.code });
+  spaces.join('@cat.veil', { invite: invite.code });
+  spaces.post('@ann.veil', { sid: g.id, id: pid(), body: box() });
+  // more than one page of the suspended member's posts, newest last
+  for (let i = 0; i < 60; i += 1) spaces.post('@ben.veil', { sid: g.id, id: pid(), body: box() });
+  spaces.post('@ann.veil', { sid: g.id, id: pid(), body: box() });
+
+  off.add('@ben.veil');
+  const feed = spaces.posts('@cat.veil', { sid: g.id, limit: 5 }).posts;
+  assert.deepEqual(feed.map((p) => p.author), ['@ann.veil', '@ann.veil'], 'the page is refilled past the hidden posts');
+  assert.ok(feed[0].seq < feed[1].seq, 'oldest first');
+  assert.equal(spaces.posts('@cat.veil', { sid: g.id, before: feed[1].seq }).posts.length, 1);
+  assert.equal(spaces.posts('@ben.veil', { sid: g.id, limit: 5 }).posts.length, 5, 'the author still sees their own posts');
+
+  // a channel admin who is suspended: their posts drop out of the public preview too
+  const { space: ch } = spaces.create('@ann.veil', { kind: 'channel', visibility: 'public', name: 'Ann Daily', handle: '+anndaily' });
+  spaces.join('@ben.veil', { handle: '+anndaily' });
+  spaces.role('@ann.veil', { sid: ch.id, handle: '@ben.veil', role: 'admin' });
+  off.delete('@ben.veil');
+  spaces.post('@ann.veil', { sid: ch.id, id: pid(), body: { text: 'from ann' } });
+  spaces.post('@ben.veil', { sid: ch.id, id: pid(), body: { text: 'from ben' } });
+  off.add('@ben.veil');
+  assert.deepEqual(svc.publicPreview('+anndaily').posts.map((p) => p.body.text), ['from ann']);
+
+  // lifting brings everything back; nothing was deleted
+  off.delete('@ben.veil');
+  assert.equal(spaces.posts('@cat.veil', { sid: g.id }).posts.length, 50);
+  assert.deepEqual(svc.publicPreview('+anndaily').posts.map((p) => p.body.text), ['from ann', 'from ben']);
+});

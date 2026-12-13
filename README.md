@@ -522,6 +522,8 @@ Relay messages (signed-in socket): `space_create`, `space_list`, `space_get`, `s
 `space_join`, `space_leave`, `space_edit`, `space_remove_space`, `space_invite_create`,
 `space_invites`, `space_invite_revoke`, `space_members`, `space_role`, `space_remove`, `space_unban`,
 `space_rotate`, `space_post`, `space_posts`, `space_delete_post`, `space_react`, `space_view`.
+Communities (a channel announcing linked large groups): `space_community_create`, `space_community_link`,
+`space_community_unlink` (the community's admins or the group's own admins), `space_community_get`.
 Pushed: `space_post`, `space_unpost`, `space_reacted`, `space_member`, `space_role`, `space_epoch`,
 `space_gone`. Code: `server/spaces.js`, `shared/spaces.js`, `public/spaces.js`.
 

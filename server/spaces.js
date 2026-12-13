@@ -335,6 +335,18 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       return { community: communityOut(id, me) };
     },
 
+    // Either side can end a link: the community's admins, or the group's own admins.
+    community_unlink(me, { id, sid }) {
+      if (!COMMUNITY_ID_RE.test(String(id))) throw err('bad community');
+      const c = q('SELECT * FROM communities WHERE id = ?').get(id);
+      if (!c) throw err('unknown community', 404);
+      const announceRole = roleOf(c.announce, me);
+      const groupId = announceRole === 'owner' || announceRole === 'admin' ? String(sid) : need(sid, me, 'edit').s.id;
+      q('DELETE FROM community_groups WHERE community = ? AND sid = ?').run(c.id, groupId);
+      // no community details back: a group admin may no longer be allowed to see them
+      return { unlinked: true };
+    },
+
     community_get(me, { id }) {
       if (!COMMUNITY_ID_RE.test(String(id))) throw err('bad community');
       const c = q('SELECT * FROM communities WHERE id = ?').get(id);

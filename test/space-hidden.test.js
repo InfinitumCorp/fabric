@@ -29,3 +29,37 @@ test('spaces: a suspended owner\'s public channel is hidden by address until lif
   assert.ok(svc.isMember(space.id, '@cat.veil'));
   assert.equal(svc.publicPreview('+anndaily').space.id, space.id);
 });
+
+test('spaces: invite links stop working while the space owner or the link maker is suspended', () => {
+  const store = openStore(null);
+  const off = new Set();
+  const svc = createSpaces({ store, secret: 's', entitlements: () => TIERS.free, hidden: (h) => off.has(h) });
+  const spaces = svc.ops;
+  const { space } = spaces.create('@ann.veil', { kind: 'group', visibility: 'private', name: 'Ann Group' });
+  const { invite: byOwner } = spaces.invite_create('@ann.veil', { sid: space.id });
+  spaces.join('@ben.veil', { invite: byOwner.code });
+  spaces.role('@ann.veil', { sid: space.id, handle: '@ben.veil', role: 'admin' });
+  const { invite: byAdmin } = spaces.invite_create('@ben.veil', { sid: space.id });
+  const gone = (e) => e.status === 404 && e.message === 'invite link expired or revoked';
+
+  // owner suspended: every link into the space looks dead, with the same error as a revoked one
+  off.add('@ann.veil');
+  for (const code of [byOwner.code, byAdmin.code]) {
+    assert.throws(() => spaces.resolve('@cat.veil', { invite: code }), gone);
+    assert.throws(() => spaces.join('@cat.veil', { invite: code }), gone);
+  }
+  assert.ok(!svc.isMember(space.id, '@cat.veil'));
+  off.delete('@ann.veil');
+
+  // only the admin who made one link is suspended: that link is dead, the owner's still works
+  off.add('@ben.veil');
+  assert.throws(() => spaces.join('@cat.veil', { invite: byAdmin.code }), gone);
+  assert.equal(spaces.resolve('@cat.veil', { invite: byOwner.code }).space.id, space.id);
+  spaces.join('@cat.veil', { invite: byOwner.code });
+  assert.ok(svc.isMember(space.id, '@cat.veil'));
+
+  // lifting restores the link; nothing was deleted
+  off.delete('@ben.veil');
+  spaces.join('@dan.veil', { invite: byAdmin.code });
+  assert.ok(svc.isMember(space.id, '@dan.veil'));
+});

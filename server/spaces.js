@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
     return s && !hidden(s.owner) ? s : null;
   };
+  // An invite link works only while it is unrevoked, unexpired and not used up, its space still
+  // exists, and neither the space's owner nor the person who made the link is hidden (suspended).
+  // All failures look the same, so a link can't be used to probe who is suspended.
+  const liveInvite = (code) => {
+    const inv = INVITE_RE.test(String(code)) && q('SELECT * FROM space_invites WHERE code = ?').get(String(code));
+    const s = inv && q('SELECT owner FROM spaces WHERE id = ?').get(inv.sid);
+    if (!inv || !s || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)
+      || hidden(s.owner) || hidden(inv.created_by)) throw err('invite link expired or revoked', 404);
+    return inv;
+  };
   const space = (sid) => (typeof sid === 'string' && SPACE_ID_RE.test(sid) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
   const roleOf = (sid, h) => q('SELECT role FROM space_members WHERE sid = ? AND handle = ?').get(sid, h)?.role || null;
   const count = (sid) => q('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(sid).n;
@@ -155,8 +165,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     /** Look up a public channel by its address, or a private space by an invite code. */
     resolve(me, { handle, invite }) {
       if (invite != null) {
-        const inv = INVITE_RE.test(String(invite)) && q('SELECT * FROM space_invites WHERE code = ?').get(invite);
-        if (!inv || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw err('invite link expired or revoked', 404);
+        const inv = liveInvite(invite);
         const s = space(inv.sid);
         return { space: { ...summary(s, me), owner: undefined } };
       }
@@ -168,8 +177,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     join(me, { handle, invite }) {
       let s; let inv = null;
       if (invite != null) {
-        inv = INVITE_RE.test(String(invite)) && q('SELECT * FROM space_invites WHERE code = ?').get(invite);
-        if (!inv || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw err('invite link expired or revoked', 404);
+        inv = liveInvite(invite);
         s = space(inv.sid);
       } else {
         s = publicByHandle(handle);

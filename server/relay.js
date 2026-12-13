@@ -74,6 +74,8 @@ const HEARTBEAT_MS = 30_000;
 const MAX_BACKUP_BYTES = 16 * 1024 * 1024; // cloud backup (encrypted with the recovery key)
 const TICKET_TTL_MS = 5 * 60 * 1000;
 const ABUSE_CLOSE_AFTER = 200; // rate-limited messages on one connection before it is closed
+// socket closes a peer relay may ask for (server/peers.js): the same codes and reasons used locally
+const PEER_CLOSE = new Map([[4000, 'signed in elsewhere'], [4001, 'device removed'], [4003, 'account suspended']]);
 export const FAB_PER_USD = 10; // demo conversion rate, recorded on every settlement
 
 const MIME = {
@@ -490,9 +492,9 @@ export async function createRelay({
         const m = mailboxes.get(b.mailbox);
         if (m && m.expires >= Date.now()) { send(m.ws, b.msg); n++; }
       }
-      if (typeof b?.close === 'string' && [4000, 4001].includes(b.code)) {
+      if (typeof b?.close === 'string' && PEER_CLOSE.has(b.code)) {
         const w = online.get(b.close);
-        if (w) { online.delete(b.close); w.close(b.code, b.code === 4001 ? 'device removed' : 'signed in elsewhere'); n++; }
+        if (w) { online.delete(b.close); w.close(b.code, PEER_CLOSE.get(b.code)); n++; }
       }
       return json(200, { ok: true, here: n });
     }

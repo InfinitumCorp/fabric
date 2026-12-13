@@ -68,7 +68,8 @@ test('peers: two relay processes sharing one database', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-peers-'));
   const dataFile = path.join(dir, 'fabric.db');
   const [pa, pb] = [await freePort(), await freePort()];
-  const opts = { dataFile, legacyJson: null, log: () => {}, sfu: null };
+  const operatorToken = 'op-'.padEnd(40, 'p');
+  const opts = { dataFile, legacyJson: null, log: () => {}, sfu: null, operatorToken };
   const a = await createRelay({ ...opts, port: pa, peers: { urls: [`http://127.0.0.1:${pb}`], secret: SECRET } });
   const b = await createRelay({ ...opts, port: pb, peers: { urls: [`http://127.0.0.1:${pa}`], secret: SECRET } });
   t.after(async () => {
@@ -133,6 +134,22 @@ test('peers: two relay processes sharing one database', async (t) => {
     a.store.putTicket('t1', 'down', bob.handle, Date.now() + 60_000);
     assert.equal(b.store.takeTicket('t1').handle, bob.handle);
     assert.equal(a.store.takeTicket('t1'), null);
+  });
+
+  await t.test('suspending on A signs the account out of B', async () => {
+    const carol = await newAccount('@carol.veil');
+    const cc = await register(pb, carol);
+    const r = await fetch(`http://127.0.0.1:${pa}/api/suspensions`, {
+      method: 'POST', headers: { authorization: `Bearer ${operatorToken}` },
+      body: JSON.stringify({ handle: carol.handle, action: 'suspend' }),
+    });
+    assert.equal(r.status, 200);
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve('still connected'), 3000); });
+    const code = await Promise.race([cc.closed, late]);
+    clearTimeout(timer);
+    cc.close();
+    assert.equal(code, 4003);
   });
 
   await t.test('the peer endpoint needs the shared secret', async () => {

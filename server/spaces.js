@@ -311,6 +311,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     community_create(me, { name, announce }) {
       const { s } = need(announce, me, 'edit');
       if (s.kind !== 'channel') throw err('a community is announced by a channel');
+      // one per channel: a second would replace the first and strand it with its linked groups
+      if (s.community) throw err('this channel already has a community', 409);
       const n = communityName(name);
       if (!n) throw err('name required');
       const id = `c${rid(12)}`;

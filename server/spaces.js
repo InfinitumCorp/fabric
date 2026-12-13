@@ -507,7 +507,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const out = {};
       store.tx(() => {
         for (const seq of seqs.slice(0, 100).map(Number).filter(Number.isInteger)) {
-          const p = q('SELECT seq, author FROM space_posts WHERE seq = ? AND sid = ?').get(seq, s.id);
+          const p = q('SELECT seq, author FROM space_posts WHERE seq = ? AND sid = ? AND deleted = 0').get(seq, s.id);
           if (!p || unseen(p, me)) continue;
           if (q('INSERT OR IGNORE INTO space_views (seq, viewer) VALUES (?, ?)').run(seq, v).changes) q('UPDATE space_posts SET views = views + 1 WHERE seq = ?').run(seq);
           out[seq] = q('SELECT views FROM space_posts WHERE seq = ?').get(seq).views;

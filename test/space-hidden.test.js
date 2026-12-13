@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { openStore } from '../server/store.js';
 import { createSpaces } from '../server/spaces.js';
 import { TIERS } from '../shared/tiers.js';
+import { REACTIONS } from '../shared/spaces.js';
 
 test('spaces: a suspended owner\'s public channel is hidden by address until lifted', () => {
   const store = openStore(null);
@@ -102,4 +103,31 @@ test('spaces: a suspended author\'s posts are left out of the feed and the previ
   off.delete('@ben.veil');
   assert.equal(spaces.posts('@cat.veil', { sid: g.id }).posts.length, 50);
   assert.deepEqual(svc.publicPreview('+anndaily').posts.map((p) => p.body.text), ['from ann', 'from ben']);
+});
+
+test('spaces: a suspended author\'s posts take no reactions or views and leave no unread marker', () => {
+  const store = openStore(null);
+  const off = new Set();
+  let clock = 1_000_000;
+  const svc = createSpaces({ store, secret: 's', entitlements: () => TIERS.free, hidden: (h) => off.has(h), now: () => (clock += 1000) });
+  const spaces = svc.ops;
+  const box = () => ({ e: 0, iv: Buffer.alloc(12, 1).toString('base64'), ct: Buffer.alloc(32, 2).toString('base64') });
+  const { space: g } = spaces.create('@ann.veil', { kind: 'group', visibility: 'private', name: 'Ann Group' });
+  const { invite } = spaces.invite_create('@ann.veil', { sid: g.id });
+  spaces.join('@ben.veil', { invite: invite.code });
+  spaces.join('@cat.veil', { invite: invite.code });
+  const { post: first } = spaces.post('@ann.veil', { sid: g.id, id: 'post-0001', body: box() });
+  const { post: bad } = spaces.post('@ben.veil', { sid: g.id, id: 'post-0002', body: box() });
+  const seen = () => spaces.get('@cat.veil', { sid: g.id }).space;
+
+  off.add('@ben.veil');
+  assert.deepEqual([seen().lastSeq, seen().lastAt], [first.seq, first.at]);
+  assert.equal(spaces.get('@ben.veil', { sid: g.id }).space.lastSeq, bad.seq, 'the author still sees their own');
+  assert.throws(() => spaces.react('@cat.veil', { sid: g.id, seq: bad.seq, emoji: REACTIONS[0] }), (e) => e.status === 404);
+  assert.deepEqual(spaces.view('@cat.veil', { sid: g.id, seqs: [first.seq, bad.seq] }).views, { [first.seq]: 1 });
+
+  off.delete('@ben.veil');
+  assert.deepEqual([seen().lastSeq, seen().lastAt], [bad.seq, bad.at]);
+  assert.equal(spaces.react('@cat.veil', { sid: g.id, seq: bad.seq, emoji: REACTIONS[0] }).mine, REACTIONS[0]);
+  assert.equal(spaces.view('@cat.veil', { sid: g.id, seqs: [bad.seq] }).views[bad.seq], 1);
 });

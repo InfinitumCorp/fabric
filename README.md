@@ -510,7 +510,8 @@ is the price of thousands of members; small groups don't pay it.
 
 - **Roles:** owner (one; makes and removes admins, deletes the space), admins (up to 50; post,
   invite, remove members, delete posts), members/subscribers (read and react; in groups they post).
-- **Invite links:** any number, optional expiry and use limit, revocable. Public channels also have
+- **Invite links:** any number, optional expiry and use limit, revocable. An admin's links are
+  revoked for good when they are removed, demoted or leave. Public channels also have
   their `+name.veil` link. A channel address can't be registered as an account and vice versa.
 - **Posts:** reactions from a fixed set (one per person, changeable), view counts (each reader once,
   counted under a hash that differs per space), delete by author or admins.

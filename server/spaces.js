@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (community, sid));
 `);
   const q = (sql) => db.prepare(sql);
+  // An invite link lasts only as long as its maker may invite: leaving, removal or demotion revokes
+  // their links for good (being made an admin again doesn't revive them).
+  const revokeLinksBy = (sid, handle) => q('UPDATE space_invites SET revoked = 1 WHERE sid = ? AND created_by = ?').run(sid, handle);
+  // links left behind before that rule existed
+  q(`UPDATE space_invites SET revoked = 1 WHERE revoked = 0 AND NOT EXISTS (SELECT 1 FROM space_members m
+    WHERE m.sid = space_invites.sid AND m.handle = space_invites.created_by AND m.role IN ('owner', 'admin'))`).run();
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
   // A public channel is found by its address only while its owner's account isn't hidden
@@ -87,8 +93,19 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     return { s, role };
   }
 
+  // A post by a hidden (suspended) account is as good as absent to everyone but its author.
+  const unseen = (p, me) => p.author !== me && hidden(p.author);
+
+  // The newest live post this reader can see (no bodies are loaded; same scan bound as a page).
+  function lastVisible(sid, me) {
+    const sql = 'SELECT seq, at, author FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?';
+    const newest = q(sql).get(sid, 1);
+    if (!newest || !unseen(newest, me)) return newest;
+    return q(sql).all(sid, PAGE * 20).find((p) => !unseen(p, me));
+  }
+
   function summary(s, me) {
-    const last = q('SELECT seq, at FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 1').get(s.id);
+    const last = lastVisible(s.id, me);
     return {
       id: s.id, kind: s.kind, visibility: s.visibility, handle: s.handle, name: s.name, about: s.about, topic: s.topic,
       // channels speak as the channel: only their admins (not subscribers or outsiders) see the owner
@@ -131,7 +148,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       scanned += rows.length;
       for (const p of rows) {
         if (out.length >= n) break;
-        if (p.author === me || !hidden(p.author)) out.push(p);
+        if (!unseen(p, me)) out.push(p);
       }
       cursor = rows[rows.length - 1].seq;
     }
@@ -228,7 +245,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     leave(me, { sid }) {
       const { s, role } = need(sid, me, 'leave');
       if (role === 'owner') throw err('the owner can delete the space but not leave it');
-      q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, me);
+      store.tx(() => {
+        q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, me);
+        revokeLinksBy(s.id, me);
+      });
       if (s.kind === 'group') push(membersOf(s.id), { type: 'space_member', sid: s.id, handle: me, op: 'leave' });
       return { left: true, rotate: s.visibility === 'private' };
     },
@@ -379,7 +399,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (!cur) throw err('not a member');
       if (cur === 'owner') throw err('the owner stays the owner');
       if (role === 'admin' && q("SELECT COUNT(*) AS n FROM space_members WHERE sid = ? AND role = 'admin'").get(s.id).n >= MAX_ADMINS) throw err(`up to ${MAX_ADMINS} admins`);
-      q('UPDATE space_members SET role = ? WHERE sid = ? AND handle = ?').run(role, s.id, handle);
+      store.tx(() => {
+        q('UPDATE space_members SET role = ? WHERE sid = ? AND handle = ?').run(role, s.id, handle);
+        if (!can(role, 'invite', s.kind)) revokeLinksBy(s.id, handle);
+      });
       push([handle], { type: 'space_role', sid: s.id, role });
       return { handle, role };
     },
@@ -393,6 +416,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       store.tx(() => {
         q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, handle);
         q('INSERT OR IGNORE INTO space_bans (sid, handle) VALUES (?, ?)').run(s.id, handle);
+        revokeLinksBy(s.id, handle);
       });
       push([handle], { type: 'space_gone', sid: s.id });
       // group members see each other, so the rest are told (as for a join or a leave); 'remove', not
@@ -463,7 +487,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     react(me, { sid, seq, emoji }) {
       const { s } = need(sid, me, 'react');
       const p = q('SELECT * FROM space_posts WHERE seq = ? AND sid = ? AND deleted = 0').get(Number(seq), s.id);
-      if (!p) throw err('unknown post', 404);
+      if (!p || unseen(p, me)) throw err('unknown post', 404);
       if (emoji === null) q('DELETE FROM space_reactions WHERE seq = ? AND handle = ?').run(p.seq, me);
       else if (!REACTIONS.includes(emoji)) throw err('unsupported reaction');
       else q('INSERT INTO space_reactions (seq, handle, emoji) VALUES (?, ?, ?) ON CONFLICT (seq, handle) DO UPDATE SET emoji = excluded.emoji').run(p.seq, me, emoji);
@@ -479,8 +503,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       const out = {};
       store.tx(() => {
         for (const seq of seqs.slice(0, 100).map(Number).filter(Number.isInteger)) {
-          const p = q('SELECT seq FROM space_posts WHERE seq = ? AND sid = ?').get(seq, s.id);
-          if (!p) continue;
+          const p = q('SELECT seq, author FROM space_posts WHERE seq = ? AND sid = ?').get(seq, s.id);
+          if (!p || unseen(p, me)) continue;
           if (q('INSERT OR IGNORE INTO space_views (seq, viewer) VALUES (?, ?)').run(seq, v).changes) q('UPDATE space_posts SET views = views + 1 WHERE seq = ?').run(seq);
           out[seq] = q('SELECT views FROM space_posts WHERE seq = ?').get(seq).views;
         }

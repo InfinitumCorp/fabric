@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (community, sid));
 `);
   const q = (sql) => db.prepare(sql);
+  // An invite link lasts only as long as its maker may invite: leaving, removal or demotion revokes
+  // their links for good (being made an admin again doesn't revive them).
+  const revokeLinksBy = (sid, handle) => q('UPDATE space_invites SET revoked = 1 WHERE sid = ? AND created_by = ?').run(sid, handle);
+  // links left behind before that rule existed
+  q(`UPDATE space_invites SET revoked = 1 WHERE revoked = 0 AND NOT EXISTS (SELECT 1 FROM space_members m
+    WHERE m.sid = space_invites.sid AND m.handle = space_invites.created_by AND m.role IN ('owner', 'admin'))`).run();
   /** Bytes of this account's live posts in large groups and channels (what the plan's storage covers). */
   const postBytes = (handle) => q('SELECT COALESCE(SUM(bytes), 0) AS n FROM space_posts WHERE author = ? AND deleted = 0').get(String(handle)).n;
   // A public channel is found by its address only while its owner's account isn't hidden
@@ -239,7 +245,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     leave(me, { sid }) {
       const { s, role } = need(sid, me, 'leave');
       if (role === 'owner') throw err('the owner can delete the space but not leave it');
-      q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, me);
+      store.tx(() => {
+        q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, me);
+        revokeLinksBy(s.id, me);
+      });
       if (s.kind === 'group') push(membersOf(s.id), { type: 'space_member', sid: s.id, handle: me, op: 'leave' });
       return { left: true, rotate: s.visibility === 'private' };
     },
@@ -390,7 +399,10 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (!cur) throw err('not a member');
       if (cur === 'owner') throw err('the owner stays the owner');
       if (role === 'admin' && q("SELECT COUNT(*) AS n FROM space_members WHERE sid = ? AND role = 'admin'").get(s.id).n >= MAX_ADMINS) throw err(`up to ${MAX_ADMINS} admins`);
-      q('UPDATE space_members SET role = ? WHERE sid = ? AND handle = ?').run(role, s.id, handle);
+      store.tx(() => {
+        q('UPDATE space_members SET role = ? WHERE sid = ? AND handle = ?').run(role, s.id, handle);
+        if (!can(role, 'invite', s.kind)) revokeLinksBy(s.id, handle);
+      });
       push([handle], { type: 'space_role', sid: s.id, role });
       return { handle, role };
     },
@@ -404,6 +416,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       store.tx(() => {
         q('DELETE FROM space_members WHERE sid = ? AND handle = ?').run(s.id, handle);
         q('INSERT OR IGNORE INTO space_bans (sid, handle) VALUES (?, ?)').run(s.id, handle);
+        revokeLinksBy(s.id, handle);
       });
       push([handle], { type: 'space_gone', sid: s.id });
       // group members see each other, so the rest are told (as for a join or a leave); 'remove', not

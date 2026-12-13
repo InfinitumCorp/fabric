@@ -252,7 +252,7 @@ export async function createRelay({
   const suspended = (handle) => social.suspension(handle) !== null || social.suspension(botHub?.get(handle)?.owner) !== null;
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: suspended });
   const social = createSocial({ store, now: clock });
-  const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
+  const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log, hidden: suspended });
   // dataSales.noise is for tests only; without it releases use Laplace noise.
   const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock, noise: dataSales.noise }) : null;
   data?.releaseFinishedDays(); // catch up after a restart, before older raw counts are pruned

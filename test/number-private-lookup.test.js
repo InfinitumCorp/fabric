@@ -10,10 +10,10 @@ import { signIn } from './phone-helpers.js';
 const PEPPER = 'q'.repeat(40);
 const CFG = { mode: 'dev', pepper: PEPPER, countries: ['+1'] };
 
-async function setup(t) {
+async function setup(t, opts = {}) {
   const verifier = devVerifier(() => {});
   const clock = { t: Date.now() };
-  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, links: CFG, linkVerifier: verifier, linkClock: () => clock.t, origins: ['http://localhost:8788'] });
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, links: CFG, linkVerifier: verifier, linkClock: () => clock.t, origins: ['http://localhost:8788'], ...opts });
   t.after(() => relay.close());
   const who = {};
   for (const h of ['ana', 'ben', 'cat']) {
@@ -126,4 +126,30 @@ test('private lookup: malformed relay replies are "not found", never thrown on o
   }
   const ok = await privateLookup(real(bucketsOf([]), { results: { [N]: '@ana.veil' } }), [N]);
   assert.deepEqual(ok.results, { [N]: '@ana.veil' });
+});
+
+test('a suspended account is not found by its number, and shows no badge, until lifted', async (t) => {
+  const operatorToken = 'o'.repeat(32);
+  const { relay, who, link, asker } = await setup(t, { operatorToken, payments: { mode: 'stub' } });
+  const ANA = '+15557770031';
+  await link(who.ana, ANA, true);
+  await who.ana.ask({ type: 'plus_checkout' }, 'plus_checkout');
+  await who.ana.ask({ type: 'plus_badge', show: true }, 'plus_status');
+  const suspension = async (action) => {
+    const r = await fetch(`http://127.0.0.1:${relay.port}/api/suspensions`, {
+      method: 'POST', headers: { authorization: `Bearer ${operatorToken}` }, body: JSON.stringify({ handle: '@ana.veil', action }),
+    });
+    assert.equal(r.status, 200);
+  };
+  const seen = async () => ({
+    private: (await privateLookup(asker(who.ben), [ANA])).results[ANA],
+    plain: (await who.ben.ask({ type: 'number_lookup', numbers: [ANA] }, 'number_lookup')).results[ANA],
+    badges: (await who.ben.ask({ type: 'badges', handles: ['@ana.veil'] }, 'badges')).plus,
+  });
+  const found = { private: '@ana.veil', plain: '@ana.veil', badges: ['@ana.veil'] };
+  assert.deepEqual(await seen(), found);
+  await suspension('suspend');
+  assert.deepEqual(await seen(), { private: null, plain: null, badges: [] });
+  await suspension('lift');
+  assert.deepEqual(await seen(), found);
 });

@@ -343,9 +343,9 @@ export function openStore(file = null, { importJson = null } = {}) {
       });
       return prev;
     },
-    /** Private lookup: [tag, sealed] of discoverable links verified since `since`, in one 16-bit bucket. */
-    numberBucket: (prefix, since) => db.prepare('SELECT tag, sealed FROM phone_links WHERE tag >= ? AND tag < ? AND discoverable = 1 AND verified_at > ?')
-      .all(String(prefix), `${prefix}g`, since).map((r) => [r.tag, r.sealed]),
+    /** Private lookup: discoverable links verified since `since`, in one 16-bit bucket (the handle is for the relay only). */
+    numberBucket: (prefix, since) => db.prepare('SELECT tag, sealed, handle FROM phone_links WHERE tag >= ? AND tag < ? AND discoverable = 1 AND verified_at > ?')
+      .all(String(prefix), `${prefix}g`, since),
     /** Whether a discoverable, live link predates private lookup (so it has no tag yet). */
     numberLegacyLinks: (since) => Boolean(db.prepare('SELECT 1 FROM phone_links WHERE tag IS NULL AND discoverable = 1 AND verified_at > ? LIMIT 1').get(since)),
     unlinkNumber: (handle) => db.prepare('DELETE FROM phone_links WHERE handle = ?').run(String(handle)),

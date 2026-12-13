@@ -287,7 +287,7 @@ export async function createRelay({
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
   if (links?.mode === 'dev' && !localOnly) { log('FABRIC_NUMBER_VERIFY=dev ignored: a non-local origin is allowed'); links = null; }
   const linksSvc = links
-    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: notifyAccount })
+    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: notifyAccount, hidden: suspended })
     : null;
   // large calls: on separate media nodes when FABRIC_SFU_NODES lists them, else in this process
   const toMember = (addr, msg) => send(online.get(addr), msg);
@@ -1230,7 +1230,7 @@ export async function createRelay({
         case 'badges': {
           if (limited(limits.lookup, me.addr)) return;
           const hs = Array.isArray(msg.handles) ? msg.handles.slice(0, 200).map(String) : [];
-          return send(ws, { type: 'badges', ref: msg.ref, plus: plus.badges(hs) });
+          return send(ws, { type: 'badges', ref: msg.ref, plus: plus.badges(hs.filter((h) => !suspended(h))) });
         }
         case 'ads_fetch':
         case 'ads_click': {

@@ -12,8 +12,35 @@ import { isIP } from 'node:net';
 
 const MAX_BODY = 65536;
 
-const TITLE = /<title[^>]*>([^<]{1,200})<\/title>/i;
-const META = /<meta[^>]+(?:name|property)=["'](?:og:title|og:description|description)["'][^>]+content=["']([^"']{1,400})["'][^>]*>/gi;
+const TITLE = /<title[^>]*>([^<]{1,600})<\/title>/i;
+const META_TAG = /<meta\b([^>]{1,2000})>/gi;
+const ATTR = /([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+
+const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', middot: '·', bull: '•', copy: '©', reg: '®', trade: '™' };
+
+/** Decodes the HTML character references a title or description commonly uses; unknown ones stay as they are. */
+export function decodeEntities(s) {
+  return String(s).replace(/&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|[a-z]{2,8});/gi, (whole, ref) => {
+    if (ref[0] !== '#') return NAMED[ref.toLowerCase()] ?? whole;
+    const cp = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+    // no NUL, C0/C1 controls (other than tab/newline, which become spaces later), surrogates or out-of-range code points
+    if (!Number.isInteger(cp) || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '';
+    if (cp < 0x20 && cp !== 9 && cp !== 10 && cp !== 13) return '';
+    if (cp >= 0x7f && cp <= 0x9f) return '';
+    return String.fromCodePoint(cp);
+  });
+}
+
+const clean = (s, max) => decodeEntities(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+function attrsOf(inner) {
+  const out = {};
+  for (const m of inner.matchAll(ATTR)) {
+    const k = m[1].toLowerCase();
+    if (!(k in out)) out[k] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return out;
+}
 
 function ipv4Private(ip) {
   const p = ip.split('.').map((n) => Number(n));
@@ -84,15 +111,23 @@ async function resolvePublic(host, lookupImpl) {
   return list[0].address;
 }
 
-function textOf(html) {
-  const title = TITLE.exec(html)?.[1]?.replace(/\s+/g, ' ').trim().slice(0, 140) || '';
-  let description = '';
-  for (const m of html.matchAll(META)) {
-    const value = m[1].replace(/\s+/g, ' ').trim();
-    if (/og:title/i.test(m[0]) && value) return { title: value.slice(0, 140), description };
-    if (!description && /description/i.test(m[0])) description = value.slice(0, 280);
+/**
+ * Title and description of a page: og:title wins over <title>, og:description over a plain
+ * description; attributes may come in any order and either quote style; character references
+ * are decoded (the client shows the result as text, never as markup).
+ */
+export function textOf(html) {
+  let ogTitle = '', ogDescription = '', description = '';
+  for (const m of String(html).matchAll(META_TAG)) {
+    const a = attrsOf(m[1]);
+    const key = String(a.property || a.name || '').toLowerCase();
+    if (!a.content || !['og:title', 'og:description', 'description'].includes(key)) continue;
+    if (key === 'og:title' && !ogTitle) ogTitle = clean(a.content, 140);
+    else if (key === 'og:description' && !ogDescription) ogDescription = clean(a.content, 280);
+    else if (key === 'description' && !description) description = clean(a.content, 280);
   }
-  return { title, description };
+  const title = ogTitle || clean(TITLE.exec(html)?.[1] || '', 140);
+  return { title, description: ogDescription || description };
 }
 
 /**

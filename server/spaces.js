@@ -62,6 +62,16 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     const s = h && q("SELECT * FROM spaces WHERE handle = ? AND visibility = 'public'").get(h);
     return s && !hidden(s.owner) ? s : null;
   };
+  // An invite link works only while it is unrevoked, unexpired and not used up, its space still
+  // exists, and neither the space's owner nor the person who made the link is hidden (suspended).
+  // All failures look the same, so a link can't be used to probe who is suspended.
+  const liveInvite = (code) => {
+    const inv = INVITE_RE.test(String(code)) && q('SELECT * FROM space_invites WHERE code = ?').get(String(code));
+    const s = inv && q('SELECT owner FROM spaces WHERE id = ?').get(inv.sid);
+    if (!inv || !s || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)
+      || hidden(s.owner) || hidden(inv.created_by)) throw err('invite link expired or revoked', 404);
+    return inv;
+  };
   const space = (sid) => (typeof sid === 'string' && SPACE_ID_RE.test(sid) ? q('SELECT * FROM spaces WHERE id = ?').get(sid) : null);
   const roleOf = (sid, h) => q('SELECT role FROM space_members WHERE sid = ? AND handle = ?').get(sid, h)?.role || null;
   const count = (sid) => q('SELECT COUNT(*) AS n FROM space_members WHERE sid = ?').get(sid).n;
@@ -104,6 +114,28 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       author: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? p.author : null,
       body: JSON.parse(p.body), reactions: Object.fromEntries(r.map((x) => [x.emoji, x.n])), mine,
     };
+  }
+
+  // The newest `n` live posts before `before` (null: from the end), oldest first, leaving out posts
+  // whose author is hidden (suspended) unless the reader wrote them. Hidden posts are skipped and the
+  // page refilled from older ones, so a page isn't cut short; nothing is deleted, so they come back
+  // when the suspension lifts. The scan is bounded so a space full of hidden posts can't stall the relay.
+  function visiblePosts(sid, me, n, before) {
+    const out = [];
+    let cursor = before;
+    for (let scanned = 0; out.length < n && scanned < PAGE * 20;) {
+      const rows = cursor !== null
+        ? q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND seq < ? ORDER BY seq DESC LIMIT ?').all(sid, cursor, PAGE)
+        : q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?').all(sid, PAGE);
+      if (!rows.length) break;
+      scanned += rows.length;
+      for (const p of rows) {
+        if (out.length >= n) break;
+        if (p.author === me || !hidden(p.author)) out.push(p);
+      }
+      cursor = rows[rows.length - 1].seq;
+    }
+    return out.reverse();
   }
 
   function membersOf(sid) { return q('SELECT handle FROM space_members WHERE sid = ?').all(sid).map((r) => r.handle); }
@@ -155,8 +187,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     /** Look up a public channel by its address, or a private space by an invite code. */
     resolve(me, { handle, invite }) {
       if (invite != null) {
-        const inv = INVITE_RE.test(String(invite)) && q('SELECT * FROM space_invites WHERE code = ?').get(invite);
-        if (!inv || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw err('invite link expired or revoked', 404);
+        const inv = liveInvite(invite);
         const s = space(inv.sid);
         return { space: { ...summary(s, me), owner: undefined } };
       }
@@ -168,8 +199,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     join(me, { handle, invite }) {
       let s; let inv = null;
       if (invite != null) {
-        inv = INVITE_RE.test(String(invite)) && q('SELECT * FROM space_invites WHERE code = ?').get(invite);
-        if (!inv || inv.revoked || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw err('invite link expired or revoked', 404);
+        inv = liveInvite(invite);
         s = space(inv.sid);
       } else {
         s = publicByHandle(handle);
@@ -416,10 +446,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     posts(me, { sid, before, limit = PAGE }) {
       const { s } = need(sid, me, 'read');
       const n = Math.min(PAGE, Math.max(1, Number(limit) | 0));
-      const rows = before
-        ? q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 AND seq < ? ORDER BY seq DESC LIMIT ?').all(s.id, Number(before), n)
-        : q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?').all(s.id, n);
-      return { sid: s.id, posts: rows.reverse().map((p) => postOut(p, me)) };
+      return { sid: s.id, posts: visiblePosts(s.id, me, n, before ? Number(before) : null).map((p) => postOut(p, me)) };
     },
 
     delete_post(me, { sid, seq }) {
@@ -474,7 +501,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
   function publicPreview(handle) {
     const s = publicByHandle(handle);
     if (!s) return null;
-    const posts = q('SELECT * FROM space_posts WHERE sid = ? AND deleted = 0 ORDER BY seq DESC LIMIT 20').all(s.id).reverse().map((p) => ({ ...postOut(p, null), author: null }));
+    const posts = visiblePosts(s.id, null, 20, null).map((p) => ({ ...postOut(p, null), author: null }));
     const { owner, role, ...sum } = summary(s, null);
     return { space: sum, posts };
   }

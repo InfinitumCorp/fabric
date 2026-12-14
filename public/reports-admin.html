@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Reports and suspensions · operator</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/spaces.css" />
+  <link rel="stylesheet" href="/ads-admin.css" />
+</head>
+<body class="ad-admin">
+  <header class="ad-top">
+    <div class="brand small">FabriC++<sup>™</sup></div>
+    <h1>Reports and suspensions</h1>
+    <p class="muted small">Operator page. A report holds who reported whom, a category and a short note; the relay never has message content to show. A suspended account is signed out and can't sign in until lifted; nothing is deleted.</p>
+    <form id="tok" class="row">
+      <input id="tok-in" class="text-input" type="password" autocomplete="off" placeholder="Operator token (blank on a local relay without one)" aria-label="Operator token" />
+      <button class="ghost" type="submit">Use</button>
+    </form>
+  </header>
+  <main class="ad-main">
+    <section>
+      <h2 class="eyebrow">Suspend an account</h2>
+      <form id="sus" class="ad-form">
+        <label class="field"><span>Address</span><input id="sus-handle" maxlength="64" autocomplete="off" required /></label>
+        <label class="field"><span>Days (blank = until lifted)</span><input id="sus-days" type="number" min="1" max="3650" /></label>
+        <label class="field"><span>Reason (only operators see it)</span><input id="sus-reason" maxlength="200" /></label>
+        <p id="sus-report" class="muted small"></p>
+        <p id="sus-err" class="error small"></p>
+        <button class="primary" type="submit">Suspend</button>
+      </form>
+    </section>
+    <section>
+      <h2 class="eyebrow">Reports</h2>
+      <label class="pref"><input type="checkbox" id="all" /><span>Include closed reports</span></label>
+      <p id="rep-count" class="muted small"></p>
+      <p id="rep-err" class="error small"></p>
+      <table class="sp-compare ad-table"><thead><tr><th>Reported</th><th>Reported by</th><th>When (UTC)</th><th></th></tr></thead><tbody id="reports"></tbody></table>
+      <button class="ghost small hidden" type="button" id="older">Older reports</button>
+      <h2 class="eyebrow">Suspended now</h2>
+      <p id="sus-list-err" class="error small"></p>
+      <table class="sp-compare ad-table"><thead><tr><th>Account</th><th>Since (UTC)</th><th>Until (UTC)</th><th></th></tr></thead><tbody id="sus-rows"></tbody></table>
+    </section>
+  </main>
+  <script type="module" src="/reports-admin.js"></script>
+</body>
+</html>

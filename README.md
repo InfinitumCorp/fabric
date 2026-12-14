@@ -394,7 +394,7 @@ look anyone up. 30 messages/s per bot, a burst of 5 then 1/s per private chat, 2
 per burst (30/s), one long poll at a time, webhooks over https to public addresses only (re-checked on every
 delivery, no redirects), 20 bots per person. New addresses ending in `bot` can only be registered by bots made
 with Forge (accounts that already exist keep theirs). Deleted bots' addresses are retired. Turn the platform
-off with `FABRIC_BOTS=0`; `FABRIC_BOTS_DIR` moves its state; `FABRIC_BOTS_LOCAL_WEBHOOKS=1` allows
+off with `FABRIC_BOTS=0` (a relay sharing the database still hides the bots of suspended owners); `FABRIC_BOTS_DIR` moves its state; `FABRIC_BOTS_LOCAL_WEBHOOKS=1` allows
 `http://localhost` webhooks for development.
 
 ## On-device AI beyond Chrome

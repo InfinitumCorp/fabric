@@ -251,7 +251,13 @@ export async function createRelay({
   // bundles, no new messages, no presence. Its data stays put so lifting restores it as it was.
   // Its bots go with it (their tokens are in its hands). Only called once requests are served,
   // by when `social` and `botHub` below are set.
-  const suspended = (handle) => social.suspension(handle) !== null || social.suspension(botHub?.get(handle)?.owner) !== null;
+  // Who owns a bot is also kept in the database, for relays on it that don't run bots.
+  const ownerSuspended = (handle) => {
+    let owner;
+    try { owner = store.botOwner(handle); } catch { return true; } // sealed under another key: stay closed
+    return social.suspension(owner) !== null;
+  };
+  const suspended = (handle) => social.suspension(handle) !== null || ownerSuspended(handle);
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: suspended });
   const social = createSocial({ store, now: clock });
   const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log, hidden: suspended });
@@ -266,7 +272,7 @@ export async function createRelay({
   // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
   const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
   const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
-  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), blocked: suspended, log }) : null;
+  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), blocked: suspended, owners: { set: store.setBotOwner, drop: store.dropBotOwner }, log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
   const fromHub = (req) => Boolean(botHub) && LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for']
     && typeof req.headers['x-fabric-bot-hub'] === 'string' && sameSecret(req.headers['x-fabric-bot-hub'], botHub.hubSecret);

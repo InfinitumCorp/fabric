@@ -46,6 +46,7 @@ CREATE INDEX IF NOT EXISTS burner_bundles_handle ON burner_bundles (handle);
 CREATE TABLE IF NOT EXISTS cid_links (key TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, linked_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_backups (handle TEXT PRIMARY KEY, blob TEXT NOT NULL, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tickets (id_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, handle TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS bot_owners (handle TEXT PRIMARY KEY, owner TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_links (number_mac TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, verified_at INTEGER NOT NULL, discoverable INTEGER NOT NULL DEFAULT 0);
 `;
 
@@ -148,6 +149,16 @@ export function openStore(file = null, { importJson = null } = {}) {
     getList: (handle) => parse(st.getAccount.get(String(handle)), 'list'),
     putList: (handle, list) => st.putAccount.run(handle, JSON.stringify(list), list.payload.version),
     handles: () => st.handles.all().map((r) => r.handle),
+
+    // ----- bot owners: every relay on this database applies an owner's suspension to their bots,
+    // also those that don't run bots. Sealed at rest like the bot files the link comes from.
+    setBotOwner: (bot, owner) => db.prepare('INSERT INTO bot_owners (handle, owner) VALUES (?, ?) ON CONFLICT (handle) DO UPDATE SET owner = excluded.owner')
+      .run(String(bot), sealText('bot-owner', String(bot), String(owner)) ?? String(owner)),
+    botOwner: (bot) => {
+      const stored = db.prepare('SELECT owner FROM bot_owners WHERE handle = ?').get(String(bot))?.owner;
+      return stored ? openText('bot-owner', String(bot), stored) ?? stored : null;
+    },
+    dropBotOwner: (bot) => db.prepare('DELETE FROM bot_owners WHERE handle = ?').run(String(bot)),
 
     // ----- sealed sender: who may deliver to an account without saying who they are -----
     // ----- Cumulus://ID: key = HMAC(relay secret, issuer|sub), never CID's own id -----

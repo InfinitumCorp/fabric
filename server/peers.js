@@ -60,7 +60,7 @@ export function createPeers({ urls, secret, fetchImpl = globalThis.fetch, log = 
     toDevices: (addrs, msg) => tell({ to: addrs, msg }),
     /** Send `msg` to every online device of these accounts on the peers. */
     toAccounts: (handles, msg) => tell({ handles, msg }),
-    /** Close a peer's socket for this device ("signed in elsewhere", 4000) or ("device removed", 4001). */
+    /** Close a peer's socket for this device: signed in elsewhere (4000), removed (4001), suspended (4003). */
     close: (addr, code, reason) => tell({ close: addr, code, reason }),
     /** Hand `msg` to a device-link mailbox open on a peer; resolves true if one had it. */
     toMailbox: async (id, msg) => (await tell({ mailbox: id, msg })) > 0,

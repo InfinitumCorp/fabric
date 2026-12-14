@@ -495,6 +495,7 @@ export async function createRelay({
       if (typeof b?.close === 'string' && PEER_CLOSE.has(b.code)) {
         const w = online.get(b.close);
         if (w) { online.delete(b.close); w.close(b.code, PEER_CLOSE.get(b.code)); n++; }
+        if (b.code === 4003) botHub?.halt(); // suspended through a peer: bot long polls here end too
       }
       return json(200, { ok: true, here: n });
     }

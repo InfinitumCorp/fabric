@@ -302,6 +302,8 @@ export async function createBots({ stateDir = null, blocked = () => false, isTak
     if (!p) return;
     r.poll = null;
     clearTimeout(p.timer);
+    // suspended without halt() reaching this process: a poll running out must not hand updates over
+    if (!err && blocked(r.meta.handle)) err = suspendedError();
     p.done(err, err ? null : pending(r).slice(0, p.limit).map(publicUpdate));
   }
 

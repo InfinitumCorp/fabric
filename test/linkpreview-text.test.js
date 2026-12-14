@@ -39,3 +39,24 @@ test('fetchPreview returns decoded text end to end', async () => {
   });
   assert.deepEqual(card, { title: 'Ben & Jerry’s', description: 'Ice cream', site: 'example.com' });
 });
+
+test('link preview text: a hostile page is parsed quickly', () => {
+  const fill = (s) => s.repeat(Math.ceil(65536 / s.length)).slice(0, 65536);
+  const pages = {
+    'unclosed titles': fill('<title'),
+    'unclosed titles with a space': fill('<title '),
+    'unclosed meta tags': fill('<meta '),
+    'very long attribute names': fill(`<meta ${'a'.repeat(1990)}>`),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    const start = performance.now();
+    assert.deepEqual(textOf(html), { title: '', description: '' }, name);
+    const ms = performance.now() - start;
+    assert.ok(ms < 300, `${name} took ${ms.toFixed(0)} ms`);
+  }
+  assert.deepEqual(
+    textOf('<title data-x="1">T</title><meta data-a="x<y" name="description"content="a <b c">'),
+    { title: 'T', description: 'a <b c' },
+    'ordinary markup still reads',
+  );
+});

@@ -12,9 +12,12 @@ import { isIP } from 'node:net';
 
 const MAX_BODY = 65536;
 
-const TITLE = /<title[^>]*>([^<]{1,600})<\/title>/i;
-const META_TAG = /<meta\b([^>]{1,2000})>/gi;
-const ATTR = /([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+// The page is whatever a stranger's server sends, and it is parsed on the relay's only thread, so
+// each pattern must stay linear: a tag scan stops at the next tag of the same kind, and an
+// attribute name is only tried from its first character.
+const TITLE = /<title\b(?:(?!<title\b)[^>])*>([^<]{1,600})<\/title>/i;
+const META_TAG = /<meta\b((?:(?!<meta\b)[^>]){1,2000})>/gi;
+const ATTR = /(?<![-a-z0-9_:.])([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', middot: '·', bull: '•', copy: '©', reg: '®', trade: '™' };
 

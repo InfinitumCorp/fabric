@@ -25,6 +25,21 @@ test('link preview text: attributes in any order, og tags win, later description
   assert.deepEqual(textOf('<meta name="og:title" content="">'), { title: '', description: '' }, 'empty content ignored');
 });
 
+test('link preview text: a ">" inside a quoted value does not end the tag', () => {
+  assert.deepEqual(
+    textOf(`<title>T</title><meta name="description" content="Home > Products > Tea">`),
+    { title: 'T', description: 'Home > Products > Tea' },
+  );
+  assert.equal(textOf(`<meta content = 'a -> b' property='og:title' />`).title, 'a -> b');
+  assert.equal(textOf(`<meta data-rule="a>b" name="description" content="after">`).description, 'after');
+  assert.equal(textOf(`<meta name=description content=5'>tail">`).description, '5', 'a stray quote in an unquoted value opens nothing');
+  assert.equal(textOf(`<meta name="description" content="kept" data-x="never closed>`).description, 'kept');
+  assert.equal(
+    textOf(`<meta data-x="never closed><meta name="description" content="next tag">`).description,
+    'next tag',
+  );
+});
+
 test('link preview text: lengths are capped and whitespace collapsed', () => {
   const r = textOf(`<title>  ${'a'.repeat(300)}  </title><meta name="description" content="${'line\n'.repeat(200)}">`);
   assert.equal(r.title.length, 140);
@@ -47,6 +62,9 @@ test('link preview text: a hostile page is parsed quickly', () => {
     'unclosed titles with a space': fill('<title '),
     'unclosed meta tags': fill('<meta '),
     'very long attribute names': fill(`<meta ${'a'.repeat(1990)}>`),
+    'unclosed quotes': fill('<meta a="'),
+    'unclosed quotes around ">"': fill('<meta a=">'),
+    'one long unclosed quote': `<meta a="${fill('>')}`,
   };
   for (const [name, html] of Object.entries(pages)) {
     const start = performance.now();

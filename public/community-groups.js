@@ -3,7 +3,7 @@
 // the communities it is in (public/spaces.js).
 
 function linkList({ el, btn, toast, empty }) {
-  const ul = el('ul', 'fwd-list');
+  const ul = el('ul', 'fwd-list link-list');
   const none = () => el('li', 'muted small', empty);
   const add = (name, unlink) => {
     const li = el('li');

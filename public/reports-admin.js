@@ -1,11 +1,16 @@
 // Operator page for abuse reports and suspensions (talks to /api/reports and /api/suspensions on this relay).
 // Everything a person typed (notes, addresses, reasons) goes in as text, never as markup.
+// relative, so it also resolves when the tests load this script
+import { normalizeHandle } from '../shared/crypto.js';
+
 const PAGE = 200; // the most the relay lists at once
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 let token = sessionStorage.getItem('fabric-op') || '';
 let picked = null; // the report the suspend form was filled from: { id, target }
+// operators type addresses as the app shows them (+name) or bare; the relay knows @name.veil
+const typed = () => { const v = $('sus-handle').value.trim(); return v && normalizeHandle(v); };
 
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } });
@@ -24,7 +29,7 @@ function pick(report) {
   $('sus-report').textContent = report ? `Answers the ${report.category} report of ${when(report.at)}; suspending closes it.` : '';
 }
 // another address typed over the picked one: the report is not about them
-$('sus-handle').oninput = () => { if (picked && $('sus-handle').value.trim() !== picked.target) pick(null); };
+$('sus-handle').oninput = () => { if (picked && typed() !== picked.target) pick(null); };
 
 function reportRow(r) {
   const tr = el('tr');
@@ -95,7 +100,7 @@ let saving = false;
 $('sus').onsubmit = async (e) => {
   e.preventDefault();
   $('sus-err').textContent = '';
-  const handle = $('sus-handle').value.trim();
+  const handle = typed();
   if (saving || !confirm(`Suspend ${handle}? Its devices are signed out at once.`)) return;
   saving = true;
   try {

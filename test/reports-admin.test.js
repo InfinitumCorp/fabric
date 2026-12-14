@@ -90,6 +90,15 @@ test('operator page: review a report, suspend from it, lift', async (t) => {
   await until(() => $('sus-rows').textContent.includes('No one is suspended.'));
   assert.equal(social.suspension('@spammer.veil'), null);
 
+  // an address typed the way the app shows it (+name) or bare is the same account
+  for (const written of ['+Someone', 'other']) {
+    $('sus-handle').value = written;
+    await submit('sus');
+    assert.equal($('sus-err').textContent, '', written);
+  }
+  assert.ok(social.suspension('@someone.veil'));
+  assert.ok(social.suspension('@other.veil'));
+
   $('all').checked = true;
   $('all').onchange();
   await until(() => rows().length === 2);

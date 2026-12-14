@@ -23,7 +23,7 @@ const day = (t) => new Date(t).toISOString().slice(0, 10);
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, '').trim().slice(0, n);
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 
-export function createAds({ store, entitlements, spaces, secret, now = () => Date.now(), log = () => {} }) {
+export function createAds({ store, entitlements, spaces, secret, now = () => Date.now(), log = () => {}, hidden = () => false }) {
   const db = store.db;
   db.exec(`
 CREATE TABLE IF NOT EXISTS ad_campaigns (id TEXT PRIMARY KEY, name TEXT NOT NULL, advertiser TEXT NOT NULL, headline TEXT NOT NULL,
@@ -96,7 +96,8 @@ CREATE TABLE IF NOT EXISTS ad_caps (day TEXT NOT NULL, viewer TEXT NOT NULL, cam
     if (placement === 'channel') {
       const s = spaces.space(sid);
       // only public channels: private spaces are encrypted and get no ads at all
-      if (!s || s.kind !== 'channel' || s.visibility !== 'public') return { ad: null, reason: 'not a public channel' };
+      // a suspended owner's channel answers like a missing one, and earns a campaign no impression
+      if (!s || s.kind !== 'channel' || s.visibility !== 'public' || hidden(s.owner)) return { ad: null, reason: 'not a public channel' };
       if (!s.ads) return { ad: null, reason: 'off for this channel' };
       topic = s.topic; channel = s.name;
     }

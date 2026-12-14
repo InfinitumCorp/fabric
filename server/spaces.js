@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
 CREATE TABLE IF NOT EXISTS space_requests (sid TEXT NOT NULL, handle TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sid, handle));
 CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL, announce TEXT NOT NULL, owner TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (community, sid));
+CREATE INDEX IF NOT EXISTS community_groups_sid ON community_groups (sid);
 `);
   const q = (sql) => db.prepare(sql);
   // An invite link lasts only as long as its maker may invite: leaving, removal or demotion revokes
@@ -109,11 +110,16 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
   function summary(s, me) {
     const last = lastVisible(s.id, me);
+    const role = me ? roleOf(s.id, me) : null;
+    // a group's admins are told which communities it is linked to, so they can take it out
+    const communities = s.kind === 'group' && (role === 'owner' || role === 'admin')
+      ? q('SELECT c.id, c.name FROM community_groups g JOIN communities c ON c.id = g.community WHERE g.sid = ?').all(s.id).map((c) => ({ id: c.id, name: c.name }))
+      : undefined;
     return {
       id: s.id, kind: s.kind, visibility: s.visibility, handle: s.handle, name: s.name, about: s.about, topic: s.topic,
       // channels speak as the channel: only their admins (not subscribers or outsiders) see the owner
       owner: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? s.owner : undefined,
-      epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
+      epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
       e2ee: s.visibility === 'private',
       slow: Number(s.slow_seconds) || 0,
@@ -121,6 +127,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       requests: Boolean(s.requests),
       discussion: s.discussion || null,
       community: s.community || null,
+      communities,
     };
   }
 
@@ -311,6 +318,8 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
     community_create(me, { name, announce }) {
       const { s } = need(announce, me, 'edit');
       if (s.kind !== 'channel') throw err('a community is announced by a channel');
+      // one per channel: a second would replace the first and strand it with its linked groups
+      if (s.community) throw err('this channel already has a community', 409);
       const n = communityName(name);
       if (!n) throw err('name required');
       const id = `c${rid(12)}`;
@@ -331,6 +340,18 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       if (s.kind !== 'group') throw err('link a large group');
       q('INSERT OR IGNORE INTO community_groups (community, sid) VALUES (?, ?)').run(id, s.id);
       return { community: communityOut(id, me) };
+    },
+
+    // Either side can end a link: the community's admins, or the group's own admins.
+    community_unlink(me, { id, sid }) {
+      if (!COMMUNITY_ID_RE.test(String(id))) throw err('bad community');
+      const c = q('SELECT * FROM communities WHERE id = ?').get(id);
+      if (!c) throw err('unknown community', 404);
+      const announceRole = roleOf(c.announce, me);
+      const groupId = announceRole === 'owner' || announceRole === 'admin' ? String(sid) : need(sid, me, 'edit').s.id;
+      q('DELETE FROM community_groups WHERE community = ? AND sid = ?').run(c.id, groupId);
+      // no community details back: a group admin may no longer be allowed to see them
+      return { unlinked: true };
     },
 
     community_get(me, { id }) {

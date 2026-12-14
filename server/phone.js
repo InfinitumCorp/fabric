@@ -142,8 +142,9 @@ export function dialable(number, countries) {
  * @param {(handle: string, msg: object) => void} o.notify  push to every online device of an account
  * @param {typeof fetch} [o.fetchImpl]
  * @param {{bundleCheckoutFor: Function, bundleOffers: Function}} [o.bundleCheckout]  Stripe links (server/plus.js)
+ * @param {(handle: string) => boolean} [o.blocked]  accounts that may not call or be called (suspended)
  */
-export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, bundleCheckout = null }) {
+export function createPhone({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, bundleCheckout = null, blocked = () => false }) {
   for (const [number, handle] of Object.entries(cfg.numbers || {})) {
     if (E164_RE.test(number) && isValidHandle(handle)) store.assignNumber(number, handle);
   }
@@ -387,6 +388,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
         const via = E164_RE.test(p.Via || '') ? p.Via : null;
         const number = handle && fromNumber(handle, via);
         const to = String(p.To || '').replace(/[^\d+]/g, '');
+        // a Voice token issued before a suspension stays valid at Twilio for up to an hour
+        if (handle && blocked(handle)) return twiml('<Say>Calls are not available on this account.</Say><Hangup/>');
         if (!number) return twiml(via ? '<Say>That burner number is no longer yours.</Say><Hangup/>' : '<Say>This FABRIC account has no phone number.</Say><Hangup/>');
         if (!dialable(to, cfg.countries)) return twiml('<Say>That number cannot be called from FABRIC.</Say><Hangup/>');
         if (buckets.call.take(handle)) return twiml('<Say>Too many calls. Please try again later.</Say><Hangup/>');
@@ -395,7 +398,8 @@ export function createPhone({ cfg, store, notify, log = console.log, fetchImpl =
       }
       case '/api/phone/incoming': {
         const owner = store.ownerOfNumber(p.To);
-        if (!owner) return twiml('<Say>The number you have called is not in service.</Say><Hangup/>');
+        // a suspended owner reads like no owner; a device still registered with Twilio must not ring
+        if (!owner || blocked(owner.handle)) return twiml('<Say>The number you have called is not in service.</Say><Hangup/>');
         const { handle } = owner;
         const via = owner.burner ? p.To : null;
         const from = E164_RE.test(p.From || '') ? p.From : 'unknown';

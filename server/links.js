@@ -97,8 +97,9 @@ export function devVerifier(log = console.log) {
  * @param {object} o.store     relay store
  * @param {(handle: string, msg: object) => void} o.notify
  * @param {{start: Function, check: Function}} [o.verifier]
+ * @param {(handle: string) => boolean} [o.hidden]  accounts lookups must not find (suspended)
  */
-export function createLinks({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, verifier, now = () => Date.now() }) {
+export function createLinks({ cfg, store, notify, log = console.log, fetchImpl = globalThis.fetch, verifier, now = () => Date.now(), hidden = () => false }) {
   const pepper = cfg.pepper || store.secret('number-pepper'); // dev only: a pepper kept beside the data
   verifier ??= cfg.mode === 'dev' ? devVerifier(log) : twilioVerifier({ ...cfg, fetchImpl });
   const mac = (number) => numberMac(pepper, number);
@@ -193,8 +194,8 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         for (const n of list) {
           if (!E164_RE.test(n)) { results[n] = null; continue; }
           const row = store.numberLinkByMac(mac(n));
-          // not linked, not opted in, or lapsed: all read the same, so a lookup can't tell them apart
-          results[n] = live(row) && row.discoverable ? row.handle : null;
+          // not linked, not opted in, lapsed or suspended: all read the same, so a lookup can't tell them apart
+          results[n] = live(row) && row.discoverable && !hidden(row.handle) ? row.handle : null;
         }
         return reply({ type: 'number_lookup', results });
       }
@@ -216,7 +217,8 @@ export function createLinks({ cfg, store, notify, log = console.log, fetchImpl =
         if (!prefixes.length || prefixes.length > MAX_LOOKUP || !prefixes.every((x) => PREFIX_RE.test(x))) return fail(`ask for 1 to ${MAX_LOOKUP} buckets`);
         if (limits.buckets.take(me.handle, prefixes.length)) return fail('too many lookups today; try again later');
         const since = now() - LINK_TTL_MS;
-        const buckets = Object.fromEntries(prefixes.map((x) => [x, store.numberBucket(x, since)]));
+        const buckets = Object.fromEntries(prefixes.map((x) => [x,
+          store.numberBucket(x, since).filter((e) => !hidden(e.handle)).map((e) => [e.tag, e.sealed])]));
         return reply({ type: 'number_bucket', buckets, legacy: store.numberLegacyLinks(since) });
       }
 

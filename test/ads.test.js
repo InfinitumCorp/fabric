@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../server/store.js';
 import { createAds, DAILY_PER_ACCOUNT } from '../server/ads.js';
+import { createRelay } from '../server/relay.js';
+import { signIn } from './phone-helpers.js';
 
 const DAY = 24 * 3600_000;
 
@@ -123,4 +125,27 @@ test('campaigns from the earlier "chatlist" slot move to Status', () => {
   const c = ads.create({ ...base, placement: 'status' });
   store.db.prepare("UPDATE ad_campaigns SET placement = 'chatlist' WHERE id = ?").run(c.id);
   assert.equal(mk().get(c.id).placement, 'status');
+});
+
+test('relay: a suspended owner\'s channel gets no sponsored posts until the suspension lifts', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op' });
+  t.after(() => relay.close());
+  const operator = async (action) => {
+    const r = await fetch(`http://127.0.0.1:${relay.port}/api/suspensions`, { method: 'POST', headers: { authorization: 'Bearer op' }, body: JSON.stringify({ handle: '@ann.veil', action }) });
+    assert.equal(r.status, 200);
+  };
+  const ann = await signIn(relay.port, '@ann.veil');
+  t.after(() => ann.ws.close());
+  const { space } = relay.spaces.ops.create('@ann.veil', { kind: 'channel', visibility: 'public', name: 'Ann Daily', handle: '+anndaily' });
+  const c = relay.ads.create({ ...base, placement: 'channel' });
+  const serve = () => relay.ads.serve('@ben.veil', { placement: 'channel', sid: space.id });
+
+  await operator('suspend');
+  // the same answer as for a channel that isn't there, and nothing is counted against the campaign
+  assert.deepEqual(serve(), { ad: null, reason: 'not a public channel' });
+  assert.equal(relay.ads.get(c.id).impressions, 0);
+
+  await operator('lift');
+  assert.equal(serve().ad.id, c.id);
+  assert.equal(relay.ads.get(c.id).impressions, 1);
 });

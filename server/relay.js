@@ -74,6 +74,8 @@ const HEARTBEAT_MS = 30_000;
 const MAX_BACKUP_BYTES = 16 * 1024 * 1024; // cloud backup (encrypted with the recovery key)
 const TICKET_TTL_MS = 5 * 60 * 1000;
 const ABUSE_CLOSE_AFTER = 200; // rate-limited messages on one connection before it is closed
+// socket closes a peer relay may ask for (server/peers.js): the same codes and reasons used locally
+const PEER_CLOSE = new Map([[4000, 'signed in elsewhere'], [4001, 'device removed'], [4003, 'account suspended']]);
 export const FAB_PER_USD = 10; // demo conversion rate, recorded on every settlement
 
 const MIME = {
@@ -249,10 +251,16 @@ export async function createRelay({
   // bundles, no new messages, no presence. Its data stays put so lifting restores it as it was.
   // Its bots go with it (their tokens are in its hands). Only called once requests are served,
   // by when `social` and `botHub` below are set.
-  const suspended = (handle) => social.suspension(handle) !== null || social.suspension(botHub?.get(handle)?.owner) !== null;
+  // Who owns a bot is also kept in the database, for relays on it that don't run bots.
+  const ownerSuspended = (handle) => {
+    let owner;
+    try { owner = store.botOwner(handle); } catch { return true; } // sealed under another key: stay closed
+    return social.suspension(owner) !== null;
+  };
+  const suspended = (handle) => social.suspension(handle) !== null || ownerSuspended(handle);
   const spaces = createSpaces({ store, entitlements, log, now: clock, push, secret: store.secret('spaces'), hidden: suspended });
   const social = createSocial({ store, now: clock });
-  const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log });
+  const ads = createAds({ store, entitlements, spaces, secret: store.secret('ads'), now: clock, log, hidden: suspended });
   // dataSales.noise is for tests only; without it releases use Laplace noise.
   const data = dataSales ? createDataSales({ store, cfg: dataSales, log, now: clock, noise: dataSales.noise }) : null;
   data?.releaseFinishedDays(); // catch up after a restart, before older raw counts are pruned
@@ -264,7 +272,7 @@ export async function createRelay({
   // Google's Gemini free tier goes first when GEMINI_API_KEY is set (scalvs.google); the route above is the fallback.
   const scalvsAi = scalvs?.google ? withGoogleFirst({ google: scalvs.google, fallback: baseAi, dailyPerUser: scalvs.ai?.dailyPerUser || 50, log }) : baseAi;
   const bot = scalvs ? await createScalvs({ stateFile: scalvs.stateFile ?? null, ai: scalvsAi, log }) : null;
-  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), blocked: suspended, log }) : null;
+  const botHub = bots ? await createBots({ ...bots, isTaken: (h) => Boolean(store.getList(h)), blocked: suspended, owners: { set: store.setBotOwner, drop: store.dropBotOwner }, log }) : null;
   // the hub's own bot sockets (loopback, with its secret) are not counted against per-IP limits
   const fromHub = (req) => Boolean(botHub) && LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for']
     && typeof req.headers['x-fabric-bot-hub'] === 'string' && sameSecret(req.headers['x-fabric-bot-hub'], botHub.hubSecret);
@@ -281,13 +289,13 @@ export async function createRelay({
   };
 
   const phoneSvc = phone
-    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount, bundleCheckout: plus })
+    ? createPhone({ cfg: phone, store, log, fetchImpl, notify: notifyAccount, bundleCheckout: plus, blocked: suspended })
     : null;
   // linked phone numbers: dev mode (codes in the log) only when every allowed origin is local
   const localOnly = origins.length > 0 && origins.every((o) => /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o));
   if (links?.mode === 'dev' && !localOnly) { log('FABRIC_NUMBER_VERIFY=dev ignored: a non-local origin is allowed'); links = null; }
   const linksSvc = links
-    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: notifyAccount })
+    ? createLinks({ cfg: links, store, log, fetchImpl, verifier: linkVerifier, ...(linkClock ? { now: linkClock } : {}), notify: notifyAccount, hidden: suspended })
     : null;
   // large calls: on separate media nodes when FABRIC_SFU_NODES lists them, else in this process
   const toMember = (addr, msg) => send(online.get(addr), msg);
@@ -490,9 +498,10 @@ export async function createRelay({
         const m = mailboxes.get(b.mailbox);
         if (m && m.expires >= Date.now()) { send(m.ws, b.msg); n++; }
       }
-      if (typeof b?.close === 'string' && [4000, 4001].includes(b.code)) {
+      if (typeof b?.close === 'string' && PEER_CLOSE.has(b.code)) {
         const w = online.get(b.close);
-        if (w) { online.delete(b.close); w.close(b.code, b.code === 4001 ? 'device removed' : 'signed in elsewhere'); n++; }
+        if (w) { online.delete(b.close); w.close(b.code, PEER_CLOSE.get(b.code)); n++; }
+        if (b.code === 4003) botHub?.halt(); // suspended through a peer: bot long polls here end too
       }
       return json(200, { ok: true, here: n });
     }
@@ -1230,7 +1239,7 @@ export async function createRelay({
         case 'badges': {
           if (limited(limits.lookup, me.addr)) return;
           const hs = Array.isArray(msg.handles) ? msg.handles.slice(0, 200).map(String) : [];
-          return send(ws, { type: 'badges', ref: msg.ref, plus: plus.badges(hs) });
+          return send(ws, { type: 'badges', ref: msg.ref, plus: plus.badges(hs.filter((h) => !suspended(h))) });
         }
         case 'ads_fetch':
         case 'ads_click': {

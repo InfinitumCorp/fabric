@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import WebSocket from 'ws';
 import { createRelay } from '../server/relay.js';
-import { isPrivateAddress, MAX_BOTS_PER_OWNER } from '../server/bots.js';
+import { createBots, isPrivateAddress, MAX_BOTS_PER_OWNER } from '../server/bots.js';
+import { openStore } from '../server/store.js';
 import { botRows } from '../server/bot-forge.js';
 import {
   markupOf, markupFromApi, parseCommand, concernsBot, parseBotLink, commandsFrom, callbackOf, FORGE_HANDLE, isBotHandle,
@@ -520,4 +525,73 @@ test('a suspended owner\'s bots are suspended with them, until lifted', async (t
   assert.equal((await info()).online, true);
   assert.equal((await api(token, 'sendMessage', { chat_id: user.handle, text: 'again' })).ok, true);
   assert.equal((await user.hear()).payload.text, 'again');
+});
+
+test('suspending through a peer relay ends a waiting long poll on the relay that runs the bot', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-botpeers-'));
+  const dataFile = path.join(dir, 'fabric.db');
+  const freePort = () => new Promise((resolve) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
+  const [pa, pb] = [await freePort(), await freePort()];
+  const secret = 'peer-secret-'.padEnd(40, 'x');
+  const operatorToken = 'op-' + 'c'.repeat(40);
+  const opts = { dataFile, legacyJson: null, log: () => {}, sfu: null, operatorToken, registerPowBits: 0 };
+  const a = await createRelay({ ...opts, port: pa, peers: { urls: [`http://127.0.0.1:${pb}`], secret } });
+  const b = await createRelay({ ...opts, port: pb, peers: { urls: [`http://127.0.0.1:${pa}`], secret }, bots: { stateDir: null } });
+  t.after(async () => {
+    await a.close(); await b.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await b.botsReady;
+  const api = async (token, method, body = {}) => {
+    const r = await fetch(`${b.url}/bot${token}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return r.json();
+  };
+
+  const owner = await person(pb, '@olga.veil');
+  assert.equal(owner.error, undefined);
+  t.after(() => owner.c.close());
+  let token;
+  for (const text of ['/newbot', 'Peer', '+peerbot']) {
+    await owner.tell(FORGE_HANDLE, { kind: 'text', text });
+    const reply = (await owner.hear()).payload.text;
+    token = /\n([A-Za-z0-9_-]{8}:[A-Za-z0-9_-]{32})\n/.exec(reply)?.[1] ?? token;
+  }
+  assert.ok(token);
+
+  // relay A runs no bots: it learns who owns this one from the shared database
+  const anon = client(pa);
+  t.after(() => anon.close());
+  await anon.next((m) => m.type === 'hello');
+  const find = () => anon.ask({ type: 'lookup', handle: '@peerbot.veil' }, 'directory');
+  assert.equal((await find()).handle, '@peerbot.veil');
+
+  const waiting = api(token, 'getUpdates', { timeout: 6 });
+  await new Promise((r) => setTimeout(r, 200));
+  const started = Date.now();
+  const r = await fetch(`${a.url}/api/suspensions`, {
+    method: 'POST', headers: { authorization: `Bearer ${operatorToken}` },
+    body: JSON.stringify({ handle: owner.handle, action: 'suspend' }),
+  });
+  assert.equal(r.status, 200);
+  assert.equal((await waiting).error_code, 403);
+  assert.ok(Date.now() - started < 4000, 'it ends at once, not when the poll times out');
+  await assert.rejects(find(), /unknown handle/);
+  await fetch(`${a.url}/api/suspensions`, {
+    method: 'POST', headers: { authorization: `Bearer ${operatorToken}` },
+    body: JSON.stringify({ handle: owner.handle, action: 'lift' }),
+  });
+  assert.equal((await find()).handle, '@peerbot.veil');
+});
+
+test('bots made before owners were kept in the database are recorded at start', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-botowners-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bots = { '@oldbot.veil': { handle: '@oldbot.veil', owner: '@olga.veil', tokenId: 'abcdefgh' } };
+  fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify({ v: 1, bots, retired: [] }));
+  const store = openStore(path.join(dir, 'fabric.db'));
+  t.after(() => store.close());
+  await createBots({ stateDir: dir, owners: { set: store.setBotOwner, drop: store.dropBotOwner }, log: () => {} });
+  assert.equal(store.botOwner('@oldbot.veil'), '@olga.veil');
 });

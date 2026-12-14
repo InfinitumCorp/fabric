@@ -9,6 +9,7 @@ import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/space
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
+import { communityGroups, groupCommunities } from '/community-groups.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -240,7 +241,14 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     );
     d.querySelector('label').append(locked, el('span', '', 'Don’t allow forwarding'));
     const askLabel = el('label', 'pref'); askLabel.append(ask, el('span', '', 'Join requests'));
-    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), cname, groupId,
+    // only a channel announces a community (and only one: once made, list its groups); a group
+    // lists the communities it is linked to
+    const community = s.kind === 'group'
+      ? [groupCommunities({ sid: s.id, communities: s.communities, el, btn, request, toast, onRemoved: refresh })]
+      : s.community
+        ? [communityGroups({ id: s.community, el, btn, request, toast, nameOf: (sid) => spaces.find((x) => x.id === sid)?.name }), groupId]
+        : [cname, groupId];
+    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), ...community,
       row(
         b('Cancel', 'ghost', () => d.close()),
         b('Save', 'primary', async () => {
@@ -300,7 +308,7 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const tools = $('sp-tools');
     if (tools) {
       tools.classList.toggle('hidden', !can(s.role, 'edit', s.kind));
-      tools.onclick = () => spaceTools(s);
+      tools.onclick = () => spaceTools(cur());
     }
   }
 

@@ -73,9 +73,10 @@ export const isPrivateAddress = (ip) => !isPublicAddress(ip);
  * @param {object} o
  * @param {string|null} o.stateDir   folder for bot keys and settings (secret); null = memory (tests)
  * @param {Function} o.isTaken       (handle) => true when a FabriC++ account already has that handle
+ * @param {{set: Function, drop: Function}} [o.owners]  told who owns each bot (for relays that don't run bots)
  * @param {boolean} [o.allowLocalWebhooks]  allow http://localhost webhooks (development, tests)
  */
-export async function createBots({ stateDir = null, blocked = () => false, isTaken = () => false, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
+export async function createBots({ stateDir = null, blocked = () => false, isTaken = () => false, owners = { set() {}, drop() {} }, allowLocalWebhooks = false, log = console.log, now = Date.now, fetchImpl = pinnedRequest, lookup = dns.lookup } = {}) {
   const hubSecret = rid(24); // lets the hub's own bot sockets past per-IP limits on loopback
   const files = stateDir ? { index: path.join(stateDir, 'index.json'), dev: (h) => path.join(stateDir, `${h.slice(1)}.json`) } : null;
   // Bot state files hold token hashes and ratchet state — secret like data/fabric.db. Through
@@ -103,7 +104,7 @@ export async function createBots({ stateDir = null, blocked = () => false, isTak
 
   const live = new Map(); // handle -> runtime { device, queue, nextId, poll, hook, sent, cbs }
   const byTokenId = new Map(); // tokenId -> handle
-  for (const [h, m] of Object.entries(index.bots)) byTokenId.set(m.tokenId, h);
+  for (const [h, m] of Object.entries(index.bots)) { byTokenId.set(m.tokenId, h); owners.set(h, m.owner); }
 
   const limits = {
     api: new Buckets(60, 30, { now }),           // Bot API calls per bot
@@ -155,6 +156,7 @@ export async function createBots({ stateDir = null, blocked = () => false, isTak
     index.bots[handle] = meta;
     await stateFor(handle, meta.name);
     saveIndex();
+    owners.set(handle, owner);
     if (relayUrl) await run(meta);
     log(`[bots] created a bot`); // no handles or owners in the log
     return { meta, token };
@@ -189,6 +191,7 @@ export async function createBots({ stateDir = null, blocked = () => false, isTak
     delete index.bots[handle];
     index.retired.push(handle);
     saveIndex();
+    owners.drop(handle);
     devStates.delete(handle);
     if (files) fs.rmSync(files.dev(handle), { force: true });
     return true;
@@ -302,6 +305,8 @@ export async function createBots({ stateDir = null, blocked = () => false, isTak
     if (!p) return;
     r.poll = null;
     clearTimeout(p.timer);
+    // suspended without halt() reaching this process: a poll running out must not hand updates over
+    if (!err && blocked(r.meta.handle)) err = suspendedError();
     p.done(err, err ? null : pending(r).slice(0, p.limit).map(publicUpdate));
   }
 

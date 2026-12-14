@@ -9,6 +9,7 @@ import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/space
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
+import { communityGroups } from '/community-groups.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -240,7 +241,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     );
     d.querySelector('label').append(locked, el('span', '', 'Don’t allow forwarding'));
     const askLabel = el('label', 'pref'); askLabel.append(ask, el('span', '', 'Join requests'));
-    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), cname, groupId,
+    // a channel has one community: once made, offer its groups instead of a name for a new one
+    const linked = s.community
+      ? [communityGroups({ id: s.community, el, btn, request, toast, nameOf: (sid) => spaces.find((x) => x.id === sid)?.name })]
+      : [];
+    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), ...(s.community ? [] : [cname]), ...linked, groupId,
       row(
         b('Cancel', 'ghost', () => d.close()),
         b('Save', 'primary', async () => {

@@ -59,6 +59,7 @@ import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
 import { readBody, parseJson } from './body.js';
+import { createStatic } from './static.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -791,9 +792,15 @@ export async function createRelay({
     if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('not found');
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    const type = MIME[path.extname(file)] || 'application/octet-stream';
+    // the sign-in callback's address carries a one-time code: nothing about it is kept
+    if (file === path.join(ROOT, 'public', 'cid-callback.html')) {
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      return fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    }
+    return serveStatic(req, res, file, type);
   }
+  const serveStatic = createStatic();
 
   const onRequest = (req, res) => {
     handleHttp(req, res).catch((e) => {

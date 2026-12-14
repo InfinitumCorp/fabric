@@ -597,6 +597,9 @@ maxImpressions, freqCap`. Code: `server/ads.js`.
 State lives in SQLite (`data/fabric.db`, Node's built-in `node:sqlite`, so Node 22.5+). On first start an
 existing `data/state-v3.json` is imported once and renamed to `.imported`.
 
+The web client's files (`public/`, `shared/`) are sent gzipped with an `ETag` and `cache-control: no-cache`:
+browsers ask before each use and get `304 Not Modified` for a file that hasn't changed (`server/static.js`).
+
 | Variable | What it does |
 |---|---|
 | `FABRIC_OPERATOR_TOKEN` | Bearer token for `/api/economy/settle` and the full ledger. Without it, settlement and the other operator routes only work from the machine itself: no proxy, a `localhost`, `127.0.0.1` or `[::1]` address, and no request made by another website through a browser there. |

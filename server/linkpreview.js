@@ -169,10 +169,43 @@ export function textOf(html) {
   return { title, description: ogDescription || description };
 }
 
+// TextDecoder, or null for a label it does not know.
+function decoderFor(label) {
+  try { return new TextDecoder(label); } catch { return null; }
+}
+const CHARSET = /(?<![-a-z0-9_])charset\s*=\s*["']?([a-z0-9_.:-]{1,40})/i;
+
+/** The charset a page names in <meta charset> or <meta http-equiv="content-type">, or ''. */
+function metaCharset(bytes) {
+  for (const inner of metaTags(bytes.toString('latin1'))) {
+    const a = attrsOf(inner);
+    const name = a.charset || (String(a['http-equiv']).toLowerCase() === 'content-type' ? CHARSET.exec(a.content || '')?.[1] : '');
+    // a tag that could be read byte by byte is not UTF-16, whatever it says
+    if (name) return /^utf-?16/i.test(name) ? 'utf-8' : name;
+  }
+  return '';
+}
+
+/**
+ * The page as text: a byte order mark wins, then the Content-Type charset, then the page's own
+ * <meta>; UTF-8 when none of them names an encoding that is known.
+ */
+export function decodePage(bytes, contentType = '') {
+  let bom = '';
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bom = 'utf-8';
+  else if (bytes[0] === 0xff && bytes[1] === 0xfe) bom = 'utf-16le';
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) bom = 'utf-16be';
+  const decoder = (bom && decoderFor(bom))
+    || decoderFor(CHARSET.exec(String(contentType))?.[1] || '')
+    || decoderFor(metaCharset(bytes))
+    || new TextDecoder();
+  return decoder.decode(bytes);
+}
+
 /**
  * One request to one address, already checked: the hostname goes only into TLS (SNI and the
  * certificate check) and the Host header, so nothing is resolved again. Answers like fetch
- * ({ status, ok, text() }), with at most 64 KB of body. Plain http only when `allowHttp` (local
+ * ({ status, ok, text() }, plus the raw bytes() and contentType), with at most 64 KB of body. Plain http only when `allowHttp` (local
  * development webhooks).
  */
 export function pinnedRequest(url, { address, method = 'GET', headers = {}, body = null, signal, allowHttp = false } = {}) {
@@ -188,7 +221,8 @@ export function pinnedRequest(url, { address, method = 'GET', headers = {}, body
     }, (res) => {
       const chunks = [];
       let n = 0;
-      const done = () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text: async () => Buffer.concat(chunks).subarray(0, MAX_BODY).toString('utf8') });
+      const bytes = async () => Buffer.concat(chunks).subarray(0, MAX_BODY);
+      const done = () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, contentType: res.headers['content-type'] || '', bytes, text: async () => (await bytes()).toString('utf8') });
       res.on('data', (c) => { if (n >= MAX_BODY) return; chunks.push(c); n += c.length; if (n >= MAX_BODY) res.destroy(); });
       res.on('end', done);
       res.on('close', done);
@@ -220,7 +254,7 @@ export async function fetchPreview(raw, { lookupImpl = lookup, fetchImpl = pinne
   } catch { throw Object.assign(new Error('That page did not answer.'), { status: 502 }); }
   if (res.status >= 300 && res.status < 400) throw Object.assign(new Error('Redirects are not previewed.'), { status: 400 });
   if (!res.ok) throw Object.assign(new Error('That page did not answer.'), { status: 502 });
-  const html = String(await res.text()).slice(0, MAX_BODY);
+  const html = (res.bytes ? decodePage(await res.bytes(), res.contentType) : String(await res.text())).slice(0, MAX_BODY);
   const { title, description } = textOf(html);
   if (!title) throw Object.assign(new Error('That page has no title.'), { status: 422 });
   return { title, ...(description ? { description } : {}), site: url.hostname };

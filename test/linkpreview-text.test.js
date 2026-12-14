@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { textOf, decodeEntities, fetchPreview } from '../server/linkpreview.js';
+import http from 'node:http';
+import { textOf, decodeEntities, decodePage, fetchPreview, pinnedRequest } from '../server/linkpreview.js';
 
 test('link preview text: character references are decoded, controls dropped', () => {
   assert.equal(decodeEntities('Tom &amp; Jerry &#39;s &#x2014; &quot;hi&quot; &lt;b&gt;'), 'Tom & Jerry \'s — "hi" <b>');
@@ -77,4 +78,40 @@ test('link preview text: a hostile page is parsed quickly', () => {
     { title: 'T', description: 'a <b c' },
     'ordinary markup still reads',
   );
+});
+
+// windows-1251 puts А…я at 0xC0…0xFF
+const cp1251 = (s) => Buffer.from([...s].map((c) => {
+  const n = c.codePointAt(0);
+  return n >= 0x410 && n <= 0x44f ? n - 0x350 : n;
+}));
+
+test('link preview text: the page charset comes from the header or the page itself', () => {
+  const page = '<title>Привет</title>';
+  const has = (bytes, type) => assert.equal(textOf(decodePage(bytes, type)).title, 'Привет', String(type));
+  has(cp1251(page), 'text/html; charset=windows-1251');
+  has(cp1251(page), 'text/html; Charset="CP1251"');
+  has(cp1251(`<meta charset="windows-1251">${page}`), 'text/html');
+  has(cp1251(`<meta content='text/html; charset=windows-1251' http-equiv="Content-Type">${page}`));
+  has(Buffer.from(`<meta charset="windows-1251">${page}`), 'text/html; charset=utf-8'); // header wins over meta
+  has(Buffer.from(`﻿${page}`), 'text/html; charset=windows-1251'); // byte order mark wins over both
+  has(Buffer.from(page), 'text/html; charset=no-such-charset');
+  has(Buffer.from(`<meta charset="nonsense">${page}`));
+  has(Buffer.from(`<meta charset="utf-16">${page}`));
+  has(Buffer.from(`<meta name="description" content="charset=windows-1251">${page}`));
+});
+
+test('link preview text: a windows-1251 page fetched over the wire reads correctly', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=windows-1251' });
+    res.end(cp1251('<title>Новости</title><meta name="description" content="Свежие">'));
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  t.after(() => server.close());
+  const local = new URL(`http://127.0.0.1:${server.address().port}/`);
+  const preview = await fetchPreview('https://news.example/', {
+    lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: () => pinnedRequest(local, { address: '127.0.0.1', allowHttp: true }),
+  });
+  assert.deepEqual(preview, { title: 'Новости', description: 'Свежие', site: 'news.example' });
 });

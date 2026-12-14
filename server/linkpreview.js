@@ -12,9 +12,14 @@ import { isIP } from 'node:net';
 
 const MAX_BODY = 65536;
 
-const TITLE = /<title[^>]*>([^<]{1,600})<\/title>/i;
-const META_TAG = /<meta\b([^>]{1,2000})>/gi;
-const ATTR = /([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
+// The page is whatever a stranger's server sends, and it is parsed on the relay's only thread, so
+// every scan must stay linear: a tag scan stops at the next tag of the same kind, and an
+// attribute name is only tried from its first character.
+const TITLE = /<title\b(?:(?!<title\b)[^>])*>([^<]{1,600})<\/title>/i;
+const META_OPEN = /<meta\b/gi;
+const NEXT_META = /<meta\b/iy;
+const MAX_TAG = 2000;
+const ATTR = /(?<![-a-z0-9_:.])([a-z_:][-a-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
 const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', middot: '·', bull: '•', copy: '©', reg: '®', trade: '™' };
 
@@ -32,6 +37,40 @@ export function decodeEntities(s) {
 }
 
 const clean = (s, max) => decodeEntities(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/**
+ * The attribute text of each <meta> tag. A ">" inside a quoted value does not end the tag; if a
+ * quote is never closed, the tag ends at its first ">" instead.
+ */
+function* metaTags(html) {
+  for (const open of html.matchAll(META_OPEN)) {
+    const start = open.index + open[0].length;
+    const limit = Math.min(html.length, start + MAX_TAG + 1);
+    let quote = '', afterEquals = false, firstGt = -1, end = -1;
+    for (let i = start; i < limit; i++) {
+      const c = html[i];
+      if (c === '<') {
+        NEXT_META.lastIndex = i;
+        if (NEXT_META.test(html)) break;
+      }
+      if (c === '>') {
+        if (firstGt < 0) firstGt = i;
+        if (!quote) { end = i; break; }
+      } else if (quote) {
+        if (c === quote) quote = '';
+      } else if (afterEquals && (c === '"' || c === "'")) {
+        quote = c;
+        afterEquals = false;
+      } else if (c === '=') {
+        afterEquals = true;
+      } else if (!/\s/.test(c)) {
+        afterEquals = false;
+      }
+    }
+    if (end < 0) end = firstGt;
+    if (end > start) yield html.slice(start, end);
+  }
+}
 
 function attrsOf(inner) {
   const out = {};
@@ -118,8 +157,8 @@ async function resolvePublic(host, lookupImpl) {
  */
 export function textOf(html) {
   let ogTitle = '', ogDescription = '', description = '';
-  for (const m of String(html).matchAll(META_TAG)) {
-    const a = attrsOf(m[1]);
+  for (const inner of metaTags(String(html))) {
+    const a = attrsOf(inner);
     const key = String(a.property || a.name || '').toLowerCase();
     if (!a.content || !['og:title', 'og:description', 'description'].includes(key)) continue;
     if (key === 'og:title' && !ogTitle) ogTitle = clean(a.content, 140);
@@ -130,10 +169,43 @@ export function textOf(html) {
   return { title, description: ogDescription || description };
 }
 
+// TextDecoder, or null for a label it does not know.
+function decoderFor(label) {
+  try { return new TextDecoder(label); } catch { return null; }
+}
+const CHARSET = /(?<![-a-z0-9_])charset\s*=\s*["']?([a-z0-9_.:-]{1,40})/i;
+
+/** The charset a page names in <meta charset> or <meta http-equiv="content-type">, or ''. */
+function metaCharset(bytes) {
+  for (const inner of metaTags(bytes.toString('latin1'))) {
+    const a = attrsOf(inner);
+    const name = a.charset || (String(a['http-equiv']).toLowerCase() === 'content-type' ? CHARSET.exec(a.content || '')?.[1] : '');
+    // a tag that could be read byte by byte is not UTF-16, whatever it says
+    if (name) return /^utf-?16/i.test(name) ? 'utf-8' : name;
+  }
+  return '';
+}
+
+/**
+ * The page as text: a byte order mark wins, then the Content-Type charset, then the page's own
+ * <meta>; UTF-8 when none of them names an encoding that is known.
+ */
+export function decodePage(bytes, contentType = '') {
+  let bom = '';
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bom = 'utf-8';
+  else if (bytes[0] === 0xff && bytes[1] === 0xfe) bom = 'utf-16le';
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) bom = 'utf-16be';
+  const decoder = (bom && decoderFor(bom))
+    || decoderFor(CHARSET.exec(String(contentType))?.[1] || '')
+    || decoderFor(metaCharset(bytes))
+    || new TextDecoder();
+  return decoder.decode(bytes);
+}
+
 /**
  * One request to one address, already checked: the hostname goes only into TLS (SNI and the
  * certificate check) and the Host header, so nothing is resolved again. Answers like fetch
- * ({ status, ok, text() }), with at most 64 KB of body. Plain http only when `allowHttp` (local
+ * ({ status, ok, text() }, plus the raw bytes() and contentType), with at most 64 KB of body. Plain http only when `allowHttp` (local
  * development webhooks).
  */
 export function pinnedRequest(url, { address, method = 'GET', headers = {}, body = null, signal, allowHttp = false } = {}) {
@@ -149,7 +221,8 @@ export function pinnedRequest(url, { address, method = 'GET', headers = {}, body
     }, (res) => {
       const chunks = [];
       let n = 0;
-      const done = () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, text: async () => Buffer.concat(chunks).subarray(0, MAX_BODY).toString('utf8') });
+      const bytes = async () => Buffer.concat(chunks).subarray(0, MAX_BODY);
+      const done = () => resolve({ status: res.statusCode, ok: res.statusCode >= 200 && res.statusCode < 300, contentType: res.headers['content-type'] || '', bytes, text: async () => (await bytes()).toString('utf8') });
       res.on('data', (c) => { if (n >= MAX_BODY) return; chunks.push(c); n += c.length; if (n >= MAX_BODY) res.destroy(); });
       res.on('end', done);
       res.on('close', done);
@@ -181,7 +254,7 @@ export async function fetchPreview(raw, { lookupImpl = lookup, fetchImpl = pinne
   } catch { throw Object.assign(new Error('That page did not answer.'), { status: 502 }); }
   if (res.status >= 300 && res.status < 400) throw Object.assign(new Error('Redirects are not previewed.'), { status: 400 });
   if (!res.ok) throw Object.assign(new Error('That page did not answer.'), { status: 502 });
-  const html = String(await res.text()).slice(0, MAX_BODY);
+  const html = (res.bytes ? decodePage(await res.bytes(), res.contentType) : String(await res.text())).slice(0, MAX_BODY);
   const { title, description } = textOf(html);
   if (!title) throw Object.assign(new Error('That page has no title.'), { status: 422 });
   return { title, ...(description ? { description } : {}), site: url.hostname };

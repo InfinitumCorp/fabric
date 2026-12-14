@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS space_views (seq INTEGER NOT NULL, viewer TEXT NOT NU
 CREATE TABLE IF NOT EXISTS space_requests (sid TEXT NOT NULL, handle TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sid, handle));
 CREATE TABLE IF NOT EXISTS communities (id TEXT PRIMARY KEY, name TEXT NOT NULL, announce TEXT NOT NULL, owner TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT NOT NULL, PRIMARY KEY (community, sid));
+CREATE INDEX IF NOT EXISTS community_groups_sid ON community_groups (sid);
 `);
   const q = (sql) => db.prepare(sql);
   // An invite link lasts only as long as its maker may invite: leaving, removal or demotion revokes
@@ -109,11 +110,16 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
 
   function summary(s, me) {
     const last = lastVisible(s.id, me);
+    const role = me ? roleOf(s.id, me) : null;
+    // a group's admins are told which communities it is linked to, so they can take it out
+    const communities = s.kind === 'group' && (role === 'owner' || role === 'admin')
+      ? q('SELECT c.id, c.name FROM community_groups g JOIN communities c ON c.id = g.community WHERE g.sid = ?').all(s.id).map((c) => ({ id: c.id, name: c.name }))
+      : undefined;
     return {
       id: s.id, kind: s.kind, visibility: s.visibility, handle: s.handle, name: s.name, about: s.about, topic: s.topic,
       // channels speak as the channel: only their admins (not subscribers or outsiders) see the owner
       owner: s.kind === 'group' || (me && roleOf(s.id, me) && roleOf(s.id, me) !== 'member') ? s.owner : undefined,
-      epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role: me ? roleOf(s.id, me) : null,
+      epoch: s.epoch, ads: Boolean(s.ads), members: count(s.id), role,
       lastSeq: last?.seq || 0, lastAt: last?.at || s.created_at, createdAt: s.created_at,
       e2ee: s.visibility === 'private',
       slow: Number(s.slow_seconds) || 0,
@@ -121,6 +127,7 @@ CREATE TABLE IF NOT EXISTS community_groups (community TEXT NOT NULL, sid TEXT N
       requests: Boolean(s.requests),
       discussion: s.discussion || null,
       community: s.community || null,
+      communities,
     };
   }
 

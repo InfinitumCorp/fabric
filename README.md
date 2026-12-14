@@ -525,6 +525,7 @@ Relay messages (signed-in socket): `space_create`, `space_list`, `space_get`, `s
 Communities (a channel announcing linked large groups): `space_community_create`, `space_community_link`,
 `space_community_unlink` (the community's admins or the group's own admins), `space_community_get`.
 The announcement channel's Channel tools list the linked groups for the community's admins, with Remove.
+A linked group's Channel tools list its communities for the group's owner and admins, with Remove.
 Pushed: `space_post`, `space_unpost`, `space_reacted`, `space_member`, `space_role`, `space_epoch`,
 `space_gone`. Code: `server/spaces.js`, `shared/spaces.js`, `public/spaces.js`.
 

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { openStore } from '../server/store.js';
 import { createSpaces } from '../server/spaces.js';
 import { TIERS } from '../shared/tiers.js';
-import { communityGroups } from '../public/community-groups.js';
+import { communityGroups, groupCommunities } from '../public/community-groups.js';
 
 class El {
   constructor(tag, cls = '', text = '') { this.tag = tag; this.cls = cls; this.own = text; this.children = []; this.parent = null; this.disabled = false; }
@@ -28,7 +28,7 @@ function setup() {
   const request = async (msg) => spaces.ws('@ann.veil', msg);
   const toasts = [];
   const list = (over = {}) => communityGroups({ id: community.id, el, btn, request, toast: (t) => toasts.push(t), nameOf: () => 'Talk', ...over });
-  return { ops, group, community, request, toasts, list };
+  return { ops, sid, group, community, request, toasts, list };
 }
 
 test('community groups: listed by name and removed on request', async () => {
@@ -61,4 +61,38 @@ test('community groups: a refused removal or load is reported', async () => {
   const failed = list({ request: async () => { throw new Error('unknown community'); } });
   await settle();
   assert.equal(failed.textContent, 'unknown community');
+});
+
+test('community groups: a group\'s admins are told its communities, others are not', () => {
+  const { ops, sid, group, community } = setup();
+  const seenBy = (who) => ops.get(who, { sid: group }).space.communities;
+  assert.deepEqual(seenBy('@ann.veil'), [{ id: community.id, name: 'Club' }]);
+
+  const { code } = ops.invite_create('@ann.veil', { sid: group }).invite;
+  assert.equal(ops.join('@cat.veil', { invite: code }).space.communities, undefined);
+  assert.equal(ops.resolve('@eve.veil', { invite: code }).space.communities, undefined);
+  ops.role('@ann.veil', { sid: group, handle: '@cat.veil', role: 'admin' });
+  assert.deepEqual(seenBy('@cat.veil'), [{ id: community.id, name: 'Club' }]);
+  assert.equal(ops.get('@ann.veil', { sid }).space.communities, undefined, 'channels have none');
+});
+
+test('community groups: a group\'s admin takes it out of a community', async () => {
+  const { ops, group, community, request, toasts } = setup();
+  let removed = 0;
+  const show = (over = {}) => groupCommunities({ sid: group, communities: ops.get('@ann.veil', { sid: group }).space.communities, el, btn, request, toast: (t) => toasts.push(t), onRemoved: () => removed++, ...over });
+
+  const refused = show({ request: async () => { throw new Error('not allowed'); } });
+  await refused.children[0].children[1].onclick();
+  assert.deepEqual(toasts, ['not allowed']);
+  assert.equal(refused.textContent, 'Club Remove');
+  assert.equal(removed, 0);
+
+  const ul = show();
+  assert.equal(ul.textContent, 'Club Remove');
+  await ul.children[0].children[1].onclick();
+  assert.equal(ul.textContent, 'Not in a community.');
+  assert.equal(removed, 1);
+  assert.deepEqual(ops.community_get('@ann.veil', { id: community.id }).community.groups, []);
+  assert.deepEqual(ops.get('@ann.veil', { sid: group }).space.communities, []);
+  assert.equal(show().textContent, 'Not in a community.');
 });

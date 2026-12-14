@@ -477,12 +477,14 @@ export async function createRelay({
   }
 
   async function handleHttp(req, res) {
-    const url = new URL(req.url, 'http://x');
     securityHeaders(res);
     const json = (code, obj, headers = {}) => {
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
       res.end(JSON.stringify(obj));
     };
+    // nothing here starts with "//", and new URL() would read "//name/path" as another host
+    if (req.url.startsWith('//')) return json(404, { error: 'not found' });
+    const url = new URL(req.url, 'http://x');
 
     // another relay process on the same database: deliver, push or close here (server/peers.js)
     if (peerSvc && url.pathname === peerSvc.path) {

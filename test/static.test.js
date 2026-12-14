@@ -87,3 +87,28 @@ test('a changed file gets a new ETag and the new bytes', async (t) => {
   assert.equal(String(second.body), 'second');
   assert.notEqual(second.headers.etag, first.headers.etag);
 });
+
+test('relay: vendor scripts are gzipped and tagged too, and noble imports stay rewritten', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-static-'));
+  const relay = await createRelay({ port: 0, dataFile: path.join(dir, 'fabric.db'), log: () => {} });
+  t.after(async () => { await relay.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${relay.port}`;
+
+  for (const p of ['/vendor/jsqr.js', '/vendor/noble/post-quantum/ml-kem.js']) {
+    const plain = await get(base + p);
+    assert.equal(plain.status, 200, p);
+    assert.equal(plain.headers['cache-control'], 'max-age=3600', p);
+    assert.equal(Number(plain.headers['content-length']), plain.body.length, p);
+
+    const zipped = await get(base + p, { 'accept-encoding': 'gzip' });
+    assert.equal(zipped.headers['content-encoding'], 'gzip', p);
+    assert.deepEqual(gunzipSync(zipped.body), plain.body, p);
+
+    const again = await get(base + p, { 'if-none-match': zipped.headers.etag });
+    assert.equal(again.status, 304, p);
+    assert.equal(again.headers['cache-control'], 'max-age=3600', p);
+  }
+  const noble = String((await get(`${base}/vendor/noble/post-quantum/ml-kem.js`)).body);
+  assert.match(noble, /['"]\/vendor\/noble\/(hashes|curves)\//);
+  assert.doesNotMatch(noble, /\b(from|import)\s*\(?\s*['"]@noble\//);
+});

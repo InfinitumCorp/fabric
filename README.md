@@ -599,6 +599,8 @@ existing `data/state-v3.json` is imported once and renamed to `.imported`.
 
 The web client's files (`public/`, `shared/`) are sent gzipped with an `ETag` and `cache-control: no-cache`:
 browsers ask before each use and get `304 Not Modified` for a file that hasn't changed (`server/static.js`).
+The `/vendor/*` scripts from `node_modules` (post-quantum crypto, Twilio SDK, QR reader) are gzipped and
+tagged the same way, and may be reused for an hour without asking.
 
 | Variable | What it does |
 |---|---|

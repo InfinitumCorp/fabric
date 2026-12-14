@@ -3,6 +3,7 @@
 // costs a 304 instead of the whole thing again. Text is gzipped for clients that take it; these
 // are public files with no secrets and nothing from the request in them. Read, hashed and
 // compressed once, then held in memory until the file on disk changes.
+// The vendor scripts from node_modules go out the same way, but may be reused for a while unasked.
 
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
@@ -33,13 +34,14 @@ function matches(header, etag) {
 export function createStatic() {
   const cache = new Map(); // file -> { stamp, ready: Promise<{ etag, raw, packed }> }
 
-  async function load(file, type) {
+  async function load(file, type, rewrite) {
     const s = await stat(file);
     const stamp = `${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
     let entry = cache.get(file);
     if (entry?.stamp !== stamp) {
       const ready = (async () => {
-        const raw = await readFile(file);
+        const source = await readFile(file);
+        const raw = rewrite ? Buffer.from(rewrite(source.toString('utf8'))) : source;
         const packed = raw.length >= MIN_GZIP && COMPRESSIBLE.test(type) ? await gzip(raw) : null;
         // weak: the same tag stands for the gzipped and the plain bytes
         const etag = `W/"${createHash('sha256').update(raw).digest('base64url').slice(0, 27)}"`;
@@ -52,10 +54,14 @@ export function createStatic() {
     return entry.ready;
   }
 
-  /** Answer a GET or HEAD with `file`, which the caller has already checked is one it serves. */
-  return async function serve(req, res, file, type) {
-    const { etag, raw, packed } = await load(file, type);
-    const headers = { etag, 'cache-control': 'no-cache', ...(packed ? { vary: 'accept-encoding' } : {}) };
+  /**
+   * Answer a GET or HEAD with `file`, which the caller has already checked is one it serves.
+   * `rewrite` changes the text before it is tagged and compressed; its result is cached with the
+   * file, so a given file must always be served with the same one.
+   */
+  return async function serve(req, res, file, type, { cacheControl = 'no-cache', rewrite } = {}) {
+    const { etag, raw, packed } = await load(file, type, rewrite);
+    const headers = { etag, 'cache-control': cacheControl, ...(packed ? { vary: 'accept-encoding' } : {}) };
     if (matches(req.headers['if-none-match'], etag)) {
       res.writeHead(304, headers);
       return res.end();

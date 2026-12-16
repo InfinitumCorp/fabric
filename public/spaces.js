@@ -10,7 +10,7 @@ import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
 import { communityGroups, groupCommunities, saveCommunity } from '/community-groups.js';
-import { toolsTitle, offersComments, openDiscussion } from '/discussion.js';
+import { toolsTitle, offersComments, openDiscussion, groupPicker } from '/discussion.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -231,9 +231,11 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     const slow = el('input', 'text-input'); slow.type = 'number'; slow.min = '0'; slow.max = '3600'; slow.value = String(s.slow || 0);
     const locked = el('input'); locked.type = 'checkbox'; locked.checked = Boolean(s.protected);
     const ask = el('input'); ask.type = 'checkbox'; ask.checked = Boolean(s.requests);
-    const discussion = el('input', 'text-input'); discussion.placeholder = 'Large group id for comments'; discussion.value = s.discussion || '';
+    const discussion = groupPicker({ el, spaces, none: 'No comments', current: s.discussion || '' });
+    discussion.setAttribute('aria-label', 'Large group for comments');
     const cname = el('input', 'text-input'); cname.placeholder = 'Community name';
-    const groupId = el('input', 'text-input'); groupId.placeholder = 'Large group id to link';
+    const groupId = groupPicker({ el, spaces, none: 'Don’t link a group' });
+    groupId.setAttribute('aria-label', 'Large group to link');
     const row = (...n) => { const r = el('div', 'dialog-actions'); r.append(...n); return r; };
     const b = (text, cls, fn) => { const x = el('button', cls, text); x.type = 'button'; x.onclick = fn; return x; };
     d.append(
@@ -260,7 +262,9 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
             await saveCommunity({ space: s, name: cname.value, sid: groupId.value, request });
             d.close();
             toast('Saved.');
-            refresh();
+            await refresh();
+            // posts on screen gain or lose their Comments button with the setting
+            if (openSid === s.id) { renderHead(); renderPosts(); }
           } catch (e) { toast(e.message || 'Could not save.'); }
         }),
       ));

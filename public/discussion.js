@@ -15,3 +15,27 @@ export async function openDiscussion({ sid, isMember, refresh, open, toast }) {
   }
   await open(sid);
 }
+
+/**
+ * Choose a large group by name (the app never shows ids): the ones this account may link, which the
+ * relay limits to groups it owns or admins.
+ * @param {object[]} o.spaces     this account's space summaries
+ * @param {string} o.none         label of the empty choice
+ * @param {string} [o.current]    the group linked now: kept even if this account can't link it, so
+ *   saving doesn't drop it
+ */
+export function groupPicker({ el, spaces, none, current = '' }) {
+  const select = el('select', 'text-input');
+  const add = (value, label) => { const o = el('option', '', label); o.value = value; select.append(o); };
+  add('', none);
+  const mine = spaces.filter((s) => s.kind === 'group' && (s.role === 'owner' || s.role === 'admin'));
+  for (const g of mine) {
+    const twin = mine.some((o) => o !== g && o.name === g.name);
+    add(g.id, twin ? `${g.name} (${g.members} members, ${g.id.slice(-4)})` : g.name);
+  }
+  if (current && !mine.some((g) => g.id === current)) {
+    add(current, spaces.find((s) => s.id === current)?.name || 'Current group (you don’t manage it)');
+  }
+  select.value = current;
+  return select;
+}

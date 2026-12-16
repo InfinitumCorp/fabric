@@ -9,7 +9,7 @@ import { TOPICS, REACTIONS, can, channelHandle, showHandle } from '/shared/space
 import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
-import { communityGroups, groupCommunities } from '/community-groups.js';
+import { communityGroups, groupCommunities, saveCommunity } from '/community-groups.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -254,12 +254,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
         b('Save', 'primary', async () => {
           try {
             await request({ type: 'space_edit', sid: s.id, slow: Number(slow.value), protected: locked.checked, requests: ask.checked, discussion: discussion.value.trim() || null });
-            if (cname.value.trim()) {
-              const made = await request({ type: 'space_community_create', name: cname.value.trim(), announce: s.id });
-              if (groupId.value.trim() && made.community?.id) await request({ type: 'space_community_link', id: made.community.id, sid: groupId.value.trim() });
-            } else if (s.community && groupId.value.trim()) {
-              await request({ type: 'space_community_link', id: s.community, sid: groupId.value.trim() });
-            }
+            // only a channel has these fields (a group's dialog leaves them out, so both are empty)
+            await saveCommunity({ space: s, name: cname.value, sid: groupId.value, request });
             d.close();
             toast('Saved.');
             refresh();

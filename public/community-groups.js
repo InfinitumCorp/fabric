@@ -56,3 +56,24 @@ export function groupCommunities({ sid, communities, el, btn, request, toast, on
   done();
   return ul;
 }
+
+/**
+ * What Save does with the community fields of a channel's tools. Rejects with the reason.
+ * @param {{ id: string, community?: string|null }} o.space  the channel; learns the id of a
+ *   community made here, so saving again after a refused link doesn't try to make a second one
+ * @param {string} o.name  name for a new community (ignored once the channel has one)
+ * @param {string} o.sid   id of a large group to link
+ * @param {(msg: object) => Promise<object>} o.request
+ */
+export async function saveCommunity({ space, name, sid, request }) {
+  const group = sid.trim();
+  if (!space.community) {
+    if (!name.trim()) {
+      if (group) throw new Error('Name the community to link a group to it.');
+      return;
+    }
+    const { community } = await request({ type: 'space_community_create', name: name.trim(), announce: space.id });
+    space.community = community.id;
+  }
+  if (group) await request({ type: 'space_community_link', id: space.community, sid: group });
+}

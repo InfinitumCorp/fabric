@@ -224,8 +224,19 @@ test('plans: limits by tier, stub activation, operator grants, device cap', asyn
   // operator grants (local requests, no token configured)
   const g1 = await (await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: B.handle, days: 30 }) })).json();
   assert.equal(g1.tier, 'plus');
+  const grants = (body) => fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify(body) });
+  // Number() reads all of these as 0, and 0 ends the plan: a blank field must not do that
+  for (const days of [null, '', '  ', false, [], undefined]) {
+    assert.equal((await grants({ handle: B.handle, days })).status, 400, `days: ${JSON.stringify(days)}`);
+  }
+  assert.equal(relay.plus.entitlements(B.handle).tier, 'plus', 'the plan is still there');
+  // a mistyped address is an error, not a report that some plan was ended
+  for (const handle of ['@ghost.veil', 'late', undefined]) {
+    assert.equal((await grants({ handle, days: 0 })).status, 400, `handle: ${handle}`);
+  }
   const g0 = await (await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: B.handle, days: 0 }) })).json();
   assert.equal(g0.tier, 'free');
+  assert.equal((await grants({ handle: B.handle, days: '0' })).status, 200, 'ending an ended plan is fine');
   assert.equal((await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: '@ghost.veil', days: 3 }) })).status, 400);
   const plans = await (await fetch(`${relay.url}/api/plans`)).json();
   assert.equal(plans.payments, 'stub');

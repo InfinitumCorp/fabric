@@ -270,7 +270,9 @@ CREATE INDEX IF NOT EXISTS community_groups_sid ON community_groups (sid);
       let discussionId = s.discussion || null;
       if (discussion !== undefined) {
         if (discussion === null || discussion === '') discussionId = null;
-        else {
+        // Save sends the current value back: an admin who is not in that group can still save
+        else if (discussion !== s.discussion) {
+          if (s.kind !== 'channel') throw err('comments are for channel posts');
           const d = space(discussion);
           const role = d && roleOf(d.id, me);
           if (!d || d.kind !== 'group' || (role !== 'owner' && role !== 'admin')) throw err('discussion is a large group you admin');

@@ -10,6 +10,7 @@ import { TIERS, compareRows } from '/shared/tiers.js';
 import { cacheGet, cachePut } from '/shared/translate.js';
 import { setFabricAdPlace } from '/ad-place.js';
 import { communityGroups, groupCommunities, saveCommunity } from '/community-groups.js';
+import { toolsTitle, offersComments, openDiscussion } from '/discussion.js';
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -225,8 +226,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
 
   function spaceTools(s) {
     const d = el('dialog', 'fwd-dialog desk-dialog');
-    d.setAttribute('aria-label', 'Channel tools');
-    d.append(el('h3', '', 'Channel tools'));
+    d.setAttribute('aria-label', toolsTitle(s.kind));
+    d.append(el('h3', '', toolsTitle(s.kind)));
     const slow = el('input', 'text-input'); slow.type = 'number'; slow.min = '0'; slow.max = '3600'; slow.value = String(s.slow || 0);
     const locked = el('input'); locked.type = 'checkbox'; locked.checked = Boolean(s.protected);
     const ask = el('input'); ask.type = 'checkbox'; ask.checked = Boolean(s.requests);
@@ -248,7 +249,8 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
       : s.community
         ? [communityGroups({ id: s.community, el, btn, request, toast, nameOf: (sid) => spaces.find((x) => x.id === sid)?.name }), groupId]
         : [cname, groupId];
-    d.append(askLabel, el('p', 'eyebrow', 'Comments'), discussion, el('p', 'eyebrow', 'Community'), ...community,
+    const comments = offersComments(s) ? [el('p', 'eyebrow', 'Comments'), discussion] : [];
+    d.append(askLabel, ...comments, el('p', 'eyebrow', 'Community'), ...community,
       row(
         b('Cancel', 'ghost', () => d.close()),
         b('Save', 'primary', async () => {
@@ -297,12 +299,13 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     $('sp-composer').classList.toggle('hidden', !mayPost);
     $('sp-readonly').classList.toggle('hidden', mayPost);
     if (can(s.role, 'edit', s.kind) && !$('sp-tools')) {
-      const tools = el('button', 'ghost small', 'Channel tools');
+      const tools = el('button', 'ghost small');
       tools.id = 'sp-tools'; tools.type = 'button';
       $('sp-sub').after(tools);
     }
     const tools = $('sp-tools');
     if (tools) {
+      tools.textContent = toolsTitle(s.kind);
       tools.classList.toggle('hidden', !can(s.role, 'edit', s.kind));
       tools.onclick = () => spaceTools(cur());
     }
@@ -356,7 +359,9 @@ export function mountSpaces({ request, wsSend, toast, switchTab, me, vault, send
     views.title = `${p.views.toLocaleString('en-US')} views`;
     foot.append(reacts, views);
     if (p.author === me() || can(s.role, 'delete_post', s.kind)) foot.append(btn('sp-del ghost small', 'Delete', () => delPost(p)));
-    if (s.discussion) foot.append(btn('ghost small', 'Comments', () => openSpace(s.discussion)));
+    if (s.discussion) foot.append(btn('ghost small', 'Comments', () => openDiscussion({
+      sid: s.discussion, isMember: (sid) => spaces.some((x) => x.id === sid), refresh, open: openSpace, toast,
+    })));
     if (p.plain?.t) foot.append(btn('ghost small', s.protected ? 'Can’t forward' : 'Forward', () => {
       if (s.protected) { toast('This channel does not allow forwarding.'); return; }
       forwardText?.(p.plain.t);

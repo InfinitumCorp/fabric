@@ -116,3 +116,35 @@ test('cluster: a device that goes away while its join is linking nodes is not le
     await Promise.all([n1.close(), n2.close()]);
   }
 });
+
+/** Write one raw request and resolve with the status line of the answer ('' if none came). */
+const rawStatus = (port, head) => new Promise((resolve, reject) => {
+  const s = net.connect(port, '127.0.0.1');
+  let got = '';
+  s.on('connect', () => s.write(`${head}\r\nConnection: close\r\n\r\n`));
+  s.on('data', (d) => { got += d; });
+  s.on('close', () => resolve(got.split('\r\n')[0]));
+  s.on('error', reject);
+});
+
+test('sfu node: an upgrade for a path that is no URL is refused, not a crash', async (t) => {
+  const node = await createSfuNode({ port: 0, host: '127.0.0.1', secret: SECRET, log: () => {} });
+  t.after(() => node.close());
+  for (const target of ['//', '//[', `//x/ctl?token=${encodeURIComponent(nodeToken(SECRET, 'ctl'))}`]) {
+    const status = await rawStatus(node.port, `GET ${target} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==`);
+    assert.match(status, / 403 /, target);
+  }
+  assert.equal((await fetch(`http://127.0.0.1:${node.port}/health`)).status, 200);
+});
+
+test('relay: "//" paths are not found, and never read as another host and path', async (t) => {
+  const { createRelay } = await import('../server/relay.js');
+  const logged = [];
+  const relay = await createRelay({ port: 0, dataFile: null, log: (s) => logged.push(String(s)) });
+  t.after(() => relay.close());
+  for (const target of ['//', '//[', '//x/api/health', '//x/internal/peer']) {
+    assert.match(await rawStatus(relay.port, `GET ${target} HTTP/1.1\r\nHost: x`), / 404 /, target);
+  }
+  assert.match(await rawStatus(relay.port, 'GET /api/health HTTP/1.1\r\nHost: x'), / 200 /);
+  assert.deepEqual(logged.filter((l) => /http error/.test(l)), []);
+});

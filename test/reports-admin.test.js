@@ -100,7 +100,8 @@ test('operator page: review a report, suspend from it, lift', async (t) => {
   assert.ok(social.suspension('@other.veil'));
 
   $('all').checked = true;
-  $('all').onchange();
+  // both lists, not only the reports: a load still running when the test ends finds no document
+  await $('all').onchange();
   await until(() => rows().length === 2);
   assert.match(row('@other.veil').textContent, /dismissed/);
 });

@@ -53,7 +53,10 @@ export async function createSfuNode({ port = 8800, host = '0.0.0.0', secret, pcC
   };
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {}); // a client resetting a refused upgrade must not crash the node
-    const url = new URL(req.url, 'http://node');
+    // anyone can send any request target: "//" reads as a host and makes new URL() throw, which would end the node
+    let url = null;
+    try { if (!req.url.startsWith('//')) url = new URL(req.url, 'http://node'); } catch { /* refused below */ }
+    if (!url) { socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); return socket.destroy(); }
     const token = url.searchParams.get('token');
     const room = url.searchParams.get('room') || '';
     const ok = url.pathname === '/ctl' ? checkNodeToken(secret, token, 'ctl') && firstUse(token)

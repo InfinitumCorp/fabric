@@ -59,6 +59,7 @@ import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
 import { Buckets } from './limits.js';
 import { readBody, parseJson } from './body.js';
+import { createStatic } from './static.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MAX_ENVELOPE_BYTES = 512 * 1024; // link payloads carry a history snapshot
@@ -476,12 +477,14 @@ export async function createRelay({
   }
 
   async function handleHttp(req, res) {
-    const url = new URL(req.url, 'http://x');
     securityHeaders(res);
     const json = (code, obj, headers = {}) => {
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
       res.end(JSON.stringify(obj));
     };
+    // nothing here starts with "//", and new URL() would read "//name/path" as another host
+    if (req.url.startsWith('//')) return json(404, { error: 'not found' });
+    const url = new URL(req.url, 'http://x');
 
     // another relay process on the same database: deliver, push or close here (server/peers.js)
     if (peerSvc && url.pathname === peerSvc.path) {
@@ -763,15 +766,13 @@ export async function createRelay({
       // the Twilio Voice SDK from node_modules, so pages never load third-party script
       const sdk = path.join(ROOT, 'node_modules', '@twilio', 'voice-sdk', 'dist', 'twilio.min.js');
       if (!phoneSvc || !fs.existsSync(sdk)) { res.writeHead(404); return res.end('not found'); }
-      res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(sdk).on('error', () => res.destroy()).pipe(res);
+      return serveStatic(req, res, sdk, MIME['.js'], { cacheControl: 'max-age=3600' });
     }
     if (url.pathname === '/vendor/jsqr.js') {
       // QR reader for device linking (where the browser has no BarcodeDetector), from node_modules
       const lib = path.join(ROOT, 'node_modules', 'jsqr', 'dist', 'jsQR.js');
       if (!fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
-      res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return fs.createReadStream(lib).on('error', () => res.destroy()).pipe(res);
+      return serveStatic(req, res, lib, MIME['.js'], { cacheControl: 'max-age=3600' });
     }
     const noble = /^\/vendor\/noble\/(post-quantum|hashes|curves)\/((?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.js)$/i.exec(url.pathname);
     if (noble) {
@@ -780,9 +781,8 @@ export async function createRelay({
       // rewritten to these same /vendor/noble/ paths.
       const lib = path.join(ROOT, 'node_modules', '@noble', noble[1], noble[2]);
       if (!lib.startsWith(path.join(ROOT, 'node_modules', '@noble') + path.sep) || !fs.existsSync(lib)) { res.writeHead(404); return res.end('not found'); }
-      const src = fs.readFileSync(lib, 'utf8').replace(/(\bfrom\s*|\bimport\s*\(?\s*)(['"])@noble\/(post-quantum|hashes|curves)\//g, '$1$2/vendor/noble/$3/');
-      res.writeHead(200, { 'content-type': MIME['.js'], 'cache-control': 'max-age=3600' });
-      return res.end(src);
+      const rewrite = (src) => src.replace(/(\bfrom\s*|\bimport\s*\(?\s*)(['"])@noble\/(post-quantum|hashes|curves)\//g, '$1$2/vendor/noble/$3/');
+      return serveStatic(req, res, lib, MIME['.js'], { cacheControl: 'max-age=3600', rewrite });
     }
     let rel = url.pathname === '/' ? '/index.html' : url.pathname;
     let base = path.join(ROOT, 'public');
@@ -791,9 +791,15 @@ export async function createRelay({
     if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('not found');
     }
-    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    const type = MIME[path.extname(file)] || 'application/octet-stream';
+    // the sign-in callback's address carries a one-time code: nothing about it is kept
+    if (file === path.join(ROOT, 'public', 'cid-callback.html')) {
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      return fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    }
+    return serveStatic(req, res, file, type);
   }
+  const serveStatic = createStatic();
 
   const onRequest = (req, res) => {
     handleHttp(req, res).catch((e) => {

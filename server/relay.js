@@ -542,9 +542,14 @@ export async function createRelay({
         if (!isOperator(req)) return json(403, { error: 'operator only' });
         if (req.method === 'POST') {
           const { handle, tier = 'plus', days } = await readJson(req);
-          const d = Number(days);
+          // Number() reads null, "", [] and false as 0, and 0 ends the plan: a blank field must not
+          const d = typeof days === 'number' || (typeof days === 'string' && days.trim()) ? Number(days) : NaN;
           if (!(d >= 0 && d <= 3660)) return json(400, { error: 'days: 0 to 3660 (0 ends the plan)' });
-          if (d === 0) { plus.revoke(handle); return json(200, plus.entitlements(handle)); }
+          if (d === 0) {
+            // a plan left by an account that is gone can still be ended; a mistyped address is an error
+            if (!plus.revoke(handle) && !(isValidHandle(handle) && store.getList(handle))) return json(400, { error: 'unknown handle' });
+            return json(200, plus.entitlements(handle));
+          }
           try { return json(200, plus.grant(handle, tier, clock() + d * 86400_000, { source: 'operator', replace: true })); } catch (e) { return json(e.status || 500, { error: e.message }); }
         }
         return json(200, { subscriptions: plus.list() });

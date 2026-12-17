@@ -276,6 +276,11 @@ CREATE TABLE IF NOT EXISTS plus_sub_ids (sub_id TEXT PRIMARY KEY, handle TEXT NO
   return {
     entitlements, grant, status, checkoutFor, bundleCheckoutFor, bundleOffers, stripeWebhook, stubActivate, setBadge, badges,
     list: (limit = 200) => db.prepare('SELECT handle, tier, source, started_at AS startedAt, expires_at AS expiresAt FROM plus_subs ORDER BY started_at DESC LIMIT ?').all(limit),
-    revoke: (handle) => { db.prepare('DELETE FROM plus_subs WHERE handle = ?').run(String(handle)); onChange(handle); },
+    /** End the plan. False when there was none to end. */
+    revoke: (handle) => {
+      const ended = db.prepare('DELETE FROM plus_subs WHERE handle = ?').run(String(handle)).changes > 0;
+      if (ended) onChange(handle);
+      return ended;
+    },
   };
 }

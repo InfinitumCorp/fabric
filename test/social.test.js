@@ -154,3 +154,15 @@ test('suspensions: timed and indefinite terms, expiry, lift, report link closes 
   assert.deepEqual(social.unsuspend('@spammer.veil'), { handle: '@spammer.veil', lifted: false });
   assert.equal(social.suspension('@spammer.veil'), null);
 });
+
+test('last seen: "online" lasts only while the heartbeat does, so a dropped connection does not stay online', () => {
+  const { store, social, tick } = setup();
+  social.setPresence('@gone_1.veil', { visibility: 'everyone', state: 'online' });
+  tick(2 * 60_000); // a late heartbeat is still within the allowance
+  assert.equal(social.getPresence('@gone_1.veil').state, 'online');
+  tick(60_000); // three minutes of silence: closed, asleep or out of signal
+  assert.deepEqual(social.getPresence('@gone_1.veil'), { handle: '@gone_1.veil', visible: true, at: 1_000, state: 'offline' }, 'last seen is the last heartbeat');
+  social.setPresence('@gone_1.veil', { visibility: 'everyone', state: 'online' });
+  assert.equal(social.getPresence('@gone_1.veil').state, 'online', 'back again');
+  store.close?.();
+});

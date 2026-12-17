@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { openStore } from '../server/store.js';
 import { createSpaces } from '../server/spaces.js';
 import { TIERS } from '../shared/tiers.js';
-import { communityGroups, groupCommunities } from '../public/community-groups.js';
+import { communityGroups, groupCommunities, saveCommunity } from '../public/community-groups.js';
 
 class El {
   constructor(tag, cls = '', text = '') { this.tag = tag; this.cls = cls; this.own = text; this.children = []; this.parent = null; this.disabled = false; }
@@ -95,4 +95,27 @@ test('community groups: a group\'s admin takes it out of a community', async () 
   assert.deepEqual(ops.community_get('@ann.veil', { id: community.id }).community.groups, []);
   assert.deepEqual(ops.get('@ann.veil', { sid: group }).space.communities, []);
   assert.equal(show().textContent, 'Not in a community.');
+});
+
+function fresh() {
+  const got = setup();
+  const sid = got.ops.create('@ann.veil', { kind: 'channel', visibility: 'public', name: 'Extra', handle: '+extra.veil' }).space.id;
+  const channel = () => got.ops.get('@ann.veil', { sid }).space;
+  return { ...got, channel };
+}
+
+test('community save: a group id without a community name is not silently dropped', async () => {
+  const { group, request, channel } = fresh();
+  await assert.rejects(saveCommunity({ space: channel(), name: ' ', sid: group, request }), /Name the community/);
+  assert.equal(channel().community, null);
+  await saveCommunity({ space: channel(), name: '', sid: '', request }); // nothing typed: nothing to do
+  assert.equal(channel().community, null);
+});
+
+test('community save: a mistyped group id can be corrected and saved again', async () => {
+  const { ops, group, request, channel } = fresh();
+  const space = channel(); // the dialog keeps the summary it was opened with
+  await assert.rejects(saveCommunity({ space, name: 'Fans', sid: 'nope', request }));
+  await saveCommunity({ space, name: 'Fans', sid: ` ${group} `, request });
+  assert.deepEqual(ops.community_get('@ann.veil', { id: channel().community }).community.groups, [group]);
 });

@@ -224,8 +224,19 @@ test('plans: limits by tier, stub activation, operator grants, device cap', asyn
   // operator grants (local requests, no token configured)
   const g1 = await (await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: B.handle, days: 30 }) })).json();
   assert.equal(g1.tier, 'plus');
+  const grants = (body) => fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify(body) });
+  // Number() reads all of these as 0, and 0 ends the plan: a blank field must not do that
+  for (const days of [null, '', '  ', false, [], undefined]) {
+    assert.equal((await grants({ handle: B.handle, days })).status, 400, `days: ${JSON.stringify(days)}`);
+  }
+  assert.equal(relay.plus.entitlements(B.handle).tier, 'plus', 'the plan is still there');
+  // a mistyped address is an error, not a report that some plan was ended
+  for (const handle of ['@ghost.veil', 'late', undefined]) {
+    assert.equal((await grants({ handle, days: 0 })).status, 400, `handle: ${handle}`);
+  }
   const g0 = await (await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: B.handle, days: 0 }) })).json();
   assert.equal(g0.tier, 'free');
+  assert.equal((await grants({ handle: B.handle, days: '0' })).status, 200, 'ending an ended plan is fine');
   assert.equal((await fetch(`${relay.url}/api/plus/grants`, { method: 'POST', body: JSON.stringify({ handle: '@ghost.veil', days: 3 }) })).status, 400);
   const plans = await (await fetch(`${relay.url}/api/plans`)).json();
   assert.equal(plans.payments, 'stub');
@@ -430,4 +441,29 @@ test('deleting a space leaves nothing pointing at it', async (t) => {
   await o.ask({ type: 'space_remove_space', sid: ch.id });
   assert.equal(n('SELECT COUNT(*) AS n FROM communities WHERE id = ?', community.id), 0, 'community');
   await assert.rejects(o.ask({ type: 'space_community_get', id: community.id }), /unknown community/);
+});
+
+test('comments: only a channel takes them, and keeping the current group needs no role in it', async (t) => {
+  const relay = await createRelay({ port: 0, dataFile: null, log: () => {} });
+  t.after(() => relay.close());
+  const O = await account('@ownr.veil');
+  const o = await signIn(relay.port, O);
+  const A = await account('@coad.veil');
+  const a = await signIn(relay.port, A);
+  t.after(() => { o.close(); a.close(); });
+
+  const { space: ch } = await o.ask({ type: 'space_create', kind: 'channel', visibility: 'public', name: 'News', handle: '+newscom' });
+  const { space: g } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Talk' });
+  const { space: other } = await o.ask({ type: 'space_create', kind: 'group', visibility: 'private', name: 'Side' });
+  await a.ask({ type: 'space_join', handle: ch.handle });
+  await o.ask({ type: 'space_role', sid: ch.id, handle: A.handle, role: 'admin' });
+  await o.ask({ type: 'space_edit', sid: ch.id, discussion: g.id });
+
+  // the co-admin is not in the group; Save sends the current value back with the other settings
+  const { space: saved } = await a.ask({ type: 'space_edit', sid: ch.id, slow: 30, discussion: g.id });
+  assert.equal(saved.slow, 30);
+  assert.equal(saved.discussion, g.id);
+  await assert.rejects(a.ask({ type: 'space_edit', sid: ch.id, discussion: other.id }), /large group you admin/);
+
+  await assert.rejects(o.ask({ type: 'space_edit', sid: g.id, discussion: other.id }), /channel posts/);
 });

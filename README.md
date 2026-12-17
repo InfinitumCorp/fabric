@@ -564,7 +564,8 @@ Accounts already over the device limit keep their devices; they just can't add m
 - `live` is refused on purpose. Going live (live keys, tax, refunds, receipts, terms) is a decision
   for Infinitum, not a config flag.
 
-Operator: `POST /api/plus/grants {handle, tier, days}` (`days: 0` ends a plan),
+Operator: `POST /api/plus/grants {handle, tier, days}` (`days: 0` ends a plan; a missing or blank
+`days` and an unknown handle are refused),
 `GET /api/plus/grants` lists them. Public: `GET /api/plans`.
 
 ## Sponsored posts (ads)

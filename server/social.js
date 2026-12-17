@@ -13,6 +13,8 @@ const LIST_MAX = 200;
 const HANDLE_MAX = 64;
 const REASON_MAX = 200;
 const SUSPEND_DAYS_MAX = 3650;
+// the app says it is online every minute (background tabs may run late); silence this long means it isn't
+const ONLINE_FOR = 3 * 60_000;
 
 export function createSocial({ store, now = () => Date.now() }) {
   const db = store.db;
@@ -64,7 +66,9 @@ CREATE TABLE IF NOT EXISTS suspensions (handle TEXT PRIMARY KEY, at INTEGER NOT 
   function getPresence(handle) {
     const row = q('SELECT at, state FROM presence WHERE handle = ? AND visibility = ?').get(String(handle), 'everyone');
     if (!row) return { handle, visible: false };
-    return { handle, visible: true, at: row.at, state: row.state };
+    // a closed app or a lost connection sends no "offline": an old "online" is only a last-seen time
+    const state = row.state === 'online' && now() - row.at < ONLINE_FOR ? 'online' : 'offline';
+    return { handle, visible: true, at: row.at, state };
   }
 
   /**

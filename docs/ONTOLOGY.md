@@ -97,6 +97,33 @@ in the same database (`ont_meta`), so reopening a file without passing a registr
 - `replaceRegistry(next)` swaps in a changed schema. It is refused if any stored row would stop validating,
   or if a removed link type still has instances.
 
+## Lineage and provenance (`ontology/lineage.js`)
+`openLineageGraph(file | null)` opens a SQLite lineage graph (it can share the instance store's file).
+Nodes are named `<kind>:<name>`. The kinds are `source`, `column` (`system.table.col`), `transform`,
+`object`, `field` (`ObjectType.property`), `link`, `metric`, `action`, `consumer` and `agent`.
+Edges point downstream, and the graph stays acyclic: an edge that would close a cycle is refused.
+
+- `syncFromRegistry(registry)` derives the registry's lineage: field → object type, object type → link type,
+  and field → metric for each property a metric aggregates or filters on (a metric with neither depends
+  on its object type). Derived nodes and edges are marked `derived`. They cannot be removed by hand, and
+  a re-sync drops the ones the registry no longer implies. It keeps a derived node that hand-recorded
+  edges still use and reports it in `kept`.
+- `addEdge({ from, to, relation, fromNode?, toNode? }, { actor })` records hand provenance (sources, columns,
+  transforms, consumers, agents). An inline `fromNode`/`toNode` is created in the same transaction as
+  the edge, so it is rolled back if the edge is refused.
+- `impact(id, { maxDepth, kinds })` lists everything downstream of a node: depth, relation and one shortest
+  path for each, plus `byKind`. Ask about a `field:` for field-level precision. A `column:` that goes
+  through a transform writing several fields reaches every metric those fields feed.
+- `upstream(id, { maxDepth, kinds })` is the reverse walk (where a metric's data comes from).
+- `events()` is the audit trail: seq, timestamp, actor, op and subject. The table is append-only, and
+  SQLite triggers abort UPDATE and DELETE on it.
+
+`seedFabricLineage(graph, registry)` (in `fabric-domain.js`) records the scheduler DB and node telemetry
+sources → `job-sync`/`node-sync` → ComputeJob/Node fields, and the metrics → `ops-dashboard` and
+`agent:capacity-planner`.
+
 ## Extending
 Add the object type, then its links, then its metrics, in that order (links and metrics refuse unknown types).
 To change a schema, go through `updateObjectType`. Never edit stored JSON by hand.
+After any registry change, run `lineage.syncFromRegistry(registry)`, then record new upstream and
+downstream edges with `addEdge`.

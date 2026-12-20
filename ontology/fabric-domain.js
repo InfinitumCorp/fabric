@@ -157,3 +157,39 @@ export function seedFabricOntology(registry = new OntologyRegistry()) {
   for (const m of METRICS) registry.registerMetric(m);
   return registry;
 }
+
+// Hand-recorded provenance for the fabric domain: where job and node rows come from upstream and
+// who reads the governed metrics downstream. The registry-implied part (fields -> object types,
+// fields -> metrics, object types -> link types) comes from lineage.syncFromRegistry(registry).
+export const LINEAGE = Object.freeze([
+  { from: 'source:scheduler-db', to: 'column:scheduler-db.jobs.state', relation: 'contains' },
+  { from: 'source:scheduler-db', to: 'column:scheduler-db.jobs.gpu_ms', relation: 'contains' },
+  { from: 'source:scheduler-db', to: 'column:scheduler-db.jobs.ended_at', relation: 'contains' },
+  { from: 'source:node-telemetry', to: 'column:node-telemetry.heartbeat.slots_used', relation: 'contains' },
+  { from: 'source:node-telemetry', to: 'column:node-telemetry.heartbeat.slots_total', relation: 'contains' },
+  { from: 'column:scheduler-db.jobs.state', to: 'transform:job-sync', relation: 'feeds' },
+  { from: 'column:scheduler-db.jobs.gpu_ms', to: 'transform:job-sync', relation: 'feeds' },
+  { from: 'column:scheduler-db.jobs.ended_at', to: 'transform:job-sync', relation: 'feeds' },
+  { from: 'transform:job-sync', to: 'field:ComputeJob.status', relation: 'maps' },
+  { from: 'transform:job-sync', to: 'field:ComputeJob.gpuSeconds', relation: 'maps' },
+  { from: 'transform:job-sync', to: 'field:ComputeJob.finishedAt', relation: 'maps' },
+  { from: 'column:node-telemetry.heartbeat.slots_used', to: 'transform:node-sync', relation: 'feeds' },
+  { from: 'column:node-telemetry.heartbeat.slots_total', to: 'transform:node-sync', relation: 'feeds' },
+  { from: 'transform:node-sync', to: 'field:Node.usedSlots', relation: 'maps' },
+  { from: 'transform:node-sync', to: 'field:Node.capacitySlots', relation: 'maps' },
+  { from: 'metric:jobThroughput', to: 'consumer:ops-dashboard', relation: 'readBy' },
+  { from: 'metric:failureRate', to: 'consumer:ops-dashboard', relation: 'readBy' },
+  { from: 'metric:nodeUtilisation', to: 'consumer:ops-dashboard', relation: 'readBy' },
+  { from: 'metric:nodeUtilisation', to: 'agent:capacity-planner', relation: 'readBy' },
+  { from: 'metric:failureRate', to: 'agent:capacity-planner', relation: 'readBy' },
+]);
+
+// Syncs the registry into `graph` and records LINEAGE, declaring any endpoint not yet present.
+export function seedFabricLineage(graph, registry, { actor = 'fabric-seed' } = {}) {
+  graph.syncFromRegistry(registry);
+  for (const e of LINEAGE) {
+    const decl = (id) => (graph.getNode(id) ? undefined : { label: id.slice(id.indexOf(':') + 1) });
+    graph.addEdge({ ...e, fromNode: decl(e.from), toNode: decl(e.to) }, { actor });
+  }
+  return graph;
+}

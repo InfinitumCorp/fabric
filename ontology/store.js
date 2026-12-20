@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { OntologyRegistry, OntologyError } from './registry.js';
 
@@ -18,11 +19,23 @@ CREATE TABLE IF NOT EXISTS ont_links (
   link TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (link, src, dst));
 CREATE INDEX IF NOT EXISTS ont_links_dst ON ont_links (link, dst);
+CREATE TABLE IF NOT EXISTS ont_audit (
+  seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT, body TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS ont_audit_no_update BEFORE UPDATE ON ont_audit
+  BEGIN SELECT RAISE(ABORT, 'ontology audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ont_audit_no_delete BEFORE DELETE ON ont_audit
+  BEGIN SELECT RAISE(ABORT, 'ontology audit log is append-only'); END;
 `;
+
+export const AUDIT_GENESIS = '0'.repeat(64);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 const OPS = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'exists']);
 const SQL_OP = { eq: '=', ne: '!=', gt: '>', gte: '>=', lt: '<', lte: '<=' };
 const MAX_LIMIT = 1000;
+const MAX_DEPTH = 6;
+const MAX_VISIT = 5000;
+const MAX_GROUPS = 1000;
 
 const sqlValue = (v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v);
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -53,11 +66,29 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
     inLinks: db.prepare('SELECT src AS pk, created_at FROM ont_links WHERE link = ? AND dst = ? ORDER BY src'),
     delOut: db.prepare('DELETE FROM ont_links WHERE link = ? AND src = ?'),
     delIn: db.prepare('DELETE FROM ont_links WHERE link = ? AND dst = ?'),
+    auditHead: db.prepare('SELECT seq, hash FROM ont_audit ORDER BY seq DESC LIMIT 1'),
+    auditAdd: db.prepare('INSERT INTO ont_audit (seq, kind, actor, body, hash) VALUES (?, ?, ?, ?, ?)'),
+    auditAll: db.prepare('SELECT seq, body, hash FROM ont_audit ORDER BY seq'),
   };
 
-  const tx = (fn) => {
-    db.exec('BEGIN IMMEDIATE');
-    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  // Transactions nest: the outermost is BEGIN IMMEDIATE, inner ones are savepoints, so an action
+  // can group several store writes (each of which opens its own tx) into one atomic unit.
+  let depth = 0;
+  const tx = (fn, { rollback = false } = {}) => {
+    const sp = `ont_sp_${depth}`;
+    db.exec(depth ? `SAVEPOINT ${sp}` : 'BEGIN IMMEDIATE');
+    depth++;
+    const undo = () => db.exec(depth > 1 ? `ROLLBACK TO ${sp}; RELEASE ${sp}` : 'ROLLBACK');
+    try {
+      const r = fn();
+      if (rollback) undo(); else db.exec(depth > 1 ? `RELEASE ${sp}` : 'COMMIT');
+      return r;
+    } catch (e) {
+      undo();
+      throw e;
+    } finally {
+      depth--;
+    }
   };
 
   const typeOf = (apiName) => {
@@ -74,6 +105,35 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
   };
   const row = (r) => (r ? { ...JSON.parse(r.body), _rev: r.rev, _createdAt: r.created_at, _updatedAt: r.updated_at } : null);
   const strip = (o) => { const out = {}; for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null) out[k] = v; return out; };
+
+  const boundDepth = (d) => {
+    const n = Math.trunc(Number(d));
+    if (!Number.isFinite(n) || n < 1) throw new OntologyError('maxDepth must be at least 1');
+    return Math.min(n, MAX_DEPTH);
+  };
+  const linkFilter = (names) => {
+    if (names === undefined || names === null) return null;
+    const list = Array.isArray(names) ? names : [names];
+    for (const n of list) if (!reg.linkTypes.has(n)) throw new OntologyError(`unknown link type ${n}`);
+    return new Set(list);
+  };
+  const typeFilter = (names) => {
+    if (names === undefined || names === null) return null;
+    const list = Array.isArray(names) ? names : [names];
+    for (const n of list) typeOf(n);
+    return new Set(list);
+  };
+  // One-hop neighbours as bare keys (no body load), in a stable order.
+  function hops(type, key, direction, follow) {
+    if (!['out', 'in', 'both'].includes(direction)) throw new OntologyError('direction must be out, in or both');
+    const out = [];
+    for (const l of reg.linkTypes.values()) {
+      if (follow && !follow.has(l.apiName)) continue;
+      if (direction !== 'in' && l.source === type) for (const r of q.outLinks.all(l.apiName, key)) out.push({ linkType: l.apiName, direction: 'out', type: l.target, pk: r.pk });
+      if (direction !== 'out' && l.target === type) for (const r of q.inLinks.all(l.apiName, key)) out.push({ linkType: l.apiName, direction: 'in', type: l.source, pk: r.pk });
+    }
+    return out;
+  }
 
   // Turns { prop: value | [values] | { op: value } } into SQL over json_extract, every value bound.
   function whereSql(t, where) {
@@ -254,6 +314,129 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
       return out;
     },
 
+    // Depth-limited breadth-first walk from one object. Each reached object appears once, at its
+    // shallowest depth, with the hop path that reached it. linkTypes narrows which links are
+    // followed, types narrows which reached objects are returned (others are still walked through).
+    traverse(type, pk, { maxDepth = 2, direction = 'both', linkTypes, types, limit = 500 } = {}) {
+      const start = { type, pk: keyOf(typeOf(type), pk) };
+      if (!q.getObj.get(start.type, start.pk)) throw new OntologyError(`${type} ${start.pk} not found`);
+      const depthCap = boundDepth(maxDepth);
+      const follow = linkFilter(linkTypes);
+      const want = typeFilter(types);
+      const lim = Math.min(Math.max(1, Math.trunc(Number(limit)) || 500), MAX_LIMIT);
+      const seen = new Set([`${start.type}\u0000${start.pk}`]);
+      const out = [];
+      let frontier = [{ ...start, path: [] }];
+      let visited = 0;
+      let truncated = false;
+      for (let depth = 1; depth <= depthCap && frontier.length && !truncated; depth++) {
+        const next = [];
+        for (const node of frontier) {
+          for (const hop of hops(node.type, node.pk, direction, follow)) {
+            const id = `${hop.type}\u0000${hop.pk}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            if (++visited > MAX_VISIT) { truncated = true; break; }
+            const path = [...node.path, { linkType: hop.linkType, direction: hop.direction, type: hop.type, pk: hop.pk }];
+            next.push({ type: hop.type, pk: hop.pk, path });
+            if (want && !want.has(hop.type)) continue;
+            if (out.length >= lim) { truncated = true; break; }
+            out.push({ depth, type: hop.type, pk: hop.pk, object: row(q.getObj.get(hop.type, hop.pk)), path });
+          }
+          if (truncated) break;
+        }
+        frontier = next;
+      }
+      return { start, maxDepth: depthCap, results: out, truncated };
+    },
+
+    // Every simple path (no object visited twice) between two objects, up to maxDepth hops,
+    // shortest first. Bounded by maxPaths and an overall visit budget.
+    paths(fromType, fromPk, toType, toPk, { maxDepth = 3, direction = 'both', linkTypes, maxPaths = 20 } = {}) {
+      const a = { type: fromType, pk: keyOf(typeOf(fromType), fromPk) };
+      const b = { type: toType, pk: keyOf(typeOf(toType), toPk) };
+      for (const o of [a, b]) if (!q.getObj.get(o.type, o.pk)) throw new OntologyError(`${o.type} ${o.pk} not found`);
+      const depthCap = boundDepth(maxDepth);
+      const follow = linkFilter(linkTypes);
+      const cap = Math.min(Math.max(1, Math.trunc(Number(maxPaths)) || 20), 200);
+      const found = [];
+      let budget = MAX_VISIT;
+      let truncated = false;
+      const onPath = new Set([`${a.type}\u0000${a.pk}`]);
+      const walk = (node, path) => {
+        if (path.length >= depthCap || truncated) return;
+        for (const hop of hops(node.type, node.pk, direction, follow)) {
+          if (--budget < 0) { truncated = true; return; }
+          const id = `${hop.type}\u0000${hop.pk}`;
+          if (onPath.has(id)) continue;
+          const step = [...path, { linkType: hop.linkType, direction: hop.direction, type: hop.type, pk: hop.pk }];
+          if (hop.type === b.type && hop.pk === b.pk) { found.push(step); continue; }
+          onPath.add(id);
+          walk(hop, step);
+          onPath.delete(id);
+        }
+      };
+      if (a.type === b.type && a.pk === b.pk) found.push([]);
+      else walk(a, []);
+      found.sort((x, y) => x.length - y.length);
+      if (found.length > cap) truncated = true;
+      return { from: a, to: b, maxDepth: depthCap, paths: found.slice(0, cap).map((hopsList) => ({ length: hopsList.length, hops: hopsList })), truncated };
+    },
+
+    // A governed metric split by one or more properties of its object type (SQL-style GROUP BY).
+    // Each group runs the metric's one canonical computation over its own rows. bucketMs floors
+    // timestamp/number group keys into fixed-width buckets (e.g. 3_600_000 for hourly throughput).
+    metricGroupBy(apiName, { groupBy, where, bucketMs } = {}) {
+      const m = reg.metrics.get(apiName);
+      if (!m) throw new OntologyError(`unknown metric ${apiName}`);
+      const t = typeOf(m.objectType);
+      const keys = Array.isArray(groupBy) ? groupBy : [groupBy];
+      if (!keys.length || keys.length > 4) throw new OntologyError('groupBy needs 1 to 4 properties');
+      for (const k of keys) {
+        const spec = typeof k === 'string' ? t.properties[k] : null;
+        if (!spec) throw new OntologyError(`${t.apiName} has no property ${k}`);
+        if (spec.type === 'json') throw new OntologyError(`cannot group by json property ${k}`);
+      }
+      if (new Set(keys).size !== keys.length) throw new OntologyError('groupBy properties must be distinct');
+      let bucket = null;
+      if (bucketMs !== undefined) {
+        bucket = Number(bucketMs);
+        if (!Number.isSafeInteger(bucket) || bucket <= 0) throw new OntologyError('bucketMs must be a positive integer');
+        if (!keys.some((k) => ['timestamp', 'integer', 'number'].includes(t.properties[k].type))) throw new OntologyError('bucketMs needs a numeric or timestamp groupBy property');
+      }
+      const w = whereSql(t, where);
+      const rows = db.prepare(`SELECT body FROM ont_objects WHERE type = ?${w.sql}`).all(m.objectType, ...w.args).map((r) => JSON.parse(r.body));
+      const groups = new Map();
+      for (const r of rows) {
+        const key = {};
+        for (const k of keys) {
+          let v = r[k] === undefined ? null : r[k];
+          if (bucket && v !== null && ['timestamp', 'integer', 'number'].includes(t.properties[k].type)) v = Math.floor(v / bucket) * bucket;
+          key[k] = v;
+        }
+        const id = JSON.stringify(keys.map((k) => key[k]));
+        let g = groups.get(id);
+        if (!g) {
+          if (groups.size >= MAX_GROUPS) throw new OntologyError(`more than ${MAX_GROUPS} groups; narrow with where or a wider bucketMs`);
+          g = { key, rows: [] };
+          groups.set(id, g);
+        }
+        g.rows.push(r);
+      }
+      const cmp = (x, y) => {
+        for (const k of keys) {
+          const a = x.key[k]; const b = y.key[k];
+          if (a === b) continue;
+          if (a === null) return 1;
+          if (b === null) return -1;
+          return a < b ? -1 : 1;
+        }
+        return 0;
+      };
+      const out = [...groups.values()].sort(cmp).map((g) => ({ key: g.key, value: reg.evaluateMetric(apiName, g.rows), rows: g.rows.length }));
+      return { metric: apiName, unit: m.unit, groupBy: keys, bucketMs: bucket, total: reg.evaluateMetric(apiName, rows), rows: rows.length, groups: out };
+    },
+
     // Evaluates a governed metric over the stored instances, optionally narrowed by `where`.
     metric(apiName, { where } = {}) {
       const m = reg.metrics.get(apiName);
@@ -262,6 +445,53 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
       const w = whereSql(t, where);
       const rows = db.prepare(`SELECT body FROM ont_objects WHERE type = ?${w.sql}`).all(m.objectType, ...w.args).map((r) => JSON.parse(r.body));
       return { metric: apiName, unit: m.unit, value: reg.evaluateMetric(apiName, rows), rows: rows.length };
+    },
+
+    // Runs fn atomically: every store write inside commits together or not at all.
+    transaction(fn) { return tx(fn); },
+    // Runs fn against the live data and always rolls back. Used for action dry-runs, so a
+    // simulation hits the same validation, cardinality and constraint checks as a real commit.
+    simulate(fn) { return tx(fn, { rollback: true }); },
+
+    // Hash-chained, append-only audit log (same scheme as the server ledger: each body carries
+    // the previous hash; SQLite triggers refuse UPDATE and DELETE).
+    appendAudit(entry) {
+      if (!isPlain(entry) || typeof entry.kind !== 'string' || !entry.kind) throw new OntologyError('audit entry needs a kind');
+      return tx(() => {
+        const head = q.auditHead.get();
+        const seq = head ? head.seq + 1 : 0;
+        const { seq: _s, at: _a, prev: _p, hash: _h, ...rest } = entry; // chain fields are not caller-settable
+        const body = { seq, at: now(), prev: head?.hash || AUDIT_GENESIS, ...rest };
+        const text = JSON.stringify(body);
+        const hash = sha256(text);
+        q.auditAdd.run(seq, entry.kind, typeof entry.actor?.id === 'string' ? entry.actor.id : null, text, hash);
+        return { ...body, hash };
+      });
+    },
+    auditLog({ kind, actor, sinceSeq = -1, limit = 100 } = {}) {
+      const lim = Math.min(Math.max(1, Math.trunc(Number(limit)) || 100), MAX_LIMIT);
+      const parts = ['seq > ?'];
+      const args = [Math.trunc(Number(sinceSeq)) || -1];
+      if (kind !== undefined) { parts.push('kind = ?'); args.push(String(kind)); }
+      if (actor !== undefined) { parts.push('actor = ?'); args.push(String(actor)); }
+      return db.prepare(`SELECT body, hash FROM ont_audit WHERE ${parts.join(' AND ')} ORDER BY seq LIMIT ?`).all(...args, lim)
+        .map((r) => ({ ...JSON.parse(r.body), hash: r.hash }));
+    },
+    auditHead() { return q.auditHead.get() || { seq: -1, hash: AUDIT_GENESIS }; },
+    // Re-walks the chain. Returns { ok, length } or { ok: false, brokenAt, reason }.
+    verifyAudit() {
+      let prev = AUDIT_GENESIS;
+      let seq = 0;
+      for (const r of q.auditAll.all()) {
+        let body;
+        try { body = JSON.parse(r.body); } catch { return { ok: false, brokenAt: r.seq, reason: 'unparseable body' }; }
+        if (r.seq !== seq || body.seq !== r.seq) return { ok: false, brokenAt: r.seq, reason: 'sequence gap' };
+        if (body.prev !== prev) return { ok: false, brokenAt: r.seq, reason: 'prev hash mismatch' };
+        if (sha256(r.body) !== r.hash) return { ok: false, brokenAt: r.seq, reason: 'hash mismatch' };
+        prev = r.hash;
+        seq++;
+      }
+      return { ok: true, length: seq };
     },
 
     stats() {

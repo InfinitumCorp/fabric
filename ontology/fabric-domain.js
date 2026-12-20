@@ -6,6 +6,8 @@
 // These are the one canonical definitions; agents and APIs read them instead of re-deriving.
 
 import { OntologyRegistry } from './registry.js';
+import { OntologyPolicy } from './policy.js';
+import { ActionEngine } from './actions.js';
 
 export const JOB_STATUSES = Object.freeze(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 export const NODE_STATUSES = Object.freeze(['online', 'draining', 'offline']);
@@ -192,4 +194,131 @@ export function seedFabricLineage(graph, registry, { actor = 'fabric-seed' } = {
     graph.addEdge({ ...e, fromNode: decl(e.from), toNode: decl(e.to) }, { actor });
   }
   return graph;
+}
+
+// ----- governance: roles, row/column policy and the three fabric actions -----
+// Roles: tenant-user (scoped to attributes.tenantId), agent (an AI agent acting for a tenant,
+// same scope), operator (fleet-wide, no sensitive columns), admin (everything).
+const ALL = ['tenant-user', 'agent', 'operator', 'admin'];
+const TENANT_SCOPE = { property: 'tenantId', attribute: 'tenantId', bypassRoles: ['operator', 'admin'] };
+
+export const POLICY = Object.freeze({
+  sensitiveRoles: ['admin'],
+  objects: {
+    Tenant: { read: ALL, write: ['admin'], rowScope: TENANT_SCOPE },
+    ComputeJob: { read: ALL, write: ALL, rowScope: TENANT_SCOPE, columns: { gpuSeconds: { write: ['operator', 'admin'] } } },
+    Node: { read: ALL, write: ['operator', 'admin'] },
+    Dataset: { read: ALL, write: ['tenant-user', 'admin'], rowScope: TENANT_SCOPE },
+    Model: { read: ALL, write: ['operator', 'admin'] },
+    Artifact: { read: ALL, write: ['operator', 'admin'] },
+  },
+});
+
+const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const ACTIVE = ['queued', 'running'];
+const freeSlots = (n) => (n.capacitySlots || 0) - (n.usedSlots || 0);
+const slotsOf = (job) => job.slots || 1;
+
+export const ACTIONS = Object.freeze([
+  {
+    apiName: 'submit_job',
+    displayName: 'Submit job',
+    description: 'Create a compute job for a tenant. With a node it is placed immediately (running) and the node\'s used slots go up; without one it is queued.',
+    objectType: 'ComputeJob',
+    roles: ALL,
+    writes: ['Node'],
+    parameters: {
+      tenant: { type: 'object', objectType: 'Tenant', required: true },
+      jobId: { type: 'string', required: true, pattern: JOB_ID, maxLength: 64 },
+      slots: { type: 'integer', required: true, min: 1, max: 64 },
+      priority: { type: 'integer', min: 0, max: 9 },
+      datasets: { type: 'list', items: { type: 'object', objectType: 'Dataset' }, maxItems: 16 },
+      model: { type: 'object', objectType: 'Model' },
+      node: { type: 'object', objectType: 'Node' },
+    },
+    preconditions: [
+      { name: 'jobIdFree', message: 'a job with this id already exists', check: (c) => !c.get('ComputeJob', c.params.jobId) },
+      { name: 'datasetsOwnedByTenant', message: 'every dataset must belong to the tenant', check: (c) => (c.params.datasets || []).every((d) => d.tenantId === c.params.tenant.tenantId) },
+      { name: 'nodeOnline', message: 'the node is not online', check: (c) => !c.params.node || c.params.node.status === 'online' },
+      { name: 'nodeHasCapacity', message: 'the node does not have enough free slots', check: (c) => !c.params.node || freeSlots(c.params.node) >= c.params.slots },
+    ],
+    apply(c) {
+      const { tenant, jobId, slots, priority, datasets = [], model, node } = c.params;
+      const job = { jobId, tenantId: tenant.tenantId, status: node ? 'running' : 'queued', slots, submittedAt: c.now };
+      if (priority !== undefined) job.priority = priority;
+      if (node) job.startedAt = c.now;
+      const edits = [{ op: 'create', type: 'ComputeJob', object: job }, { op: 'link', linkType: 'owns', source: tenant.tenantId, target: jobId }];
+      for (const d of datasets) edits.push({ op: 'link', linkType: 'reads', source: jobId, target: d.datasetId });
+      if (model) edits.push({ op: 'link', linkType: 'usesModel', source: jobId, target: model.modelId });
+      if (node) {
+        edits.push({ op: 'link', linkType: 'runsOn', source: jobId, target: node.nodeId });
+        edits.push({ op: 'update', type: 'Node', pk: node.nodeId, patch: { usedSlots: (node.usedSlots || 0) + slots }, expectedRev: node._rev });
+      }
+      return edits;
+    },
+  },
+  {
+    apiName: 'cancel_job',
+    displayName: 'Cancel job',
+    description: 'Cancel a queued or running job and release its node slots.',
+    objectType: 'ComputeJob',
+    roles: ALL,
+    writes: ['Node'],
+    parameters: {
+      job: { type: 'object', objectType: 'ComputeJob', required: true },
+      reason: { type: 'string', maxLength: 500 },
+    },
+    preconditions: [
+      { name: 'jobActive', message: 'only queued or running jobs can be cancelled', check: (c) => ACTIVE.includes(c.params.job.status) },
+    ],
+    apply(c) {
+      const { job, reason } = c.params;
+      const patch = { status: 'cancelled', finishedAt: c.now };
+      if (reason) patch.error = `cancelled: ${reason}`;
+      const edits = [{ op: 'update', type: 'ComputeJob', pk: job.jobId, patch, expectedRev: job._rev }];
+      for (const n of c.linked('ComputeJob', job.jobId, 'runsOn')) {
+        edits.push({ op: 'unlink', linkType: 'runsOn', source: job.jobId, target: n.nodeId });
+        edits.push({ op: 'update', type: 'Node', pk: n.nodeId, patch: { usedSlots: Math.max(0, (n.usedSlots || 0) - slotsOf(job)) }, expectedRev: n._rev });
+      }
+      return edits;
+    },
+  },
+  {
+    apiName: 'reassign_node',
+    displayName: 'Reassign node',
+    description: 'Move a queued or running job to another online node, moving its slots with it. Operators and admins only.',
+    objectType: 'ComputeJob',
+    roles: ['operator', 'admin'],
+    writes: ['Node'],
+    parameters: {
+      job: { type: 'object', objectType: 'ComputeJob', required: true },
+      node: { type: 'object', objectType: 'Node', required: true },
+    },
+    preconditions: [
+      { name: 'jobActive', message: 'only queued or running jobs can be reassigned', check: (c) => ACTIVE.includes(c.params.job.status) },
+      { name: 'nodeOnline', message: 'the target node is not online', check: (c) => c.params.node.status === 'online' },
+      { name: 'differentNode', message: 'the job is already on that node', check: (c) => !c.linked('ComputeJob', c.params.job.jobId, 'runsOn').some((n) => n.nodeId === c.params.node.nodeId) },
+      { name: 'nodeHasCapacity', message: 'the target node does not have enough free slots', check: (c) => freeSlots(c.params.node) >= slotsOf(c.params.job) },
+    ],
+    apply(c) {
+      const { job, node } = c.params;
+      const edits = [];
+      for (const n of c.linked('ComputeJob', job.jobId, 'runsOn')) {
+        edits.push({ op: 'unlink', linkType: 'runsOn', source: job.jobId, target: n.nodeId });
+        edits.push({ op: 'update', type: 'Node', pk: n.nodeId, patch: { usedSlots: Math.max(0, (n.usedSlots || 0) - slotsOf(job)) }, expectedRev: n._rev });
+      }
+      edits.push({ op: 'link', linkType: 'runsOn', source: job.jobId, target: node.nodeId });
+      edits.push({ op: 'update', type: 'Node', pk: node.nodeId, patch: { usedSlots: (node.usedSlots || 0) + slotsOf(job) }, expectedRev: node._rev });
+      if (job.status === 'queued') edits.push({ op: 'update', type: 'ComputeJob', pk: job.jobId, patch: { status: 'running', startedAt: c.now }, expectedRev: job._rev });
+      return edits;
+    },
+  },
+]);
+
+// Builds the fabric policy and an action engine with submit_job, cancel_job and reassign_node.
+export function openFabricActions(store, { now } = {}) {
+  const policy = new OntologyPolicy(store.registry, POLICY);
+  const engine = new ActionEngine({ store, policy, now });
+  for (const a of ACTIONS) engine.register(a);
+  return { policy, engine };
 }

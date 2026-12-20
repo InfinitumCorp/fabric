@@ -302,11 +302,17 @@ export async function createScalvs({ stateFile = null, ai = null, log = console.
         registered = true;
         deliveryKey = m.deliveryKey;
         log(`[scalvs] online as +${me.handle.slice(1)}`);
-        for (const w of readyWaiters.splice(0)) w();
+        // Not ready yet: the relay has not stored this device's signed prekey until the
+        // prekey_count exchange below finishes, and callers fetching a bundle would get 'no prekeys'.
         return;
       case 'prekey_count': {
         const up = await sm.maintainPreKeys(m.hasSpk ? m.count : 0, { forceSpk: !m.hasSpk });
         if (up) wsSend({ type: 'upload_prekeys', ...up });
+        // The relay answers an upload with prekey_count again; once it reports the signed prekey,
+        // bundles for this device work, so start() may resolve.
+        if (registered && m.hasSpk && !(up && up.spk)) {
+          for (const w of readyWaiters.splice(0)) w();
+        }
         return;
       }
       case 'delivery_key':

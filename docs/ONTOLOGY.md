@@ -3,8 +3,8 @@
 A Databricks Unity Ontology-style layer: one governed place that says what the business objects
 are, how they connect, and how each KPI is calculated, so agents and APIs stop guessing.
 
-Status: the registry is built and tested. Seed domain, instance store, lineage, actions/policies,
-query engine and the HTTP/agent surface are still to come (see the build log).
+Status: registry, seed domain, instance store, query engine, lineage, and actions with policies and
+an audit log are built and tested. The HTTP/agent surface is still to come.
 
 ## Registry (`ontology/registry.js`)
 
@@ -130,8 +130,69 @@ Edges point downstream, and the graph stays acyclic: an edge that would close a 
 sources → `job-sync`/`node-sync` → ComputeJob/Node fields, and the metrics → `ops-dashboard` and
 `agent:capacity-planner`.
 
+## Actions, policies and audit (`ontology/actions.js`, `ontology/policy.js`)
+Writes from agents and APIs go through **Action Types**. An Action Type is bound to one object
+type and declares:
+- typed `parameters`: string (with `maxLength` and `pattern`), integer/number/timestamp (with `min`/`max`),
+  boolean, enum, `object` references (`{ type: 'object', objectType }`) and `list`s of these;
+- the `roles` allowed to run it (RBAC);
+- `writes`: the object types its edits may touch, which are the bound type plus any declared side effects;
+- named `preconditions` over the resolved inputs and the live data;
+- `apply(ctx)`, which returns a plan of plain edits: `create`, `update`, `delete`, `link` or `unlink`.
+
+`engine.run(name, params, { actor, dryRun })` takes these steps:
+1. Checks the actor's role, then validates the parameters. Unknown or mistyped parameters give `invalid`.
+2. Resolves each object reference. A reference that does not exist gives `invalid`; one outside
+   the actor's row scope gives `denied`.
+3. Runs the preconditions. Any failure gives `rejected`, with the names of the failed checks.
+4. Plans the edits and checks them against the policy. For the bound type, the actor needs the
+   type's write role, the row has to be in scope both before and after the edit, and every
+   written column has to pass the column rules. Edits to undeclared types give `failed`.
+5. Applies the edits in one transaction. The store's transactions nest (savepoints), so a refusal on
+   any edit rolls back every earlier edit of that action.
+
+With `dryRun: true`, the same edits run inside `store.simulate()`, which always rolls back. The
+result is the planned edits plus their before/after states (`simulated`). Because the dry-run uses
+the real schema, cardinality and revision checks, a dry-run that passes means a commit would pass
+against the same data.
+
+Every attempt gets one entry in the store's **audit log**, including denials, invalid calls and
+dry-runs. The log is hash-chained: each body carries `prev`, the previous entry's sha256, the same
+scheme as the server ledger. SQLite triggers refuse UPDATE and DELETE. `verifyAudit()` re-walks the
+chain and reports where it breaks if someone rewrites history with raw file access. A committed
+action and its audit entry share one transaction. Callers cannot set the chain fields
+(`seq`, `prev`, `hash`).
+
+**Policy** (`OntologyPolicy`) denies by default; a type without a rule cannot be read or written.
+Each rule can set:
+- `read` and `write` roles;
+- `rowScope: { property, attribute, bypassRoles }` (ABAC): a row is in scope when
+  `row[property] === actor.attributes[attribute]`;
+- `columns` overrides.
+
+Properties the registry marks `sensitive` are readable and writable only by `sensitiveRoles`.
+`redact(actor, type, row)` removes the columns the actor may not read and lists them in
+`_redacted`. `rowFilter(actor, type)` returns a `where` fragment that limits a search to the actor's rows.
+
+The fabric roles are `tenant-user` and `agent`, both scoped to `attributes.tenantId`; `operator`,
+fleet-wide; and `admin`, which also sees sensitive columns such as `Dataset.uri` and `Artifact.uri`.
+Actions (`openFabricActions(store)`):
+
+| Action | Roles | Effect |
+| --- | --- | --- |
+| `submit_job` | all | Creates the job and links `owns`, `reads` and `usesModel`. With `node`, it also links `runsOn`, adds the job's slots to the node's `usedSlots` and sets the job `running`; without one it stays `queued`. Preconditions: job id free, datasets owned by the tenant, node online, enough free slots. |
+| `cancel_job` | all | Sets a queued or running job `cancelled` and records the reason. It also unlinks the node and gives back the slots. |
+| `reassign_node` | operator, admin | Moves a queued or running job to another online node that has capacity, moving its slots. A queued job becomes `running`. |
+
+`engine.describe({ actor })` returns MCP-style tool descriptors (`ontology.<action>`) with a JSON
+input schema. Object parameters are tagged `x-ontology-object`, every descriptor carries
+`supportsDryRun`, and the list is filtered to the actions the actor's roles can run.
+
 ## Extending
 Add the object type, then its links, then its metrics, in that order (links and metrics refuse unknown types).
 To change a schema, go through `updateObjectType`. Never edit stored JSON by hand.
 After any registry change, run `lineage.syncFromRegistry(registry)`, then record new upstream and
 downstream edges with `addEdge`.
+To add an action, give it a definition with `apiName`, `objectType`, `roles`, `writes`, `parameters`,
+`preconditions` and `apply`, and register it with `engine.register(def)`. Plan edits with `expectedRev`
+from the rows you read so concurrent writers are caught. Do not write to the store directly from agent code.

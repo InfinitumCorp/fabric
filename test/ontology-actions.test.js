@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { OntologyRegistry } from '../ontology/registry.js';
+import { seedFabricOntology, openFabricActions } from '../ontology/fabric-domain.js';
+import { openOntologyStore } from '../ontology/store.js';
+import { OntologyPolicy } from '../ontology/policy.js';
+
+const clock = () => { let t = 1_000; return () => (t += 10); };
+const alice = { id: 'user:alice', roles: ['tenant-user'], attributes: { tenantId: 't1' } };
+const bob = { id: 'user:bob', roles: ['tenant-user'], attributes: { tenantId: 't2' } };
+const ops = { id: 'user:ops', roles: ['operator'] };
+const root = { id: 'user:root', roles: ['admin'] };
+const planner = { id: 'agent:capacity-planner', roles: ['agent'], attributes: { tenantId: 't1' } };
+
+function setup(file = null) {
+  const store = openOntologyStore(file, { registry: seedFabricOntology(new OntologyRegistry({ now: clock() })), now: clock() });
+  const { engine, policy } = openFabricActions(store, { now: () => 50_000 });
+  return { store, engine, policy };
+}
+function fill(store) {
+  store.createObject('Tenant', { tenantId: 't1', name: 'Acme', plan: 'plus' });
+  store.createObject('Tenant', { tenantId: 't2', name: 'Beta', plan: 'free' });
+  store.createObject('Node', { nodeId: 'n1', region: 'eu', status: 'online', capacitySlots: 8, usedSlots: 6 });
+  store.createObject('Node', { nodeId: 'n2', region: 'eu', status: 'online', capacitySlots: 8, usedSlots: 0 });
+  store.createObject('Node', { nodeId: 'n3', region: 'us', status: 'offline', capacitySlots: 16, usedSlots: 0 });
+  store.createObject('Dataset', { datasetId: 'd1', tenantId: 't1', name: 'clicks', classification: 'internal', uri: 's3://acme/clicks' });
+  store.createObject('Dataset', { datasetId: 'd2', tenantId: 't2', name: 'logs', classification: 'restricted' });
+}
+
+test('submit_job: places the job, links owner/datasets/node, bumps node slots, all in one audited commit', () => {
+  const { store, engine } = setup(); fill(store);
+  const r = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, datasets: ['d1'], node: 'n1' }, { actor: alice });
+  assert.equal(r.outcome, 'applied', r.errors.join());
+  assert.equal(r.ok, true);
+  const job = store.getObject('ComputeJob', 'j1');
+  assert.equal(job.status, 'running');
+  assert.equal(job.startedAt, 50_000);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+  assert.deepEqual(store.neighbours('ComputeJob', 'j1', { direction: 'out' }).map((n) => `${n.linkType}:${n.object[Object.keys(n.object)[0]]}`).sort(), ['reads:d1', 'runsOn:n1']);
+  assert.equal(store.neighbours('ComputeJob', 'j1', { linkType: 'owns', direction: 'in' })[0].object.tenantId, 't1');
+  const [entry] = store.auditLog({ kind: 'action' });
+  assert.equal(entry.outcome, 'applied');
+  assert.equal(entry.actor.id, 'user:alice');
+  assert.equal(entry.seq, r.audit.seq);
+  assert.equal(entry.edits.length, r.edits.length);
+
+  // queued path: no node, no slot change
+  const q = engine.run('submit_job', { tenant: 't1', jobId: 'j2', slots: 1 }, { actor: planner });
+  assert.equal(q.outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'j2').status, 'queued');
+});
+
+test('dry-run returns the planned change and after-states but commits nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n2' }, { actor: alice, dryRun: true });
+  assert.equal(r.outcome, 'simulated');
+  assert.equal(r.dryRun, true);
+  assert.deepEqual(r.edits.map((e) => e.op), ['create', 'link', 'link', 'update']);
+  assert.equal(r.results.find((x) => x.op === 'update').after.usedSlots, 2);
+  assert.equal(store.getObject('ComputeJob', 'j1'), null);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.auditLog()[0].mode, 'dry-run');
+
+  // repeatable: the first simulation left nothing behind (no job, so jobIdFree still holds)
+  const bad = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n2' }, { actor: alice, dryRun: true });
+  assert.equal(bad.outcome, 'simulated');
+});
+
+test('RBAC and ABAC: wrong role, wrong tenant and foreign datasets are denied and audited', () => {
+  const { store, engine } = setup(); fill(store);
+  const crossTenant = engine.run('submit_job', { tenant: 't2', jobId: 'jx', slots: 1 }, { actor: alice });
+  assert.equal(crossTenant.outcome, 'denied');
+  assert.match(crossTenant.errors[0], /may not act on Tenant t2/);
+  const foreignDataset = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, datasets: ['d2'] }, { actor: alice });
+  assert.equal(foreignDataset.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+
+  engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1, node: 'n2' }, { actor: alice });
+  const reassignByTenant = engine.run('reassign_node', { job: 'j1', node: 'n1' }, { actor: alice });
+  assert.equal(reassignByTenant.outcome, 'denied');
+  assert.match(reassignByTenant.errors[0], /lacks a role/);
+  const cancelOther = engine.run('cancel_job', { job: 'j1' }, { actor: bob });
+  assert.equal(cancelOther.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'j1').status, 'running');
+  const noActor = engine.run('cancel_job', { job: 'j1' }, {});
+  assert.equal(noActor.outcome, 'denied');
+
+  const outcomes = store.auditLog({ limit: 50 }).map((e) => e.outcome);
+  assert.deepEqual(outcomes, ['denied', 'denied', 'applied', 'denied', 'denied', 'denied']);
+  assert.equal(store.auditLog({ actor: 'user:bob' }).length, 1);
+});
+
+test('typed parameter validation and preconditions', () => {
+  const { store, engine } = setup(); fill(store);
+  const bad = engine.run('submit_job', { tenant: 't1', jobId: 'bad id!', slots: 0, priority: 2.5, extra: 1 }, { actor: alice });
+  assert.equal(bad.outcome, 'invalid');
+  assert.deepEqual(bad.errors, ['unknown parameter extra', 'jobId has an invalid format', 'slots must be at least 1', 'priority must be an integer']);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'j1' }, { actor: alice }).errors[0], 'slots is required');
+  assert.equal(engine.run('submit_job', { tenant: 'nope', jobId: 'j1', slots: 1 }, { actor: ops }).outcome, 'invalid');
+  assert.equal(engine.run('nope', {}, { actor: root }).outcome, 'invalid');
+
+  const full = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 4, node: 'n1' }, { actor: alice });
+  assert.equal(full.outcome, 'rejected');
+  assert.match(full.errors[0], /^nodeHasCapacity/);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1, node: 'n3' }, { actor: alice }).errors[0].split(':')[0], 'nodeOnline');
+
+  engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1 }, { actor: alice });
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1 }, { actor: alice }).errors[0].split(':')[0], 'jobIdFree');
+  assert.equal(engine.run('cancel_job', { job: 'j1', reason: 'not needed' }, { actor: alice }).outcome, 'applied');
+  const again = engine.run('cancel_job', { job: 'j1' }, { actor: alice });
+  assert.equal(again.outcome, 'rejected');
+  assert.equal(store.getObject('ComputeJob', 'j1').error, 'cancelled: not needed');
+});
+
+test('cancel_job and reassign_node move slots; operators bypass tenant scope', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't2', jobId: 'j1', slots: 2, node: 'n1' }, { actor: bob });
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+  const moved = engine.run('reassign_node', { job: 'j1', node: 'n2' }, { actor: ops });
+  assert.equal(moved.outcome, 'applied', moved.errors.join());
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 2);
+  assert.equal(engine.run('reassign_node', { job: 'j1', node: 'n2' }, { actor: ops }).errors[0].split(':')[0], 'differentNode');
+  assert.equal(engine.run('reassign_node', { job: 'j1', node: 'n3' }, { actor: root }).errors[0].split(':')[0], 'nodeOnline');
+
+  // queued job reassigned -> running on the target
+  engine.run('submit_job', { tenant: 't1', jobId: 'j2', slots: 1 }, { actor: alice });
+  engine.run('reassign_node', { job: 'j2', node: 'n2' }, { actor: ops });
+  assert.equal(store.getObject('ComputeJob', 'j2').status, 'running');
+
+  assert.equal(engine.run('cancel_job', { job: 'j1' }, { actor: ops }).outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.neighbours('ComputeJob', 'j1', { linkType: 'runsOn' }).length, 0);
+});
+
+test('column policy and atomicity: a refused edit rolls back every earlier edit of the action', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1, node: 'n2' }, { actor: alice });
+  engine.register({
+    apiName: 'record_usage', objectType: 'ComputeJob', roles: ['tenant-user', 'operator'], writes: ['Node'],
+    parameters: { job: { type: 'object', objectType: 'ComputeJob', required: true }, gpuSeconds: { type: 'number', required: true, min: 0 } },
+    apply: (c) => [
+      { op: 'update', type: 'Node', pk: 'n2', patch: { usedSlots: 7 } },
+      { op: 'update', type: 'ComputeJob', pk: c.params.job.jobId, patch: { gpuSeconds: c.params.gpuSeconds } },
+    ],
+  });
+  const r = engine.run('record_usage', { job: 'j1', gpuSeconds: 12 }, { actor: alice });
+  assert.equal(r.outcome, 'denied');
+  assert.match(r.errors[0], /may not write ComputeJob.gpuSeconds/);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1, 'the earlier Node edit was rolled back');
+  assert.equal(engine.run('record_usage', { job: 'j1', gpuSeconds: 12 }, { actor: ops }).outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'j1').gpuSeconds, 12);
+
+  // an action may not touch an undeclared type or move a row out of the actor's scope
+  engine.register({ apiName: 'steal_job', objectType: 'ComputeJob', roles: ['tenant-user'], parameters: { job: { type: 'object', objectType: 'ComputeJob', required: true } },
+    apply: (c) => [{ op: 'update', type: 'ComputeJob', pk: c.params.job.jobId, patch: { tenantId: 't2' } }] });
+  assert.equal(engine.run('steal_job', { job: 'j1' }, { actor: alice }).outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'j1').tenantId, 't1');
+  engine.register({ apiName: 'touch_tenant', objectType: 'ComputeJob', roles: ['admin'], apply: () => [{ op: 'update', type: 'Tenant', pk: 't1', patch: { plan: 'free' } }] });
+  assert.equal(engine.run('touch_tenant', {}, { actor: root }).outcome, 'failed');
+  assert.equal(store.getObject('Tenant', 't1').plan, 'plus');
+  assert.throws(() => engine.register({ apiName: 'submit_job', objectType: 'ComputeJob', roles: ['admin'], apply: () => [] }), /already registered/);
+  assert.throws(() => engine.register({ apiName: 'x_y', objectType: 'Nope', roles: ['admin'], apply: () => [] }), /unknown object type/);
+});
+
+test('audit log is hash-chained, append-only and survives reopen; tampering is detected', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-act-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    let { store, engine } = setup(file); fill(store);
+    engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 1 }, { actor: alice });
+    engine.run('cancel_job', { job: 'j1' }, { actor: bob });
+    engine.run('cancel_job', { job: 'j1' }, { actor: alice, dryRun: true });
+    const forged = store.appendAudit({ kind: 'note', seq: 99, prev: 'x', hash: 'y', text: 'chain fields are ignored' });
+    assert.equal(forged.seq, 3);
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 4 });
+    const log = store.auditLog({ limit: 10 });
+    for (let i = 1; i < log.length; i++) assert.equal(log[i].prev, log[i - 1].hash);
+    assert.throws(() => store.appendAudit({ text: 'no kind' }), /needs a kind/);
+    store.close();
+
+    const raw = new DatabaseSync(file);
+    assert.throws(() => raw.prepare("UPDATE ont_audit SET body = '{}' WHERE seq = 1").run(), /append-only/);
+    assert.throws(() => raw.prepare('DELETE FROM ont_audit WHERE seq = 0').run(), /append-only/);
+    // someone with raw file access drops the trigger and rewrites history: verify catches it
+    raw.exec('DROP TRIGGER ont_audit_no_update');
+    const b = JSON.parse(raw.prepare('SELECT body FROM ont_audit WHERE seq = 1').get().body);
+    b.outcome = 'applied';
+    raw.prepare('UPDATE ont_audit SET body = ? WHERE seq = 1').run(JSON.stringify(b));
+    raw.close();
+
+    ({ store, engine } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 1, reason: 'hash mismatch' });
+    assert.equal(store.getObject('ComputeJob', 'j1').status, 'queued');
+    assert.equal(store.auditLog({ limit: 10 }).length, 4);
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('policy: default deny, redaction of sensitive columns, row filters; agent tool descriptors', () => {
+  const { store, engine, policy } = setup(); fill(store);
+  const d1 = store.getObject('Dataset', 'd1');
+  assert.deepEqual(policy.redact(alice, 'Dataset', d1)._redacted, ['uri']);
+  assert.equal(policy.redact(alice, 'Dataset', d1).datasetId, 'd1');
+  assert.equal(policy.redact(root, 'Dataset', d1).uri, 's3://acme/clicks');
+  assert.deepEqual(policy.rowFilter(alice, 'Dataset'), { tenantId: 't1' });
+  assert.equal(policy.rowFilter(ops, 'Dataset'), null);
+  const nobody = { id: 'user:x', roles: ['tenant-user'] };
+  assert.deepEqual(store.findObjects('Dataset', { where: policy.rowFilter(nobody, 'Dataset') }), []);
+  assert.equal(policy.canRead({ id: 'u', roles: ['guest'] }, 'Node'), false);
+  const bare = new OntologyPolicy(store.registry, {});
+  assert.equal(bare.canRead(root, 'Node'), false);
+  assert.throws(() => new OntologyPolicy(store.registry, { objects: { Nope: { read: ['admin'] } } }), /unknown object type/);
+
+  const tools = engine.describe();
+  assert.deepEqual(tools.map((t) => t.name), ['ontology.cancel_job', 'ontology.reassign_node', 'ontology.submit_job']);
+  const submit = tools.find((t) => t.name === 'ontology.submit_job');
+  assert.deepEqual(submit.inputSchema.required, ['tenant', 'jobId', 'slots']);
+  assert.equal(submit.inputSchema.properties.datasets.items['x-ontology-object'], 'Dataset');
+  assert.equal(submit.inputSchema.properties.slots.maximum, 64);
+  assert.equal(submit.supportsDryRun, true);
+  assert.deepEqual(engine.describe({ actor: planner }).map((t) => t.name), ['ontology.cancel_job', 'ontology.submit_job']);
+});

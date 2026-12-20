@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { OntologyRegistry, OntologyError } from './registry.js';
 
@@ -18,7 +19,16 @@ CREATE TABLE IF NOT EXISTS ont_links (
   link TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY (link, src, dst));
 CREATE INDEX IF NOT EXISTS ont_links_dst ON ont_links (link, dst);
+CREATE TABLE IF NOT EXISTS ont_audit (
+  seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, actor TEXT, body TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS ont_audit_no_update BEFORE UPDATE ON ont_audit
+  BEGIN SELECT RAISE(ABORT, 'ontology audit log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ont_audit_no_delete BEFORE DELETE ON ont_audit
+  BEGIN SELECT RAISE(ABORT, 'ontology audit log is append-only'); END;
 `;
+
+export const AUDIT_GENESIS = '0'.repeat(64);
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
 const OPS = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'contains', 'exists']);
 const SQL_OP = { eq: '=', ne: '!=', gt: '>', gte: '>=', lt: '<', lte: '<=' };
@@ -56,11 +66,29 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
     inLinks: db.prepare('SELECT src AS pk, created_at FROM ont_links WHERE link = ? AND dst = ? ORDER BY src'),
     delOut: db.prepare('DELETE FROM ont_links WHERE link = ? AND src = ?'),
     delIn: db.prepare('DELETE FROM ont_links WHERE link = ? AND dst = ?'),
+    auditHead: db.prepare('SELECT seq, hash FROM ont_audit ORDER BY seq DESC LIMIT 1'),
+    auditAdd: db.prepare('INSERT INTO ont_audit (seq, kind, actor, body, hash) VALUES (?, ?, ?, ?, ?)'),
+    auditAll: db.prepare('SELECT seq, body, hash FROM ont_audit ORDER BY seq'),
   };
 
-  const tx = (fn) => {
-    db.exec('BEGIN IMMEDIATE');
-    try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+  // Transactions nest: the outermost is BEGIN IMMEDIATE, inner ones are savepoints, so an action
+  // can group several store writes (each of which opens its own tx) into one atomic unit.
+  let depth = 0;
+  const tx = (fn, { rollback = false } = {}) => {
+    const sp = `ont_sp_${depth}`;
+    db.exec(depth ? `SAVEPOINT ${sp}` : 'BEGIN IMMEDIATE');
+    depth++;
+    const undo = () => db.exec(depth > 1 ? `ROLLBACK TO ${sp}; RELEASE ${sp}` : 'ROLLBACK');
+    try {
+      const r = fn();
+      if (rollback) undo(); else db.exec(depth > 1 ? `RELEASE ${sp}` : 'COMMIT');
+      return r;
+    } catch (e) {
+      undo();
+      throw e;
+    } finally {
+      depth--;
+    }
   };
 
   const typeOf = (apiName) => {
@@ -417,6 +445,53 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
       const w = whereSql(t, where);
       const rows = db.prepare(`SELECT body FROM ont_objects WHERE type = ?${w.sql}`).all(m.objectType, ...w.args).map((r) => JSON.parse(r.body));
       return { metric: apiName, unit: m.unit, value: reg.evaluateMetric(apiName, rows), rows: rows.length };
+    },
+
+    // Runs fn atomically: every store write inside commits together or not at all.
+    transaction(fn) { return tx(fn); },
+    // Runs fn against the live data and always rolls back. Used for action dry-runs, so a
+    // simulation hits the same validation, cardinality and constraint checks as a real commit.
+    simulate(fn) { return tx(fn, { rollback: true }); },
+
+    // Hash-chained, append-only audit log (same scheme as the server ledger: each body carries
+    // the previous hash; SQLite triggers refuse UPDATE and DELETE).
+    appendAudit(entry) {
+      if (!isPlain(entry) || typeof entry.kind !== 'string' || !entry.kind) throw new OntologyError('audit entry needs a kind');
+      return tx(() => {
+        const head = q.auditHead.get();
+        const seq = head ? head.seq + 1 : 0;
+        const { seq: _s, at: _a, prev: _p, hash: _h, ...rest } = entry; // chain fields are not caller-settable
+        const body = { seq, at: now(), prev: head?.hash || AUDIT_GENESIS, ...rest };
+        const text = JSON.stringify(body);
+        const hash = sha256(text);
+        q.auditAdd.run(seq, entry.kind, typeof entry.actor?.id === 'string' ? entry.actor.id : null, text, hash);
+        return { ...body, hash };
+      });
+    },
+    auditLog({ kind, actor, sinceSeq = -1, limit = 100 } = {}) {
+      const lim = Math.min(Math.max(1, Math.trunc(Number(limit)) || 100), MAX_LIMIT);
+      const parts = ['seq > ?'];
+      const args = [Math.trunc(Number(sinceSeq)) || -1];
+      if (kind !== undefined) { parts.push('kind = ?'); args.push(String(kind)); }
+      if (actor !== undefined) { parts.push('actor = ?'); args.push(String(actor)); }
+      return db.prepare(`SELECT body, hash FROM ont_audit WHERE ${parts.join(' AND ')} ORDER BY seq LIMIT ?`).all(...args, lim)
+        .map((r) => ({ ...JSON.parse(r.body), hash: r.hash }));
+    },
+    auditHead() { return q.auditHead.get() || { seq: -1, hash: AUDIT_GENESIS }; },
+    // Re-walks the chain. Returns { ok, length } or { ok: false, brokenAt, reason }.
+    verifyAudit() {
+      let prev = AUDIT_GENESIS;
+      let seq = 0;
+      for (const r of q.auditAll.all()) {
+        let body;
+        try { body = JSON.parse(r.body); } catch { return { ok: false, brokenAt: r.seq, reason: 'unparseable body' }; }
+        if (r.seq !== seq || body.seq !== r.seq) return { ok: false, brokenAt: r.seq, reason: 'sequence gap' };
+        if (body.prev !== prev) return { ok: false, brokenAt: r.seq, reason: 'prev hash mismatch' };
+        if (sha256(r.body) !== r.hash) return { ok: false, brokenAt: r.seq, reason: 'hash mismatch' };
+        prev = r.hash;
+        seq++;
+      }
+      return { ok: true, length: seq };
     },
 
     stats() {

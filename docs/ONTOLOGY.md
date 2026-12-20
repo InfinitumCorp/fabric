@@ -56,6 +56,47 @@ One name means one canonical computation, and a name can't be registered twice.
 `registry.toJSON()` gives a `fabric-ontology/1` document, and `OntologyRegistry.fromJSON(doc)` rebuilds the
 registry. It re-validates every definition, so a hand-edited or tampered file can't load an invalid schema.
 
+## FABRIC domain (`ontology/fabric-domain.js`)
+`seedFabricOntology(registry?)` registers the product's compute domain:
+
+| Object type | Primary key | Notes |
+|---|---|---|
+| `Tenant` | `tenantId` | plan: free / plus / enterprise |
+| `Node` (Node / worker) | `nodeId` | status online / draining / offline, `capacitySlots`, `usedSlots` |
+| `Dataset` | `datasetId` | classification public / internal / restricted; `uri` is marked sensitive |
+| `Model` | `modelId` | name, version, framework, parameterCount |
+| `Artifact` | `artifactId` | kind checkpoint / model / report / log; `uri` is marked sensitive |
+| `ComputeJob` | `jobId` | status queued / running / succeeded / failed / cancelled, gpuSeconds, timestamps |
+
+Links: `Tenant -owns-> ComputeJob` (one-to-many), `ComputeJob -runsOn-> Node` (many-to-one),
+`ComputeJob -reads-> Dataset` (many-to-many), `ComputeJob -produces-> Artifact` (one-to-many),
+`ComputeJob -usesModel-> Model` (many-to-one).
+
+Metrics (the only definitions agents should use):
+- `jobThroughput`: count of jobs with status `succeeded`. Pass a `finishedAt` filter to pick a time window.
+- `failureRate`: failed jobs divided by finished jobs (succeeded + failed). Cancelled jobs are left out.
+- `nodeUtilisation`: sum of `usedSlots` divided by sum of `capacitySlots`, over online nodes only.
+- `gpuSecondsTotal`: sum of `gpuSeconds`.
+
+## Instance store (`ontology/store.js`)
+`openOntologyStore(file?, { registry?, now? })` opens a SQLite database through `node:sqlite`, with the same
+WAL and `synchronous=FULL` settings as `server/store.js`. With no file it uses memory. The registry is saved
+in the same database (`ont_meta`), so reopening a file without passing a registry restores the schema too.
+
+- `createObject(type, obj)`, `updateObject(type, pk, patch, { expectedRev })`, `getObject`, and
+  `deleteObject(type, pk, { cascade })` validate every write against the registry. A patch can't change the
+  primary key, and `null` clears an optional property. Each object has a `_rev` for optimistic concurrency.
+  A delete is refused while links still touch the object, unless you pass `cascade: true`.
+- `link(linkType, src, dst)` and `unlink(...)`: both endpoints must exist. Cardinality is checked against the
+  stored links inside one `BEGIN IMMEDIATE` transaction.
+- `findObjects(type, { where, orderBy, desc, limit, offset })` and `countObjects(type, { where })`. `where`
+  is `{ prop: value | [values] | { eq, ne, gt, gte, lt, lte, in, contains, exists } }`. Property names are
+  checked against the schema, and every value and JSON path is a bound parameter. `limit` is capped at 1000.
+- `neighbours(type, pk, { linkType, direction: 'out' | 'in' | 'both' })` returns the objects one hop away.
+- `metric(apiName, { where })` evaluates a governed metric over the stored rows, narrowed by `where`.
+- `replaceRegistry(next)` swaps in a changed schema. It is refused if any stored row would stop validating,
+  or if a removed link type still has instances.
+
 ## Extending
 Add the object type, then its links, then its metrics, in that order (links and metrics refuse unknown types).
 To change a schema, go through `updateObjectType`. Never edit stored JSON by hand.

@@ -97,6 +97,14 @@ in the same database (`ont_meta`), so reopening a file without passing a registr
 - `replaceRegistry(next)` swaps in a changed schema. It is refused if any stored row would stop validating,
   or if a removed link type still has instances.
 
+## Query engine (`ontology/store.js`)
+
+Link traversal and grouped metrics run on the same SQLite store, so they always see committed data.
+
+- `traverse(type, pk, { maxDepth = 2, direction, linkTypes, types, limit })` walks the graph breadth-first from one object. Each object it reaches is returned once, at its shallowest `depth`, with the `path` of hops that reached it (`{ linkType, direction, type, pk }`). `linkTypes` limits which links are followed. `types` limits which objects are returned, but the walk still passes through the other types. `maxDepth` is capped at 6, and one walk visits at most 5,000 objects; when a limit cuts the result short, `truncated` is true.
+- `paths(fromType, fromPk, toType, toPk, { maxDepth = 3, direction, linkTypes, maxPaths = 20 })` lists every simple path (no object visited twice) between two objects, shortest first. Example: which tenants share a node, through which jobs.
+- `metricGroupBy(metric, { groupBy, where, bucketMs })` splits a governed metric by 1 to 4 properties of its object type. Each group uses the metric's single canonical computation, so the per-group values agree with `metric()`. `total` is the ungrouped value over the same rows. `bucketMs` rounds numeric or timestamp keys down into fixed-width buckets, for example `{ groupBy: 'finishedAt', bucketMs: 3_600_000 }` for hourly throughput. Rows without the property are grouped under `null`, which sorts last. A result can have at most 1,000 groups.
+
 ## Lineage and provenance (`ontology/lineage.js`)
 `openLineageGraph(file | null)` opens a SQLite lineage graph (it can share the instance store's file).
 Nodes are named `<kind>:<name>`. The kinds are `source`, `column` (`system.table.col`), `transform`,

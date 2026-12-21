@@ -245,7 +245,7 @@ behind the operator token (the relay's root credential, mapped to the ontology `
 ### Scoped agent tokens
 
 The operator token maps to the `admin` role. To give an AI agent its own credential, set
-`FABRIC_ONTOLOGY_AGENTS` to a JSON array of `{ "id", "token", "roles"?, "attributes"? }` (token at
+`FABRIC_ONTOLOGY_AGENTS` to a JSON array of `{ "id", "token", "roles"?, "attributes"?, "expiresAt"? (ISO date or epoch ms; expired tokens are rejected) }` (token at
 least 16 characters; roles from `tenant-user`, `agent`, `operator`, default `agent`; `admin` is
 refused). Each token becomes the fixed actor `agent:<id>`, so RBAC, row scope (for example
 `attributes.tenantId`) and column redaction apply to it, and the audit log records that actor.

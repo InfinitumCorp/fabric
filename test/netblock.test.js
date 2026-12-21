@@ -75,3 +75,13 @@ test('netblock/isLoopback: a proxy-appended port does not make a new network', (
   assert.equal(isLoopback('[::1]:3000'), true);
   assert.equal(isLoopback('203.0.113.7:127'), false);
 });
+
+test('netblock: unspecified, truncated-zero and upper-case IPv6 spellings group consistently', () => {
+  assert.equal(netblock('::'), '0:0:0::/48');
+  assert.equal(netblock('1::'), '1:0:0::/48');
+  assert.equal(netblock('1:2:3:4:5:6:7::'), '1:2:3::/48');
+  assert.equal(netblock('::2:3:4:5:6:7:8'), '0:2:3::/48');
+  assert.equal(netblock('2001:DB8:5::1'), netblock('2001:db8:5:0:0:0:0:1'));
+  assert.equal(netblock('::FFFF:CB00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('[fe80::1%eth0]:443'), 'fe80:0:0::/48');
+});

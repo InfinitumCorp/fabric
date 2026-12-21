@@ -57,6 +57,7 @@ import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
 import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
+import { ontologyFromEnv } from './ontology.js';
 import { Buckets } from './limits.js';
 import { readBody, parseJson } from './body.js';
 import { createStatic } from './static.js';
@@ -191,6 +192,7 @@ export async function createRelay({
   accountQueueBytes = accountQueueBytesFromEnv(),
   newAddressesPerDay = newAddressesFromEnv(),
   dataSales = dataSalesFromEnv(), // buyer side of the data economy: off unless FABRIC_DATA_SALES=1
+  ontology = null, // ontology API (server/ontology.js); created in the main block when FABRIC_ONTOLOGY=1
   peers = peersFromEnv(), // { urls, secret }: other relay processes on the same database (server/peers.js)
   registerPowBits = powBitsFromEnv(),
   heartbeatMs = HEARTBEAT_MS,
@@ -719,6 +721,11 @@ export async function createRelay({
         }
       }
       if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url, { ip: clientIp(req) })) return;
+      if (ontology && (url.pathname === '/api/ontology' || url.pathname.startsWith('/api/ontology/'))) {
+        // operator: the governed ontology API (read/query + actions for agents); see ontology/api.js
+        if (!isOperator(req)) return json(403, { error: 'operator only' });
+        return ontology.api.handleHttp(req, res, url, { actor: { id: 'operator', roles: ['admin'] } });
+      }
       return json(404, { error: 'not found' });
     }
 
@@ -1376,6 +1383,7 @@ export async function createRelay({
     plus,
     spaces,
     ads,
+    ontology,
     scalvs: bot,
     scalvsReady,
     bots: botHub,
@@ -1391,7 +1399,7 @@ export async function createRelay({
       sfuSvc?.close();
       for (const c of wss.clients) c.terminate();
       wss.close();
-      server.close(() => { store.close(); r(); });
+      server.close(() => { ontology?.close(); store.close(); r(); });
       server.closeAllConnections?.(); // keep-alive sockets would hold close() open
     }),
   };
@@ -1408,8 +1416,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const scalvsAi = scalvs && (aiFromEnv() || localAiFromEnv(process.env, ROOT));
   const bots = botsFromEnv(process.env, dataFile);
   const google = scalvs ? createAiRegistry({ log: console.log }) : null; // Google (GEMINI_API_KEY) plus any AI_PROVIDERS_JSON entries; null when none
-  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots });
+  const ontology = ontologyFromEnv(process.env, dataFile);
+  const relay = await createRelay({ port, dataFile, scalvs: scalvs && { ...scalvs, ai: scalvsAi, google }, bots, ontology });
   console.log(`FABRIC relay listening on ${relay.url}`);
+  if (ontology) console.log('[relay] Ontology API on /api/ontology (operator token; FABRIC_ONTOLOGY=1)');
   if (bots) console.log('[relay] Bot API on /bot<token>/<method>; text +forgebot.veil to make a bot');
   if (scalvs) console.log(`[relay] Scalvs runs tasks as +scalvs.veil (AI tasks: ${google ? 'Google Gemini free tier first, then ' : ''}${!scalvsAi ? 'off' : scalvsAi.local ? 'open model on this machine' : scalvsAi.model})`);
   if (backup) {

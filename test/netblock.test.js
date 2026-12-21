@@ -93,3 +93,11 @@ test('netblock/isLoopback: bracketed zoned literals with a port still resolve to
   assert.equal(netblock('[fe80::1%eth0]'), 'fe80:0:0::/48');
   assert.equal(isLoopback('[fe80::1%eth0]'), false);
 });
+
+test('netblock/isLoopback: the relay\'s "unknown" fallback and the unspecified address are never loopback', () => {
+  assert.equal(netblock('unknown'), 'unknown');
+  assert.equal(isLoopback('unknown'), false);
+  assert.equal(isLoopback('::'), false);
+  assert.equal(isLoopback('0.0.0.0'), false);
+  assert.equal(netblock('::'), '0:0:0::/48');
+});

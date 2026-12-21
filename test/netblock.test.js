@@ -135,3 +135,11 @@ test('netblock/isLoopback: case, full-width "::" edges, and empty/nullish input 
   assert.equal(isLoopback(null), false);
   assert.equal(isLoopback('[::1]:abc'), false);
 });
+
+test('netblock/isLoopback: unspecified addresses keep a stable block, including v4-mapped 0.0.0.0', () => {
+  assert.equal(netblock('::'), '0:0:0::/48');
+  assert.equal(netblock('::ffff:0.0.0.0'), '0.0.0.0/24');
+  assert.equal(netblock('1::'), '1:0:0::/48');
+  assert.equal(isLoopback('::ffff:0.0.0.0'), false);
+  assert.equal(isLoopback('::'), false);
+});

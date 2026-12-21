@@ -124,3 +124,14 @@ test('netblock/isLoopback: padding around bracketed literals and port 0 do not c
   assert.equal(netblock(' [2001:db8:5:1::9]:443 '), '2001:db8:5::/48');
   assert.equal(netblock(' 203.0.113.7:65535 '), '203.0.113.0/24');
 });
+
+test('netblock/isLoopback: case, full-width "::" edges, and empty/nullish input are handled', () => {
+  assert.equal(netblock('2001:DB8:0005::1'), '2001:db8:5::/48');
+  assert.equal(netblock('1:2:3:4:5:6:7::'), '1:2:3::/48');
+  assert.equal(netblock('::1:2:3:4:5:6:7'), '0:1:2::/48');
+  assert.equal(netblock('::FFFF:1.2.3.4%x'), '1.2.3.0/24');
+  assert.equal(netblock(''), '');
+  assert.equal(netblock(null), '');
+  assert.equal(isLoopback(null), false);
+  assert.equal(isLoopback('[::1]:abc'), false);
+});

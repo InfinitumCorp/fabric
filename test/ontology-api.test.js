@@ -9,7 +9,7 @@ import { seedFabricOntology, openFabricActions, seedFabricLineage } from '../ont
 import { openOntologyStore } from '../ontology/store.js';
 import { openLineageGraph } from '../ontology/lineage.js';
 import { createOntologyApi } from '../ontology/api.js';
-import { ontologyFromEnv } from '../server/ontology.js';
+import { ontologyFromEnv, parseAgentTokens, agentActorFor } from '../server/ontology.js';
 import { createRelay } from '../server/relay.js';
 
 const clock = () => { let t = 1_000; return () => (t += 10); };
@@ -479,6 +479,42 @@ test('relay: FABRIC_ONTOLOGY mounts /api/ontology behind the operator token and 
       assert.equal(again.api.request({ method: 'GET', path: '/api/ontology/audit', actor: root, query: { verify: 'true' } }).body.verification.ok, true);
     } finally {
       again.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('relay: scoped agent tokens map to policy-scoped actors, never admin', async () => {
+  assert.deepEqual(parseAgentTokens(''), []);
+  assert.throws(() => parseAgentTokens('nope'), /JSON/);
+  assert.throws(() => parseAgentTokens('[{"id":"a","token":"short"}]'), /16/);
+  assert.throws(() => parseAgentTokens(JSON.stringify([{ id: 'a', token: 'a'.repeat(20), roles: ['admin'] }])), /roles/);
+  assert.throws(() => parseAgentTokens(JSON.stringify([{ id: 'a', token: 'a'.repeat(20) }, { id: 'a', token: 'b'.repeat(20) }])), /duplicate/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fabric-ont-agent-'));
+  try {
+    const tok = 't1-agent-token-0123456789';
+    const ont = ontologyFromEnv({
+      FABRIC_ONTOLOGY: '1',
+      FABRIC_ONTOLOGY_AGENTS: JSON.stringify([{ id: 'acme', token: tok, attributes: { tenantId: 't1' } }]),
+    }, path.join(dir, 'fabric.db'));
+    assert.deepEqual(agentActorFor(ont.agents, `Bearer ${tok}`).roles, ['agent']);
+    assert.equal(agentActorFor(ont.agents, 'Bearer nope'), null);
+    ont.store.createObject('Tenant', { tenantId: 't1', name: 'Acme', plan: 'plus' });
+    ont.store.createObject('Tenant', { tenantId: 't2', name: 'Other', plan: 'plus' });
+    const relay = await createRelay({ port: 0, dataFile: null, log: () => {}, operatorToken: 'op-secret', ontology: ont });
+    try {
+      const base = `http://127.0.0.1:${relay.port}/api/ontology`;
+      const as = (t) => ({ authorization: `Bearer ${t}` });
+      assert.equal((await fetch(base)).status, 403);
+      assert.equal((await fetch(base, { headers: as('wrong-token-wrong-token') })).status, 403);
+      assert.equal((await fetch(`${base}/objects/Tenant/t1`, { headers: as(tok) })).status, 200);
+      assert.equal((await fetch(`${base}/objects/Tenant/t2`, { headers: as(tok) })).status, 404, 'row scope hides other tenants');
+      assert.equal((await fetch(`${base}/audit`, { headers: as(tok) })).status, 403, 'audit is admin only');
+      assert.equal((await fetch(`${base}/audit`, { headers: as('op-secret') })).status, 200);
+    } finally {
+      await relay.close();
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

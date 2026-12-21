@@ -57,7 +57,7 @@ import { checkPow, POW_MAX_BITS } from '../shared/pow.js';
 import { peersFromEnv, createPeers } from './peers.js';
 import { netblock, isLoopback } from './netblock.js';
 import { createDataSales, dataSalesFromEnv } from './data-sales.js';
-import { ontologyFromEnv } from './ontology.js';
+import { ontologyFromEnv, agentActorFor } from './ontology.js';
 import { Buckets } from './limits.js';
 import { readBody, parseJson } from './body.js';
 import { createStatic } from './static.js';
@@ -723,8 +723,10 @@ export async function createRelay({
       if (url.pathname.startsWith('/api/phone/') && phoneSvc && await phoneSvc.http(req, res, url, { ip: clientIp(req) })) return;
       if (ontology && (url.pathname === '/api/ontology' || url.pathname.startsWith('/api/ontology/'))) {
         // operator: the governed ontology API (read/query + actions for agents); see ontology/api.js
-        if (!isOperator(req)) return json(403, { error: 'operator only' });
-        return ontology.api.handleHttp(req, res, url, { actor: { id: 'operator', roles: ['admin'] } });
+        // the operator token is admin; an agent token (FABRIC_ONTOLOGY_AGENTS) is its own scoped actor
+        const actor = isOperator(req) ? { id: 'operator', roles: ['admin'] } : agentActorFor(ontology.agents, req.headers.authorization);
+        if (!actor) return json(403, { error: 'operator or agent token required' });
+        return ontology.api.handleHttp(req, res, url, { actor });
       }
       return json(404, { error: 'not found' });
     }

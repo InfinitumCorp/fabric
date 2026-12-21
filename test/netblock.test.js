@@ -61,3 +61,8 @@ test('netblock/isLoopback: padded and bracketed literals are the same host', () 
   assert.equal(isLoopback(' 127.0.0.1'), true);
   assert.equal(isLoopback('[2001:db8::1]'), false);
 });
+
+test('netblock/isLoopback: only real IPv4 literals in 127/8 are loopback', () => {
+  for (const s of ['127.evil.example', '127.0.0.1.attacker.test', '127.0.0', '127.0.0.256', '127']) assert.equal(isLoopback(s), false, s);
+  assert.equal(isLoopback('127.255.255.254'), true);
+});

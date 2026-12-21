@@ -15,7 +15,9 @@ function groups6(ip) {
 /** A v4-mapped IPv6 address (dotted or hex spelling) as plain IPv4; anything else unchanged. */
 function unmap(ip) {
   // Proxy headers can carry padding or a bracketed IPv6 literal ('[::1]'); neither is a different host.
-  let a = String(ip || '').trim().replace(/^\[(.*)\]$/, '$1');
+  let a = String(ip || '').trim();
+  // Some proxies (e.g. Azure) append a port: '[2001:db8::1]:443' or '203.0.113.7:8080'.
+  a = a.replace(/^\[(.*)\]:\d{1,5}$/, '$1').replace(/^(\d+\.\d+\.\d+\.\d+):\d{1,5}$/, '$1').replace(/^\[(.*)\]$/, '$1');
   // A trailing dotted quad (any zero spelling, optional zone id) becomes two hex groups first.
   const dotted = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)(%.*)?$/.exec(a);
   if (dotted && net.isIPv6(a)) {

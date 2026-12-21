@@ -66,3 +66,12 @@ test('netblock/isLoopback: only real IPv4 literals in 127/8 are loopback', () =>
   for (const s of ['127.evil.example', '127.0.0.1.attacker.test', '127.0.0', '127.0.0.256', '127']) assert.equal(isLoopback(s), false, s);
   assert.equal(isLoopback('127.255.255.254'), true);
 });
+
+test('netblock/isLoopback: a proxy-appended port does not make a new network', () => {
+  assert.equal(netblock('203.0.113.7:8080'), '203.0.113.0/24');
+  assert.equal(netblock('[2001:db8:5::1]:443'), '2001:db8:5::/48');
+  assert.equal(netblock('[::ffff:203.0.113.7]:1234'), '203.0.113.0/24');
+  assert.equal(isLoopback('127.0.0.1:3000'), true);
+  assert.equal(isLoopback('[::1]:3000'), true);
+  assert.equal(isLoopback('203.0.113.7:127'), false);
+});

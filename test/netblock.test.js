@@ -117,3 +117,10 @@ test('netblock/isLoopback: bracketed v4-mapped literals with a port unmap to the
   assert.equal(isLoopback('[::FFFF:7F00:1]:8080'), true);
   assert.equal(isLoopback('[::ffff:203.0.113.7]:8080'), false);
 });
+
+test('netblock/isLoopback: padding around bracketed literals and port 0 do not change the host', () => {
+  assert.equal(isLoopback('  [::1]:0 '), true);
+  assert.equal(isLoopback(' 127.0.0.1:0 '), true);
+  assert.equal(netblock(' [2001:db8:5:1::9]:443 '), '2001:db8:5::/48');
+  assert.equal(netblock(' 203.0.113.7:65535 '), '203.0.113.0/24');
+});

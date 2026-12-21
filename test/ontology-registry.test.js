@@ -184,3 +184,13 @@ test('validateLink: many-to-many never limits, one-to-many limits only the targe
   assert.equal(bad.ok, false);
   assert.match(bad.errors[0], /target already has a link/);
 });
+
+test('deprecateObjectType requires a reason and unknown types are rejected', () => {
+  const r = reg();
+  assert.throws(() => r.deprecateObjectType('Node', ''), OntologyError);
+  assert.throws(() => r.deprecateObjectType('Nope', 'gone'), OntologyError);
+  assert.throws(() => r.deprecateObjectType('Node', 'superseded', { replacedBy: 'Worker' }), OntologyError);
+  r.registerObjectType({ apiName: 'Worker', primaryKey: 'workerId', properties: { workerId: 'string' } });
+  r.deprecateObjectType('Node', 'superseded', { replacedBy: 'Worker' });
+  assert.equal(r.getObjectType('Node').deprecated.replacedBy, 'Worker');
+});

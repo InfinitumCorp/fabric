@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { netblock, isLoopback } from '../server/netblock.js';
+
+test('netblock: IPv4 collapses to /24, including v4-mapped IPv6', () => {
+  assert.equal(netblock('203.0.113.7'), '203.0.113.0/24');
+  assert.equal(netblock('::ffff:203.0.113.200'), '203.0.113.0/24');
+});
+
+test('netblock: IPv6 collapses to /48 across notations', () => {
+  assert.equal(netblock('2001:db8:5:1::9'), '2001:db8:5::/48');
+  assert.equal(netblock('2001:DB8:0005:ffff::'), '2001:db8:5::/48');
+  assert.equal(netblock('2001:db8::1'), '2001:db8:0::/48');
+  assert.equal(netblock('2001:db8:5:1:2:3:4:5'), '2001:db8:5::/48');
+  assert.equal(netblock('fe80::1%eth0'), 'fe80:0:0::/48');
+  assert.equal(netblock('2001:db8::1.2.3.4'), '2001:db8:0::/48');
+  assert.equal(netblock('::1'), '0:0:0::/48');
+});
+
+test('netblock: neighbours share a block, others do not', () => {
+  assert.equal(netblock('198.51.100.1'), netblock('198.51.100.254'));
+  assert.notEqual(netblock('198.51.100.1'), netblock('198.51.101.1'));
+  assert.equal(netblock('2001:db8:5:1::1'), netblock('2001:db8:5:ffff::2'));
+  assert.notEqual(netblock('2001:db8:5::1'), netblock('2001:db8:6::1'));
+});
+
+test('netblock: non-addresses pass through or become empty string', () => {
+  assert.equal(netblock('not-an-ip'), 'not-an-ip');
+  assert.equal(netblock(''), '');
+  assert.equal(netblock(undefined), '');
+  assert.equal(netblock(null), '');
+});
+
+test('isLoopback', () => {
+  for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1']) assert.equal(isLoopback(ip), true, ip);
+  for (const ip of ['128.0.0.1', '10.0.0.1', '2001:db8::1', '', undefined]) assert.equal(isLoopback(ip), false, String(ip));
+});

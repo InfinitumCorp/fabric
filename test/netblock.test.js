@@ -39,6 +39,6 @@ test('netblock: non-addresses pass through or become empty string', () => {
 });
 
 test('isLoopback', () => {
-  for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1']) assert.equal(isLoopback(ip), true, ip);
-  for (const ip of ['128.0.0.1', '10.0.0.1', '2001:db8::1', '', undefined]) assert.equal(isLoopback(ip), false, String(ip));
+  for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '0:0:0:0:0:0:0:1']) assert.equal(isLoopback(ip), true, ip);
+  for (const ip of ['128.0.0.1', '10.0.0.1', '2001:db8::1', '::ffff:cb00:7107', '0:0:0:0:0:0:0:2', '', undefined]) assert.equal(isLoopback(ip), false, String(ip));
 });

@@ -12,8 +12,8 @@ function groups6(ip) {
   return [...h, ...fill, ...t].map((g) => g.toLowerCase().replace(/^0+(?=.)/, ''));
 }
 
-/** '203.0.113.7' -> '203.0.113.0/24'; '2001:db8:5:1::9' -> '2001:db8:5::/48'; anything else as is. */
-export function netblock(ip) {
+/** A v4-mapped IPv6 address (dotted or hex spelling) as plain IPv4; anything else unchanged. */
+function unmap(ip) {
   let a = String(ip || '');
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(a);
   if (mapped) a = mapped[1];
@@ -24,6 +24,12 @@ export function netblock(ip) {
     const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
     a = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
   }
+  return a;
+}
+
+/** '203.0.113.7' -> '203.0.113.0/24'; '2001:db8:5:1::9' -> '2001:db8:5::/48'; anything else as is. */
+export function netblock(ip) {
+  let a = unmap(ip);
   if (net.isIPv4(a)) return `${a.split('.').slice(0, 3).join('.')}.0/24`;
   if (net.isIPv6(a)) {
     a = a.replace(/%.*$/, ''); // zone id
@@ -39,6 +45,6 @@ export function netblock(ip) {
 
 /** Loopback: tests, and a relay whose proxy isn't trusted, where every client looks the same. */
 export function isLoopback(ip) {
-  const a = String(ip || '').replace(/^::ffff:/i, '');
-  return a === '::1' || /^127\./.test(a);
+  const a = unmap(ip);
+  return /^(?:(?:0{1,4}:){7}0*1|::1)$/i.test(a) || /^127\./.test(a);
 }

@@ -52,5 +52,9 @@ export function netblock(ip) {
 /** Loopback: tests, and a relay whose proxy isn't trusted, where every client looks the same. */
 export function isLoopback(ip) {
   const a = unmap(ip).replace(/%.*$/, '');
-  return /^(?:(?:0{1,4}:){7}0*1|::1)$/i.test(a) || /^127\./.test(a);
+  if (/^127\./.test(a)) return true;
+  if (!net.isIPv6(a)) return false;
+  // ::1 in any zero spelling (0::1, 0:0::1, ::0001, fully expanded).
+  const g = groups6(a);
+  return g.length === 8 && g.slice(0, 7).every((x) => x === '0') && parseInt(g[7], 16) === 1;
 }

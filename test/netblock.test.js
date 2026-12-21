@@ -85,3 +85,11 @@ test('netblock: unspecified, truncated-zero and upper-case IPv6 spellings group 
   assert.equal(netblock('::FFFF:CB00:7107'), '203.0.113.0/24');
   assert.equal(netblock('[fe80::1%eth0]:443'), 'fe80:0:0::/48');
 });
+
+test('netblock/isLoopback: bracketed zoned literals with a port still resolve to the host', () => {
+  assert.equal(isLoopback('[::1%lo]:3000'), true);
+  assert.equal(isLoopback('[::ffff:127.0.0.1]:80'), true);
+  assert.equal(netblock('[::ffff:203.0.113.7%eth0]:80'), '203.0.113.0/24');
+  assert.equal(netblock('[fe80::1%eth0]'), 'fe80:0:0::/48');
+  assert.equal(isLoopback('[fe80::1%eth0]'), false);
+});

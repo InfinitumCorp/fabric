@@ -205,6 +205,26 @@ test('audit log is hash-chained, append-only and survives reopen; tampering is d
   }
 });
 
+test('audit verify detects a deleted middle entry as a sequence gap', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-gap-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    let { store } = setup(file);
+    for (const t of ['a', 'b', 'c']) store.appendAudit({ kind: 'note', text: t });
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 3 });
+    store.close();
+    const raw = new DatabaseSync(file);
+    raw.exec('DROP TRIGGER IF EXISTS ont_audit_no_delete');
+    raw.prepare('DELETE FROM ont_audit WHERE seq = 1').run();
+    raw.close();
+    ({ store } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 2, reason: 'sequence gap' });
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('policy: default deny, redaction of sensitive columns, row filters; agent tool descriptors', () => {
   const { store, engine, policy } = setup(); fill(store);
   const d1 = store.getObject('Dataset', 'd1');

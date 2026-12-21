@@ -172,3 +172,15 @@ test('persistence: toJSON/fromJSON round-trips and re-validates', () => {
   dup.objectTypes.push(dup.objectTypes[0]);
   assert.throws(() => OntologyRegistry.fromJSON(dup), /duplicate/);
 });
+
+test('validateLink: many-to-many never limits, one-to-many limits only the target side', () => {
+  const r = reg();
+  r.registerLinkType({ apiName: 'sharesWith', source: 'Node', target: 'Node', cardinality: 'many-to-many' });
+  r.registerLinkType({ apiName: 'hosts', source: 'Node', target: 'ComputeJob', cardinality: 'one-to-many' });
+  const busy = { fromSource: 5, toTarget: 5 };
+  assert.equal(r.validateLink('sharesWith', 'Node', 'Node', busy).ok, true);
+  assert.equal(r.validateLink('hosts', 'Node', 'ComputeJob', { fromSource: 5, toTarget: 0 }).ok, true);
+  const bad = r.validateLink('hosts', 'Node', 'ComputeJob', { fromSource: 0, toTarget: 1 });
+  assert.equal(bad.ok, false);
+  assert.match(bad.errors[0], /target already has a link/);
+});

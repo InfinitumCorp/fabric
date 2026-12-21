@@ -188,6 +188,60 @@ Actions (`openFabricActions(store)`):
 input schema. Object parameters are tagged `x-ontology-object`, every descriptor carries
 `supportsDryRun`, and the list is filtered to the actions the actor's roles can run.
 
+## API and agent surface
+`ontology/api.js` (`createOntologyApi({ store, graph, policy, engine })`) wraps the store, lineage graph
+and ActionEngine in one governed surface. It has two layers over the same router:
+
+- `request({ method, path, query, body, actor }) -> { status, body }` — transport-agnostic (used by tests);
+- `handleHttp(req, res, url, { actor }) -> boolean` — a Node `http` handler in the same style as
+  `server/*.js`. The mounting server authenticates the caller and passes `actor`; the actor is never
+  read from the request body.
+
+Routes (prefix `/api/ontology`):
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| GET | `/` | Catalog: Object Types (with versions/tags), Link Types, Metrics and the action tools the actor may use. |
+| GET | `/objects/:type` | Filtered search. Query: `where` (JSON, same operators as `findObjects`), `orderBy`, `desc`, `limit`, `offset`. Returns `{ total, count, objects }`. |
+| GET | `/objects/:type/:pk` | One object (redacted), or 404 when missing or outside the actor's row scope. |
+| GET | `/objects/:type/:pk/links` | One-hop neighbours; `linkType`, `direction` (`out`/`in`/`both`). |
+| GET | `/traverse` | Depth-limited walk; `objectType`, `pk`, `maxDepth`, `direction`, `linkTypes`, `targetTypes`, `limit`. |
+| GET | `/paths` | Simple paths; `fromType`, `fromPk`, `toType`, `toPk`, `maxDepth`, `direction`, `linkTypes`, `maxPaths`. |
+| GET | `/metrics` | Metric definitions with a `readable` flag per actor. |
+| GET | `/metrics/:name` | Metric value, or group-by with `groupBy` (1-4 properties) and `bucketMs`; `where` narrows rows. |
+| GET | `/lineage/impact`, `/lineage/upstream` | Downstream/upstream analysis; `node`, `maxDepth`, `kinds`. |
+| GET | `/lineage/edges` | Recorded lineage edges; optional `from`, `to`. |
+| GET | `/audit` | Append-only action audit log; `kind`, `actorId`, `sinceSeq`, `limit`, `verify=true`. Admin only. |
+| GET | `/tools` | MCP-style tool descriptors visible to the actor (`kind: query` or `kind: action`). |
+| POST | `/tools/:name` | Invoke a query tool or an Action Type; body is the tool input (action input may include `dryRun: true`). |
+| POST | `/actions/:name` | Run an Action Type directly (same body rules as `/tools/ontology.<name>`). |
+
+Query tools: `ontology.catalog`, `ontology.search_objects`, `ontology.get_object`, `ontology.traverse`,
+`ontology.paths`, `ontology.metric`, `ontology.impact`, `ontology.upstream`. Action tools are
+`ontology.<action>` from `engine.describe({ actor })`, so an agent sees only the actions its roles may run.
+
+Policy is enforced on every read, not just on writes:
+
+- a type without a read role is `403`; a row outside the ABAC row scope is `404` (it looks missing);
+- the actor's `rowFilter` is merged into every `where` (search, metric, group-by) and wins on conflicts,
+  so a caller cannot widen its scope by filtering on the scoped property;
+- columns the actor may not read are redacted in every result (search, get, neighbours, traversal) and
+  cannot be used in `where`, `orderBy` or `groupBy` (`403`), so hidden values cannot be probed;
+- traversal and paths keep only routes whose every hop is readable and in row scope;
+- lineage reads need at least one readable object type; the audit log needs the `admin` role.
+
+Action results map to HTTP statuses by outcome: `applied`/`simulated` -> 200, `invalid` -> 400,
+`denied` -> 403, `rejected` (precondition) and `failed` (store refused) -> 409. The response body is
+the ActionEngine result (`outcome`, `edits`, `results`, `errors`, `audit`). Unknown tool/action -> 404,
+wrong method -> 405, missing/invalid actor -> 401, malformed JSON or body over 64 KB -> 400/413.
+
+`server/ontology.js` (`ontologyFromEnv(env, dataFile)`) builds the service from the environment:
+off unless `FABRIC_ONTOLOGY=1`; stores live at `<dataFile base>.ontology.db` and
+`<dataFile base>.ontology-lineage.db` (override with `FABRIC_ONTOLOGY_DB` /
+`FABRIC_ONTOLOGY_LINEAGE_DB`). A fresh store is seeded with the FABRIC compute domain; a reopened
+store keeps its own registry and data. When enabled, the relay mounts the API at `/api/ontology`
+behind the operator token (the relay's root credential, mapped to the ontology `admin` role).
+
 ## Extending
 Add the object type, then its links, then its metrics, in that order (links and metrics refuse unknown types).
 To change a schema, go through `updateObjectType`. Never edit stored JSON by hand.

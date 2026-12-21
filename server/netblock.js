@@ -17,12 +17,14 @@ function unmap(ip) {
   let a = String(ip || '');
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(a);
   if (mapped) a = mapped[1];
-  // Hex spelling of a v4-mapped address (::ffff:cb00:7107) is the same host; without this every
-  // such client would share the single 0:0:0::/48 block.
-  const hex = /^(?:0:0:0:0:0|::):?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(a);
-  if (hex) {
-    const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
-    a = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  // Any other spelling of a v4-mapped address (::ffff:cb00:7107, 0:0::ffff:cb00:7107, a zone id) is
+  // the same host; without this every such client would share the single 0:0:0::/48 block.
+  if (net.isIPv6(a)) {
+    const g = groups6(a.replace(/%.*$/, ''));
+    if (g.length === 8 && g.slice(0, 5).every((x) => x === '0') && g[5] === 'ffff') {
+      const hi = parseInt(g[6], 16), lo = parseInt(g[7], 16);
+      a = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    }
   }
   return a;
 }
@@ -45,6 +47,6 @@ export function netblock(ip) {
 
 /** Loopback: tests, and a relay whose proxy isn't trusted, where every client looks the same. */
 export function isLoopback(ip) {
-  const a = unmap(ip);
+  const a = unmap(ip).replace(/%.*$/, '');
   return /^(?:(?:0{1,4}:){7}0*1|::1)$/i.test(a) || /^127\./.test(a);
 }

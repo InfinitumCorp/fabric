@@ -10,6 +10,9 @@ test('netblock: IPv4 collapses to /24, including v4-mapped IPv6', () => {
 test('netblock: hex-spelled v4-mapped IPv6 matches its dotted form, not a shared ::/48', () => {
   assert.equal(netblock('::ffff:cb00:7107'), '203.0.113.0/24');
   assert.equal(netblock('0:0:0:0:0:ffff:cb00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('0:0::ffff:cb00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('::0:ffff:cb00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('::ffff:cb00:7107%eth0'), '203.0.113.0/24');
   assert.equal(netblock('::FFFF:c633:6401'), netblock('198.51.100.1'));
   assert.notEqual(netblock('::ffff:cb00:7107'), netblock('::ffff:c633:6401'));
 });
@@ -39,6 +42,6 @@ test('netblock: non-addresses pass through or become empty string', () => {
 });
 
 test('isLoopback', () => {
-  for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '0:0:0:0:0:0:0:1']) assert.equal(isLoopback(ip), true, ip);
+  for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '0:0::ffff:7f00:1', '::1%lo', '0:0:0:0:0:0:0:1']) assert.equal(isLoopback(ip), true, ip);
   for (const ip of ['128.0.0.1', '10.0.0.1', '2001:db8::1', '::ffff:cb00:7107', '0:0:0:0:0:0:0:2', '', undefined]) assert.equal(isLoopback(ip), false, String(ip));
 });

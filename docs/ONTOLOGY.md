@@ -242,6 +242,16 @@ off unless `FABRIC_ONTOLOGY=1`; stores live at `<dataFile base>.ontology.db` and
 store keeps its own registry and data. When enabled, the relay mounts the API at `/api/ontology`
 behind the operator token (the relay's root credential, mapped to the ontology `admin` role).
 
+### Scoped agent tokens
+
+The operator token maps to the `admin` role. To give an AI agent its own credential, set
+`FABRIC_ONTOLOGY_AGENTS` to a JSON array of `{ "id", "token", "roles"?, "attributes"? }` (token at
+least 16 characters; roles from `tenant-user`, `agent`, `operator`, default `agent`; `admin` is
+refused). Each token becomes the fixed actor `agent:<id>`, so RBAC, row scope (for example
+`attributes.tenantId`) and column redaction apply to it, and the audit log records that actor.
+Tokens are held as SHA-256 digests and compared in constant time.
+
+
 ## Extending
 Add the object type, then its links, then its metrics, in that order (links and metrics refuse unknown types).
 To change a schema, go through `updateObjectType`. Never edit stored JSON by hand.

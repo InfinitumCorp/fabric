@@ -52,3 +52,12 @@ test('netblock/isLoopback: dotted-quad tails in any zero spelling unmap to the I
   assert.equal(isLoopback('::ffff:127.0.0.1%lo'), true);
   assert.equal(netblock('2001:db8:5::1.2.3.4'), '2001:db8:5::/48');
 });
+
+test('netblock/isLoopback: padded and bracketed literals are the same host', () => {
+  assert.equal(netblock(' 203.0.113.7 '), '203.0.113.0/24');
+  assert.equal(netblock('[2001:db8:5::1]'), '2001:db8:5::/48');
+  assert.equal(netblock('[::ffff:203.0.113.7]'), '203.0.113.0/24');
+  assert.equal(isLoopback('[::1]'), true);
+  assert.equal(isLoopback(' 127.0.0.1'), true);
+  assert.equal(isLoopback('[2001:db8::1]'), false);
+});

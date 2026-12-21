@@ -101,3 +101,11 @@ test('netblock/isLoopback: the relay\'s "unknown" fallback and the unspecified a
   assert.equal(isLoopback('0.0.0.0'), false);
   assert.equal(netblock('::'), '0:0:0::/48');
 });
+
+test('netblock/isLoopback: only ::ffff:0:0/96 is unmapped; IPv4-compatible and NAT64 forms stay IPv6 blocks', () => {
+  assert.equal(netblock('::127.0.0.1'), '0:0:0::/48');
+  assert.equal(isLoopback('::127.0.0.1'), false);
+  assert.equal(netblock('64:ff9b::1.2.3.4'), '64:ff9b:0::/48');
+  assert.equal(netblock('::ffff:0:1.2.3.4'), '0:0:0::/48');
+  assert.equal(netblock('0:0:0:0:0:ffff:1.2.3.4'), '1.2.3.0/24');
+});

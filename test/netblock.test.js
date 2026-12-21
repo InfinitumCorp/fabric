@@ -109,3 +109,11 @@ test('netblock/isLoopback: only ::ffff:0:0/96 is unmapped; IPv4-compatible and N
   assert.equal(netblock('::ffff:0:1.2.3.4'), '0:0:0::/48');
   assert.equal(netblock('0:0:0:0:0:ffff:1.2.3.4'), '1.2.3.0/24');
 });
+
+test('netblock/isLoopback: bracketed v4-mapped literals with a port unmap to their IPv4 host', () => {
+  assert.equal(netblock('[::ffff:203.0.113.7]:443'), '203.0.113.0/24');
+  assert.equal(netblock('[::ffff:cb00:7107]:443'), '203.0.113.0/24');
+  assert.equal(isLoopback('[::ffff:127.0.0.1]:8080'), true);
+  assert.equal(isLoopback('[::FFFF:7F00:1]:8080'), true);
+  assert.equal(isLoopback('[::ffff:203.0.113.7]:8080'), false);
+});

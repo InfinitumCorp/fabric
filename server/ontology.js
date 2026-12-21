@@ -40,17 +40,23 @@ export function parseAgentTokens(raw) {
     }
     const attributes = a.attributes ?? {};
     if (typeof attributes !== 'object' || Array.isArray(attributes) || attributes === null) throw new Error(`agent ${a.id}: attributes must be an object`);
-    return { id: a.id, hash: digest(a.token), actor: { id: `agent:${a.id}`, roles: [...new Set(roles)], attributes: { ...attributes } } };
+    let expiresAt = null;
+    if (a.expiresAt !== undefined && a.expiresAt !== null) {
+      expiresAt = typeof a.expiresAt === 'number' ? a.expiresAt : Date.parse(a.expiresAt);
+      if (!Number.isFinite(expiresAt)) throw new Error(`agent ${a.id}: expiresAt must be a date or epoch ms`);
+    }
+    return { id: a.id, hash: digest(a.token), expiresAt, actor: { id: `agent:${a.id}`, roles: [...new Set(roles)], attributes: { ...attributes } } };
   });
 }
 
 /** Actor for an Authorization header, or null. Compares token hashes in constant time. */
-export function agentActorFor(agents, authorization) {
+export function agentActorFor(agents, authorization, now = Date.now()) {
   const m = /^Bearer (.+)$/.exec(authorization || '');
   if (!m || !agents?.length) return null;
   const h = digest(m[1]);
   let found = null;
   for (const a of agents) if (timingSafeEqual(h, a.hash)) found = a;
+  if (found && found.expiresAt !== null && found.expiresAt !== undefined && now >= found.expiresAt) return null;
   return found ? structuredClone(found.actor) : null;
 }
 

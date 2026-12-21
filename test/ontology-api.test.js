@@ -520,3 +520,11 @@ test('relay: scoped agent tokens map to policy-scoped actors, never admin', asyn
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('agent tokens honour expiresAt and reject bad values', () => {
+  const tok = 'expiring-token-0123456789';
+  const agents = parseAgentTokens(JSON.stringify([{ id: 'tmp', token: tok, expiresAt: 5000 }]));
+  assert.ok(agentActorFor(agents, `Bearer ${tok}`, 4999));
+  assert.equal(agentActorFor(agents, `Bearer ${tok}`, 5000), null);
+  assert.throws(() => parseAgentTokens(JSON.stringify([{ id: 'x', token: tok, expiresAt: 'soon' }])), /expiresAt/);
+});

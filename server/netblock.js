@@ -15,8 +15,12 @@ function groups6(ip) {
 /** A v4-mapped IPv6 address (dotted or hex spelling) as plain IPv4; anything else unchanged. */
 function unmap(ip) {
   let a = String(ip || '');
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(a);
-  if (mapped) a = mapped[1];
+  // A trailing dotted quad (any zero spelling, optional zone id) becomes two hex groups first.
+  const dotted = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)(%.*)?$/.exec(a);
+  if (dotted && net.isIPv6(a)) {
+    const [p0, p1, p2, p3] = dotted.slice(2, 6).map(Number);
+    a = `${dotted[1]}${((p0 << 8) | p1).toString(16)}:${((p2 << 8) | p3).toString(16)}`;
+  }
   // Any other spelling of a v4-mapped address (::ffff:cb00:7107, 0:0::ffff:cb00:7107, a zone id) is
   // the same host; without this every such client would share the single 0:0:0::/48 block.
   if (net.isIPv6(a)) {

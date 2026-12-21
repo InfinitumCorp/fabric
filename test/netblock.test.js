@@ -45,3 +45,10 @@ test('isLoopback', () => {
   for (const ip of ['127.0.0.1', '127.9.9.9', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '0:0::ffff:7f00:1', '::1%lo', '0:0:0:0:0:0:0:1']) assert.equal(isLoopback(ip), true, ip);
   for (const ip of ['128.0.0.1', '10.0.0.1', '2001:db8::1', '::ffff:cb00:7107', '0:0:0:0:0:0:0:2', '', undefined]) assert.equal(isLoopback(ip), false, String(ip));
 });
+
+test('netblock/isLoopback: dotted-quad tails in any zero spelling unmap to the IPv4 host', () => {
+  for (const ip of ['0:0:0:0:0:ffff:203.0.113.7', '0:0::ffff:203.0.113.7', '::ffff:203.0.113.7%eth0']) assert.equal(netblock(ip), '203.0.113.0/24', ip);
+  assert.equal(isLoopback('0:0:0:0:0:ffff:127.0.0.1'), true);
+  assert.equal(isLoopback('::ffff:127.0.0.1%lo'), true);
+  assert.equal(netblock('2001:db8:5::1.2.3.4'), '2001:db8:5::/48');
+});

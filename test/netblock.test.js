@@ -7,6 +7,13 @@ test('netblock: IPv4 collapses to /24, including v4-mapped IPv6', () => {
   assert.equal(netblock('::ffff:203.0.113.200'), '203.0.113.0/24');
 });
 
+test('netblock: hex-spelled v4-mapped IPv6 matches its dotted form, not a shared ::/48', () => {
+  assert.equal(netblock('::ffff:cb00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('0:0:0:0:0:ffff:cb00:7107'), '203.0.113.0/24');
+  assert.equal(netblock('::FFFF:c633:6401'), netblock('198.51.100.1'));
+  assert.notEqual(netblock('::ffff:cb00:7107'), netblock('::ffff:c633:6401'));
+});
+
 test('netblock: IPv6 collapses to /48 across notations', () => {
   assert.equal(netblock('2001:db8:5:1::9'), '2001:db8:5::/48');
   assert.equal(netblock('2001:DB8:0005:ffff::'), '2001:db8:5::/48');

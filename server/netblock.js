@@ -17,6 +17,13 @@ export function netblock(ip) {
   let a = String(ip || '');
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(a);
   if (mapped) a = mapped[1];
+  // Hex spelling of a v4-mapped address (::ffff:cb00:7107) is the same host; without this every
+  // such client would share the single 0:0:0::/48 block.
+  const hex = /^(?:0:0:0:0:0|::):?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(a);
+  if (hex) {
+    const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
+    a = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
   if (net.isIPv4(a)) return `${a.split('.').slice(0, 3).join('.')}.0/24`;
   if (net.isIPv6(a)) {
     a = a.replace(/%.*$/, ''); // zone id

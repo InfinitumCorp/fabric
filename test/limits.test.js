@@ -36,3 +36,14 @@ test('Buckets: sweep drops only fully refilled buckets', () => {
   b.sweep();
   assert.equal(b.map.size, 0);
 });
+
+test('Buckets: a clock stepped backwards neither refills nor drains the bucket', () => {
+  let now = 10_000;
+  const b = new Buckets(2, 1, { now: () => now });
+  assert.equal(b.take('k', 2), 0);
+  now -= 5000; // NTP step back
+  assert.equal(b.take('k'), 1, 'no refill from a negative interval');
+  assert.equal(b.map.get('k').tokens, 0, 'tokens are not driven negative');
+  now += 5000 + 1000; // one second past the original take
+  assert.equal(b.take('k'), 0);
+});

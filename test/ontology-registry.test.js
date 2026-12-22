@@ -194,3 +194,13 @@ test('deprecateObjectType requires a reason and unknown types are rejected', () 
   r.deprecateObjectType('Node', 'superseded', { replacedBy: 'Worker' });
   assert.equal(r.getObjectType('Node').deprecated.replacedBy, 'Worker');
 });
+
+test('validateObject partial mode skips required checks but still type-checks; ratio metric over empty set is not NaN', () => {
+  const r = reg();
+  assert.equal(r.validateObject('ComputeJob', { status: 'running' }, { partial: true }).ok, true);
+  assert.equal(r.validateObject('ComputeJob', { status: 'bogus' }, { partial: true }).ok, false);
+  assert.equal(r.validateObject('ComputeJob', { status: 'running' }).ok, false, 'tenantId required on full validation');
+  r.registerMetric({ apiName: 'failRate2', objectType: 'ComputeJob', ratio: { numerator: { aggregation: 'count', filter: { status: 'failed' } }, denominator: { aggregation: 'count' } } });
+  const v = r.evaluateMetric('failRate2', []);
+  assert.ok(v === null || v === 0, `empty set gave ${v}`);
+});

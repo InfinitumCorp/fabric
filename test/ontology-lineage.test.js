@@ -152,3 +152,10 @@ test('lineage: persists to SQLite, reopens intact, and the event log rejects tam
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('parseNodeId error lists valid kinds; registryLineage is deterministic', () => {
+  assert.throws(() => parseNodeId('table:x'), /expected <kind>:<name>.*source/);
+  const a = JSON.stringify(registryLineage(registry()));
+  const b = JSON.stringify(registryLineage(registry()));
+  assert.equal(a, b);
+});

@@ -298,3 +298,16 @@ test('a denied dry-run commits nothing, is audited once and keeps the chain veri
   assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('unknown action and missing actor are refused, audited, and keep the chain verifiable', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.verifyAudit().length;
+  const u = engine.run('drop_all_tables', {}, { actor: ops });
+  assert.equal(u.ok, false);
+  assert.equal(u.outcome, 'invalid');
+  const n = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, datasets: [], node: 'n2' }, {});
+  assert.equal(n.ok, false);
+  assert.equal(n.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.deepEqual(store.verifyAudit(), { ok: true, length: before + 2 });
+});

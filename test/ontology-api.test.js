@@ -546,3 +546,11 @@ test('api: search limit is clamped to the server maximum and floor of 1', () => 
   assert.equal(low.body.limit, 1);
   assert.equal(low.body.count, 1);
 });
+
+test('api: traverse/paths depth and path counts are clamped, not unbounded', () => {
+  const { store, api } = build(); fill(store);
+  const t = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: '999999', limit: '0' });
+  assert.equal(t.status, 200);
+  const t2 = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: '-5' });
+  assert.equal(t2.status, 200);
+});

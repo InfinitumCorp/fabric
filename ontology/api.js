@@ -34,6 +34,9 @@ const PREFIX = '/api/ontology';
 const TOOL_PREFIX = 'ontology.';
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_TOOL_RESULTS = 1000;
+const MAX_DEPTH = 8;
+const MAX_PATHS = 200;
+const clampInt = (v, lo, hi) => (v === undefined ? undefined : Math.min(Math.max(Math.floor(v), lo), hi));
 
 const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const forbidden = (message) => Object.assign(new Error(message), { status: 403 });
@@ -371,7 +374,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const linkTypes = parseListParam(p.linkTypes, 'linkTypes');
     const targetTypes = parseListParam(p.targetTypes ?? p.types, 'targetTypes');
     const limit = parseNumParam(p.limit, 'limit');
-    const r = store.traverse(type, pk, { maxDepth: maxDepth ?? 2, direction, linkTypes, types: targetTypes, limit });
+    const r = store.traverse(type, pk, { maxDepth: clampInt(maxDepth, 1, MAX_DEPTH) ?? 2, direction, linkTypes, types: targetTypes, limit: clampInt(limit, 1, MAX_TOOL_RESULTS) });
     const allowed = pathFilter(actor);
     const results = [];
     for (const hit of r.results) {
@@ -391,7 +394,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const direction = p.direction === undefined || p.direction === '' ? 'both' : String(p.direction);
     const linkTypes = parseListParam(p.linkTypes, 'linkTypes');
     const maxPaths = parseNumParam(p.maxPaths, 'maxPaths');
-    const r = store.paths(fromType, from.pk, toType, to.pk, { maxDepth: maxDepth ?? 3, direction, linkTypes, maxPaths });
+    const r = store.paths(fromType, from.pk, toType, to.pk, { maxDepth: clampInt(maxDepth, 1, MAX_DEPTH) ?? 3, direction, linkTypes, maxPaths: clampInt(maxPaths, 1, MAX_PATHS) });
     const allowed = pathFilter(actor);
     const kept = r.paths.filter((path) => path.hops.every(allowed));
     return { from: r.from, to: r.to, maxDepth: r.maxDepth, truncated: r.truncated || kept.length < r.paths.length, paths: kept };

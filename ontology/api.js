@@ -451,7 +451,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const sinceSeq = parseNumParam(p.sinceSeq, 'sinceSeq');
     const limit = parseNumParam(p.limit, 'limit');
     const verify = parseBoolParam(p.verify, 'verify') ?? false;
-    const entries = store.auditLog({ kind, actor: actorId, sinceSeq: sinceSeq ?? -1, limit });
+    const entries = store.auditLog({ kind, actor: actorId, sinceSeq: sinceSeq ?? -1, limit: clampInt(limit, 1, MAX_TOOL_RESULTS) });
     const out = { head: store.auditHead(), count: entries.length, entries };
     if (verify) out.verification = store.verifyAudit();
     return out;

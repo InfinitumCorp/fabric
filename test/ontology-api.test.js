@@ -554,3 +554,13 @@ test('api: traverse/paths depth and path counts are clamped, not unbounded', () 
   const t2 = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: '-5' });
   assert.equal(t2.status, 200);
 });
+
+test('api: audit log limit is clamped to a floor of 1', () => {
+  const { store, api } = build(); fill(store);
+  GET(api, '/api/ontology/objects/Dataset', root);
+  const r = GET(api, '/api/ontology/audit', root, { limit: '0' });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.count <= 1);
+  const big = GET(api, '/api/ontology/audit', root, { limit: '999999999' });
+  assert.equal(big.status, 200);
+});

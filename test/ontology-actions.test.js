@@ -311,3 +311,25 @@ test('unknown action and missing actor are refused, audited, and keep the chain 
   assert.equal(store.getObject('ComputeJob', 'jx'), null);
   assert.deepEqual(store.verifyAudit(), { ok: true, length: before + 2 });
 });
+
+test('audit log paging and filters: sinceSeq, kind, actor, limit; empty chain verifies', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-page-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    const { store } = setup(file);
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 0 });
+    assert.deepEqual(store.auditLog(), []);
+    store.appendAudit({ kind: 'note', actor: { id: 'a' }, text: '0' });
+    store.appendAudit({ kind: 'other', actor: { id: 'b' }, text: '1' });
+    store.appendAudit({ kind: 'note', actor: { id: 'b' }, text: '2' });
+    assert.deepEqual(store.auditLog({ kind: 'note' }).map((e) => e.text), ['0', '2']);
+    assert.deepEqual(store.auditLog({ actor: 'b' }).map((e) => e.text), ['1', '2']);
+    assert.deepEqual(store.auditLog({ sinceSeq: 0 }).map((e) => e.text), ['1', '2']);
+    assert.equal(store.auditLog({ limit: 1 }).length, 1);
+    assert.equal(store.auditHead().seq, 2);
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 3 });
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

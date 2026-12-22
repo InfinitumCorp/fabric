@@ -288,3 +288,48 @@ test('submit_job dry-run audits exactly once and leaves the audit chain verifiab
   assert.equal(log[log.length - 1].mode, 'dry-run');
   assert.equal(store.getObject('ComputeJob', 'j9'), null);
 });
+
+test('a denied dry-run commits nothing, is audited once and keeps the chain verifiable', () => {
+  const { store, engine } = setup(); fill(store);
+  const n = store.auditLog({ limit: 100 }).length;
+  const r = engine.run('submit_job', { tenant: 't2', jobId: 'jd', slots: 1 }, { actor: alice, dryRun: true });
+  assert.equal(r.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jd'), null);
+  assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('unknown action and missing actor are refused, audited, and keep the chain verifiable', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.verifyAudit().length;
+  const u = engine.run('drop_all_tables', {}, { actor: ops });
+  assert.equal(u.ok, false);
+  assert.equal(u.outcome, 'invalid');
+  const n = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, datasets: [], node: 'n2' }, {});
+  assert.equal(n.ok, false);
+  assert.equal(n.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.deepEqual(store.verifyAudit(), { ok: true, length: before + 2 });
+});
+
+test('audit log paging and filters: sinceSeq, kind, actor, limit; empty chain verifies', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-page-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    const { store } = setup(file);
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 0 });
+    assert.deepEqual(store.auditLog(), []);
+    store.appendAudit({ kind: 'note', actor: { id: 'a' }, text: '0' });
+    store.appendAudit({ kind: 'other', actor: { id: 'b' }, text: '1' });
+    store.appendAudit({ kind: 'note', actor: { id: 'b' }, text: '2' });
+    assert.deepEqual(store.auditLog({ kind: 'note' }).map((e) => e.text), ['0', '2']);
+    assert.deepEqual(store.auditLog({ actor: 'b' }).map((e) => e.text), ['1', '2']);
+    assert.deepEqual(store.auditLog({ sinceSeq: 0 }).map((e) => e.text), ['1', '2']);
+    assert.equal(store.auditLog({ limit: 1 }).length, 1);
+    assert.equal(store.auditHead().seq, 2);
+    assert.deepEqual(store.verifyAudit(), { ok: true, length: 3 });
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

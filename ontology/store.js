@@ -471,7 +471,8 @@ export function openOntologyStore(file = null, { registry = null, now = () => Da
     auditLog({ kind, actor, sinceSeq = -1, limit = 100 } = {}) {
       const lim = Math.min(Math.max(1, Math.trunc(Number(limit)) || 100), MAX_LIMIT);
       const parts = ['seq > ?'];
-      const args = [Math.trunc(Number(sinceSeq)) || -1];
+      const since = Math.trunc(Number(sinceSeq));
+      const args = [Number.isFinite(since) ? since : -1];
       if (kind !== undefined) { parts.push('kind = ?'); args.push(String(kind)); }
       if (actor !== undefined) { parts.push('actor = ?'); args.push(String(actor)); }
       return db.prepare(`SELECT body, hash FROM ont_audit WHERE ${parts.join(' AND ')} ORDER BY seq LIMIT ?`).all(...args, lim)

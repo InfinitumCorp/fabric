@@ -249,3 +249,17 @@ test('policy: default deny, redaction of sensitive columns, row filters; agent t
   assert.equal(submit.supportsDryRun, true);
   assert.deepEqual(engine.describe({ actor: planner }).map((t) => t.name), ['ontology.cancel_job', 'ontology.submit_job']);
 });
+
+test('reassign_node dry-run plans a change, commits nothing and still appends one verifiable audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  const sub = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n1' }, { actor: alice });
+  assert.equal(sub.outcome, 'applied', sub.errors.join());
+  const before = JSON.stringify([store.getObject('Node', 'n1'), store.getObject('Node', 'n2'), store.getObject('ComputeJob', 'j1')]);
+  const n = store.auditLog({ limit: 100 }).length;
+  const r = engine.run('reassign_node', { job: 'j1', node: 'n2' }, { actor: ops, dryRun: true });
+  assert.equal(r.dryRun, true);
+  assert.ok(r.edits.length > 0);
+  assert.equal(JSON.stringify([store.getObject('Node', 'n1'), store.getObject('Node', 'n2'), store.getObject('ComputeJob', 'j1')]), before);
+  assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

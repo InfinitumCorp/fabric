@@ -301,7 +301,8 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const where = parseObjectParam(p.where, 'where');
     const orderBy = p.orderBy === undefined || p.orderBy === '' ? undefined : String(p.orderBy);
     const desc = parseBoolParam(p.desc, 'desc') ?? false;
-    const limit = parseNumParam(p.limit, 'limit');
+    const rawLimit = parseNumParam(p.limit, 'limit');
+    const limit = rawLimit === undefined ? undefined : Math.min(Math.max(Math.floor(rawLimit), 1), MAX_TOOL_RESULTS);
     const offset = parseNumParam(p.offset, 'offset');
     assertReadableColumns(actor, type, where, orderBy);
     const merged = scopedWhere(actor, type, where);

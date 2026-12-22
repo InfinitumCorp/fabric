@@ -536,3 +536,13 @@ test('api: an actor with no roles is denied on search, metrics and audit', () =>
     assert.ok([401, 403, 404].includes(r.status), `${p} -> ${r.status}`);
   }
 });
+
+test('api: search limit is clamped to the server maximum and floor of 1', () => {
+  const { store, api } = build(); fill(store);
+  const big = GET(api, '/api/ontology/objects/Dataset', root, { limit: '999999' });
+  assert.equal(big.status, 200);
+  assert.equal(big.body.limit, 1000);
+  const low = GET(api, '/api/ontology/objects/Dataset', root, { limit: '0' });
+  assert.equal(low.body.limit, 1);
+  assert.equal(low.body.count, 1);
+});

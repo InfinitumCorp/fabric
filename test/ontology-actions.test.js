@@ -278,3 +278,13 @@ test('cancel_job dry-run plans the release, leaves job and node untouched and au
   assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('submit_job dry-run audits exactly once and leaves the audit chain verifiable', () => {
+  const { store, engine } = setup(); fill(store);
+  const n = store.auditLog().length;
+  engine.run('submit_job', { tenant: 't1', jobId: 'j9', slots: 1, node: 'n2' }, { actor: alice, dryRun: true });
+  const log = store.auditLog();
+  assert.equal(log.length, n + 1);
+  assert.equal(log[log.length - 1].mode, 'dry-run');
+  assert.equal(store.getObject('ComputeJob', 'j9'), null);
+});

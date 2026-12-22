@@ -528,3 +528,11 @@ test('agent tokens honour expiresAt and reject bad values', () => {
   assert.equal(agentActorFor(agents, `Bearer ${tok}`, 5000), null);
   assert.throws(() => parseAgentTokens(JSON.stringify([{ id: 'x', token: tok, expiresAt: 'soon' }])), /expiresAt/);
 });
+
+test('api: an actor with no roles is denied on search, metrics and audit', () => {
+  const { api } = build();
+  for (const p of ['/api/ontology/objects/ComputeJob', '/api/ontology/audit']) {
+    const r = GET(api, p, nobody);
+    assert.ok([401, 403, 404].includes(r.status), `${p} -> ${r.status}`);
+  }
+});

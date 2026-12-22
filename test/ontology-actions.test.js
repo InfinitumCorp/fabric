@@ -263,3 +263,18 @@ test('reassign_node dry-run plans a change, commits nothing and still appends on
   assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('cancel_job dry-run plans the release, leaves job and node untouched and audits once', () => {
+  const { store, engine } = setup(); fill(store);
+  const sub = engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n1' }, { actor: alice });
+  assert.equal(sub.outcome, 'applied', sub.errors.join());
+  const snap = () => JSON.stringify([store.getObject('Node', 'n1'), store.getObject('ComputeJob', 'j1')]);
+  const before = snap();
+  const n = store.auditLog({ limit: 100 }).length;
+  const r = engine.run('cancel_job', { job: 'j1' }, { actor: alice, dryRun: true });
+  assert.equal(r.dryRun, true);
+  assert.ok(r.edits.length > 0);
+  assert.equal(snap(), before);
+  assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

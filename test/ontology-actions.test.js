@@ -288,3 +288,13 @@ test('submit_job dry-run audits exactly once and leaves the audit chain verifiab
   assert.equal(log[log.length - 1].mode, 'dry-run');
   assert.equal(store.getObject('ComputeJob', 'j9'), null);
 });
+
+test('a denied dry-run commits nothing, is audited once and keeps the chain verifiable', () => {
+  const { store, engine } = setup(); fill(store);
+  const n = store.auditLog({ limit: 100 }).length;
+  const r = engine.run('submit_job', { tenant: 't2', jobId: 'jd', slots: 1 }, { actor: alice, dryRun: true });
+  assert.equal(r.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jd'), null);
+  assert.equal(store.auditLog({ limit: 100 }).length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

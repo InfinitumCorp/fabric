@@ -580,3 +580,14 @@ test('api: lineage maxDepth is clamped, huge or negative values do not error', (
   const b = GET(api, '/api/ontology/lineage/impact', alice, { node: 'metric:failureRate', maxDepth: '-3' });
   assert.equal(b.status, 200);
 });
+
+test('api: neighbours honours limit and clamps bad values', () => {
+  const { store, api } = build(); fill(store);
+  const all = GET(api, '/api/ontology/objects/Tenant/t1/links', root, {});
+  assert.equal(all.status, 200);
+  assert.ok(all.body.count >= 2);
+  const one = GET(api, '/api/ontology/objects/Tenant/t1/links', root, { limit: '1' });
+  assert.equal(one.body.count, 1);
+  const neg = GET(api, '/api/ontology/objects/Tenant/t1/links', root, { limit: '-3' });
+  assert.equal(neg.body.count, 1);
+});

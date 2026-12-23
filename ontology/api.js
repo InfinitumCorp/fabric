@@ -343,8 +343,11 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const linkType = p.linkType === undefined || p.linkType === '' ? undefined : String(p.linkType);
     const direction = p.direction === undefined || p.direction === '' ? 'both' : String(p.direction);
     const all = store.neighbours(type, pk, { linkType, direction });
+    const rawNl = parseNumParam(p.limit, 'limit');
+    const nLimit = clampInt(rawNl, 1, MAX_TOOL_RESULTS) ?? MAX_TOOL_RESULTS;
     const out = [];
     for (const n of all) {
+      if (out.length >= nLimit) break;
       if (!pol.canRead(actor, n.type) || !n.object || !pol.rowAllowed(actor, n.type, n.object)) continue;
       out.push({ linkType: n.linkType, direction: n.direction, type: n.type, object: pol.redact(actor, n.type, n.object) });
     }

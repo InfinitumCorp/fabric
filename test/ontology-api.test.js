@@ -625,3 +625,9 @@ test('api: non-numeric maxDepth is rejected with 400 on traverse', () => {
   const r = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: 'abc' });
   assert.equal(r.status, 400);
 });
+
+test('api: search on an unknown object type returns a 4xx error, not 200', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/objects/NoSuchType', root);
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+});

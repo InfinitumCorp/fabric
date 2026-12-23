@@ -658,3 +658,10 @@ test('api: get of a missing object is 404 and cross-tenant get never returns the
   assert.ok(cross.status >= 400);
   assert.equal(JSON.stringify(cross.body).includes('Beta'), false);
 });
+
+test('api: unknown metric name is a 4xx and metrics list is GET-only', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/metrics/no_such_metric', root, {});
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+  assert.ok(POST(api, '/api/ontology/metrics', root, {}).status >= 400);
+});

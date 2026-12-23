@@ -700,3 +700,13 @@ test('api: huge limit and maxDepth are clamped rather than rejected or unbounded
   assert.equal(z.status, 200);
   assert.ok(z.body.limit >= 1);
 });
+
+test('api: negative and fractional offset are normalised to a non-negative integer', () => {
+  const { store, api } = build(); fill(store);
+  const n = GET(api, '/api/ontology/objects/Tenant', root, { offset: '-5' });
+  assert.equal(n.status, 200);
+  assert.equal(n.body.offset, 0);
+  const f = GET(api, '/api/ontology/objects/Tenant', root, { offset: '1.9' });
+  assert.equal(f.status, 200);
+  assert.equal(f.body.offset, 1);
+});

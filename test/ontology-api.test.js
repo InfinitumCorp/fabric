@@ -673,3 +673,11 @@ test('api: role-less actor cannot read the audit log or leak rows via search', (
   const s = GET(api, '/api/ontology/objects/Tenant', nobody, {});
   assert.equal(JSON.stringify(s.body).includes('Acme'), false);
 });
+
+test('api: tenant-user cannot read the audit log and unknown object type is a 4xx', () => {
+  const { store, api } = build(); fill(store);
+  const audit = GET(api, '/api/ontology/audit', alice, {});
+  assert.ok(audit.status >= 400 && audit.status < 500, `status ${audit.status}`);
+  const r = GET(api, '/api/ontology/objects/NoSuchType', root, {});
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+});

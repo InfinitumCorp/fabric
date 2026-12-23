@@ -649,3 +649,12 @@ test('api: audit limit is clamped and POST to /audit is rejected', () => {
   assert.ok(zero.body.entries.length <= 1);
   assert.ok(POST(api, '/api/ontology/audit', root, {}).status >= 400);
 });
+
+test('api: get of a missing object is 404 and cross-tenant get never returns the row', () => {
+  const { store, api } = build(); fill(store);
+  const missing = GET(api, '/api/ontology/objects/Tenant/nope', root, {});
+  assert.equal(missing.status, 404);
+  const cross = GET(api, '/api/ontology/objects/Tenant/t2', alice, {});
+  assert.ok(cross.status >= 400);
+  assert.equal(JSON.stringify(cross.body).includes('Beta'), false);
+});

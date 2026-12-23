@@ -204,3 +204,22 @@ test('validateObject partial mode skips required checks but still type-checks; r
   const v = r.evaluateMetric('failRate2', []);
   assert.ok(v === null || v === 0, `empty set gave ${v}`);
 });
+
+test('listObjectTypes can exclude deprecated types and filter by tag', () => {
+  const r = reg();
+  r.deprecateObjectType('Node', 'superseded');
+  const active = r.listObjectTypes({ includeDeprecated: false }).map((t) => t.apiName);
+  assert.ok(active.includes('ComputeJob'));
+  assert.ok(!active.includes('Node'));
+  const tagged = r.listObjectTypes({ tag: 'compute' }).map((t) => t.apiName);
+  assert.deepEqual(tagged, ['ComputeJob']);
+});
+
+test('deprecateObjectType requires a reason and records replacedBy', () => {
+  const r = reg();
+  assert.throws(() => r.deprecateObjectType('Node', ''), OntologyError);
+  r.deprecateObjectType('Node', 'superseded', { replacedBy: 'ComputeJob' });
+  const t = r.listObjectTypes().find((x) => x.apiName === 'Node');
+  assert.equal(t.deprecated.replacedBy, 'ComputeJob');
+  assert.equal(t.history.at(-1).change, 'deprecate');
+});

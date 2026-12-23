@@ -170,3 +170,13 @@ test('lineage: impact at maxDepth=1 is a subset of full impact', () => {
   for (const id of ids(shallow)) assert.ok(d.has(id), id);
   g.close();
 });
+
+test('lineage: listNodes kind filter returns only that kind and rejects unknown kinds', () => {
+  const g = seeded();
+  const all = g.listNodes();
+  const objs = g.listNodes({ kind: 'object' });
+  assert.ok(objs.length > 0 && objs.length < all.length);
+  assert.ok(objs.every((n) => n.id.startsWith('object:')));
+  assert.throws(() => g.listNodes({ kind: 'bogus' }));
+  g.close();
+});

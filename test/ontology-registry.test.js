@@ -214,3 +214,12 @@ test('listObjectTypes can exclude deprecated types and filter by tag', () => {
   const tagged = r.listObjectTypes({ tag: 'compute' }).map((t) => t.apiName);
   assert.deepEqual(tagged, ['ComputeJob']);
 });
+
+test('deprecateObjectType requires a reason and records replacedBy', () => {
+  const r = reg();
+  assert.throws(() => r.deprecateObjectType('Node', ''), OntologyError);
+  r.deprecateObjectType('Node', 'superseded', { replacedBy: 'ComputeJob' });
+  const t = r.listObjectTypes().find((x) => x.apiName === 'Node');
+  assert.equal(t.deprecated.replacedBy, 'ComputeJob');
+  assert.equal(t.history.at(-1).change, 'deprecate');
+});

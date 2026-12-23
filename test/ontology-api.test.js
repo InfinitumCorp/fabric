@@ -631,3 +631,10 @@ test('api: search on an unknown object type returns a 4xx error, not 200', () =>
   const r = GET(api, '/api/ontology/objects/NoSuchType', root);
   assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
 });
+
+test('api: /paths rejects POST with 405 and non-numeric maxDepth with 400', () => {
+  const { store, api } = build(); fill(store);
+  const q = { fromType: 'Tenant', fromPk: 't1', toType: 'Artifact', toPk: 'a1' };
+  assert.equal(POST(api, '/api/ontology/paths', root, q).status, 405);
+  assert.equal(GET(api, '/api/ontology/paths', root, { ...q, maxDepth: 'abc' }).status, 400);
+});

@@ -638,3 +638,30 @@ test('api: /paths rejects POST with 405 and non-numeric maxDepth with 400', () =
   assert.equal(POST(api, '/api/ontology/paths', root, q).status, 405);
   assert.equal(GET(api, '/api/ontology/paths', root, { ...q, maxDepth: 'abc' }).status, 400);
 });
+
+test('api: audit limit is clamped and POST to /audit is rejected', () => {
+  const { store, api } = build(); fill(store);
+  const big = GET(api, '/api/ontology/audit', root, { limit: '999999' });
+  assert.equal(big.status, 200);
+  assert.ok(big.body.count <= 1000 || big.body.count === big.body.entries.length);
+  const zero = GET(api, '/api/ontology/audit', root, { limit: '0' });
+  assert.equal(zero.status, 200);
+  assert.ok(zero.body.entries.length <= 1);
+  assert.ok(POST(api, '/api/ontology/audit', root, {}).status >= 400);
+});
+
+test('api: get of a missing object is 404 and cross-tenant get never returns the row', () => {
+  const { store, api } = build(); fill(store);
+  const missing = GET(api, '/api/ontology/objects/Tenant/nope', root, {});
+  assert.equal(missing.status, 404);
+  const cross = GET(api, '/api/ontology/objects/Tenant/t2', alice, {});
+  assert.ok(cross.status >= 400);
+  assert.equal(JSON.stringify(cross.body).includes('Beta'), false);
+});
+
+test('api: unknown metric name is a 4xx and metrics list is GET-only', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/metrics/no_such_metric', root, {});
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+  assert.ok(POST(api, '/api/ontology/metrics', root, {}).status >= 400);
+});

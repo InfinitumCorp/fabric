@@ -591,3 +591,10 @@ test('api: neighbours honours limit and clamps bad values', () => {
   const neg = GET(api, '/api/ontology/objects/Tenant/t1/links', root, { limit: '-3' });
   assert.equal(neg.body.count, 1);
 });
+
+test('api: invalid direction is rejected with 400 on links, traverse and paths', () => {
+  const { store, api } = build(); fill(store);
+  assert.equal(GET(api, '/api/ontology/objects/Tenant/t1/links', root, { direction: 'sideways' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/traverse', root, { objectType: 'Tenant', pk: 't1', direction: 'sideways' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/paths', root, { fromType: 'Tenant', fromPk: 't1', toType: 'ComputeJob', toPk: 'j3', direction: 'sideways' }).status, 400);
+});

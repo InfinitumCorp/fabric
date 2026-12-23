@@ -665,3 +665,11 @@ test('api: unknown metric name is a 4xx and metrics list is GET-only', () => {
   assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
   assert.ok(POST(api, '/api/ontology/metrics', root, {}).status >= 400);
 });
+
+test('api: role-less actor cannot read the audit log or leak rows via search', () => {
+  const { store, api } = build(); fill(store);
+  const audit = GET(api, '/api/ontology/audit', nobody, {});
+  assert.ok(audit.status >= 400 && audit.status < 500, `status ${audit.status}`);
+  const s = GET(api, '/api/ontology/objects/Tenant', nobody, {});
+  assert.equal(JSON.stringify(s.body).includes('Acme'), false);
+});

@@ -564,3 +564,11 @@ test('api: audit log limit is clamped to a floor of 1', () => {
   const big = GET(api, '/api/ontology/audit', root, { limit: '999999999' });
   assert.equal(big.status, 200);
 });
+
+test('api: negative search offset is clamped to 0 and echoed as 0', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/objects/Dataset', root, { offset: '-5' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.offset, 0);
+  assert.equal(r.body.count, 2);
+});

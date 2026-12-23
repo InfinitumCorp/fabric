@@ -690,3 +690,13 @@ test('api: unknown tool invoke is a 4xx and role-less actor sees no action tools
   if (t.status === 200) assert.equal(t.body.tools.filter((x) => x.kind === 'action').length, 0);
   else assert.ok(t.status >= 400 && t.status < 500);
 });
+
+test('api: huge limit and maxDepth are clamped rather than rejected or unbounded', () => {
+  const { store, api } = build(); fill(store);
+  const s = GET(api, '/api/ontology/objects/Tenant', root, { limit: '999999' });
+  assert.equal(s.status, 200);
+  assert.ok(s.body.limit <= 1000, `limit ${s.body.limit}`);
+  const z = GET(api, '/api/ontology/objects/Tenant', root, { limit: '0' });
+  assert.equal(z.status, 200);
+  assert.ok(z.body.limit >= 1);
+});

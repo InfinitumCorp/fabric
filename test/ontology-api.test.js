@@ -554,3 +554,80 @@ test('api: traverse/paths depth and path counts are clamped, not unbounded', () 
   const t2 = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: '-5' });
   assert.equal(t2.status, 200);
 });
+
+test('api: audit log limit is clamped to a floor of 1', () => {
+  const { store, api } = build(); fill(store);
+  GET(api, '/api/ontology/objects/Dataset', root);
+  const r = GET(api, '/api/ontology/audit', root, { limit: '0' });
+  assert.equal(r.status, 200);
+  assert.ok(r.body.count <= 1);
+  const big = GET(api, '/api/ontology/audit', root, { limit: '999999999' });
+  assert.equal(big.status, 200);
+});
+
+test('api: negative search offset is clamped to 0 and echoed as 0', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/objects/Dataset', root, { offset: '-5' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.offset, 0);
+  assert.equal(r.body.count, 2);
+});
+
+test('api: lineage maxDepth is clamped, huge or negative values do not error', () => {
+  const { store, api } = build(); fill(store);
+  const a = GET(api, '/api/ontology/lineage/impact', alice, { node: 'metric:failureRate', maxDepth: '999999' });
+  assert.equal(a.status, 200);
+  const b = GET(api, '/api/ontology/lineage/impact', alice, { node: 'metric:failureRate', maxDepth: '-3' });
+  assert.equal(b.status, 200);
+});
+
+test('api: neighbours honours limit and clamps bad values', () => {
+  const { store, api } = build(); fill(store);
+  const all = GET(api, '/api/ontology/objects/Tenant/t1/links', root, {});
+  assert.equal(all.status, 200);
+  assert.ok(all.body.count >= 2);
+  const one = GET(api, '/api/ontology/objects/Tenant/t1/links', root, { limit: '1' });
+  assert.equal(one.body.count, 1);
+  const neg = GET(api, '/api/ontology/objects/Tenant/t1/links', root, { limit: '-3' });
+  assert.equal(neg.body.count, 1);
+});
+
+test('api: invalid direction is rejected with 400 on links, traverse and paths', () => {
+  const { store, api } = build(); fill(store);
+  assert.equal(GET(api, '/api/ontology/objects/Tenant/t1/links', root, { direction: 'sideways' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/traverse', root, { objectType: 'Tenant', pk: 't1', direction: 'sideways' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/paths', root, { fromType: 'Tenant', fromPk: 't1', toType: 'ComputeJob', toPk: 'j3', direction: 'sideways' }).status, 400);
+});
+
+test('api: audit limit is clamped to at least 1 and never errors on extreme values', () => {
+  const { store, api } = build(); fill(store);
+  POST(api, '/api/ontology/tools/ontology.submit_job', alice, { tenant: 't1', jobId: 'j30', slots: 1 });
+  POST(api, '/api/ontology/tools/ontology.submit_job', alice, { tenant: 't1', jobId: 'j31', slots: 1 });
+  const neg = GET(api, '/api/ontology/audit', root, { kind: 'action', limit: '-5' });
+  assert.equal(neg.status, 200);
+  assert.equal(neg.body.entries.length, 1);
+  const huge = GET(api, '/api/ontology/audit', root, { kind: 'action', limit: '999999999' });
+  assert.equal(huge.status, 200);
+  assert.equal(huge.body.entries.length, 2);
+});
+
+test('api: audit log is denied to non-admin actors and unreadable without roles', () => {
+  const { store, api } = build(); fill(store);
+  for (const who of [alice, ops, nobody]) {
+    const r = GET(api, '/api/ontology/audit', who);
+    assert.ok(r.status === 403 || r.status === 401, `status ${r.status} for ${who.id}`);
+  }
+  assert.equal(GET(api, '/api/ontology/audit', root).status, 200);
+});
+
+test('api: non-numeric maxDepth is rejected with 400 on traverse', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: 'abc' });
+  assert.equal(r.status, 400);
+});
+
+test('api: search on an unknown object type returns a 4xx error, not 200', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/objects/NoSuchType', root);
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+});

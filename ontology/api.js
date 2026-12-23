@@ -306,7 +306,8 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const desc = parseBoolParam(p.desc, 'desc') ?? false;
     const rawLimit = parseNumParam(p.limit, 'limit');
     const limit = rawLimit === undefined ? undefined : Math.min(Math.max(Math.floor(rawLimit), 1), MAX_TOOL_RESULTS);
-    const offset = parseNumParam(p.offset, 'offset');
+    const rawOffset = parseNumParam(p.offset, 'offset');
+    const offset = rawOffset === undefined ? undefined : Math.max(0, Math.floor(rawOffset));
     assertReadableColumns(actor, type, where, orderBy);
     const merged = scopedWhere(actor, type, where);
     const rows = store.findObjects(type, { where: merged, orderBy, desc, limit, offset });
@@ -342,8 +343,11 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const linkType = p.linkType === undefined || p.linkType === '' ? undefined : String(p.linkType);
     const direction = p.direction === undefined || p.direction === '' ? 'both' : String(p.direction);
     const all = store.neighbours(type, pk, { linkType, direction });
+    const rawNl = parseNumParam(p.limit, 'limit');
+    const nLimit = clampInt(rawNl, 1, MAX_TOOL_RESULTS) ?? MAX_TOOL_RESULTS;
     const out = [];
     for (const n of all) {
+      if (out.length >= nLimit) break;
       if (!pol.canRead(actor, n.type) || !n.object || !pol.rowAllowed(actor, n.type, n.object)) continue;
       out.push({ linkType: n.linkType, direction: n.direction, type: n.type, object: pol.redact(actor, n.type, n.object) });
     }
@@ -434,7 +438,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const g = needGraph();
     const node = String(p.node ?? '');
     if (!node) throw new OntologyError('node is required');
-    const maxDepth = parseNumParam(p.maxDepth ?? p.depth, 'maxDepth');
+    const maxDepth = clampInt(parseNumParam(p.maxDepth ?? p.depth, 'maxDepth'), 1, MAX_DEPTH);
     const kinds = parseListParam(p.kinds ?? p.kind, 'kinds');
     return g[dir](node, { ...(maxDepth !== undefined ? { maxDepth } : {}), ...(kinds ? { kinds } : {}) });
   };
@@ -451,7 +455,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const sinceSeq = parseNumParam(p.sinceSeq, 'sinceSeq');
     const limit = parseNumParam(p.limit, 'limit');
     const verify = parseBoolParam(p.verify, 'verify') ?? false;
-    const entries = store.auditLog({ kind, actor: actorId, sinceSeq: sinceSeq ?? -1, limit });
+    const entries = store.auditLog({ kind, actor: actorId, sinceSeq: sinceSeq ?? -1, limit: clampInt(limit, 1, MAX_TOOL_RESULTS) });
     const out = { head: store.auditHead(), count: entries.length, entries };
     if (verify) out.verification = store.verifyAudit();
     return out;

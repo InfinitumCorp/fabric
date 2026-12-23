@@ -598,3 +598,15 @@ test('api: invalid direction is rejected with 400 on links, traverse and paths',
   assert.equal(GET(api, '/api/ontology/traverse', root, { objectType: 'Tenant', pk: 't1', direction: 'sideways' }).status, 400);
   assert.equal(GET(api, '/api/ontology/paths', root, { fromType: 'Tenant', fromPk: 't1', toType: 'ComputeJob', toPk: 'j3', direction: 'sideways' }).status, 400);
 });
+
+test('api: audit limit is clamped to at least 1 and never errors on extreme values', () => {
+  const { store, api } = build(); fill(store);
+  POST(api, '/api/ontology/tools/ontology.submit_job', alice, { tenant: 't1', jobId: 'j30', slots: 1 });
+  POST(api, '/api/ontology/tools/ontology.submit_job', alice, { tenant: 't1', jobId: 'j31', slots: 1 });
+  const neg = GET(api, '/api/ontology/audit', root, { kind: 'action', limit: '-5' });
+  assert.equal(neg.status, 200);
+  assert.equal(neg.body.entries.length, 1);
+  const huge = GET(api, '/api/ontology/audit', root, { kind: 'action', limit: '999999999' });
+  assert.equal(huge.status, 200);
+  assert.equal(huge.body.entries.length, 2);
+});

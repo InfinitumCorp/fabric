@@ -572,3 +572,11 @@ test('api: negative search offset is clamped to 0 and echoed as 0', () => {
   assert.equal(r.body.offset, 0);
   assert.equal(r.body.count, 2);
 });
+
+test('api: lineage maxDepth is clamped, huge or negative values do not error', () => {
+  const { store, api } = build(); fill(store);
+  const a = GET(api, '/api/ontology/lineage/impact', alice, { node: 'metric:failureRate', maxDepth: '999999' });
+  assert.equal(a.status, 200);
+  const b = GET(api, '/api/ontology/lineage/impact', alice, { node: 'metric:failureRate', maxDepth: '-3' });
+  assert.equal(b.status, 200);
+});

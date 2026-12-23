@@ -435,7 +435,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     const g = needGraph();
     const node = String(p.node ?? '');
     if (!node) throw new OntologyError('node is required');
-    const maxDepth = parseNumParam(p.maxDepth ?? p.depth, 'maxDepth');
+    const maxDepth = clampInt(parseNumParam(p.maxDepth ?? p.depth, 'maxDepth'), 1, MAX_DEPTH);
     const kinds = parseListParam(p.kinds ?? p.kind, 'kinds');
     return g[dir](node, { ...(maxDepth !== undefined ? { maxDepth } : {}), ...(kinds ? { kinds } : {}) });
   };

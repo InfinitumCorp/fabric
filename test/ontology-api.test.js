@@ -681,3 +681,12 @@ test('api: tenant-user cannot read the audit log and unknown object type is a 4x
   const r = GET(api, '/api/ontology/objects/NoSuchType', root, {});
   assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
 });
+
+test('api: unknown tool invoke is a 4xx and role-less actor sees no action tools', () => {
+  const { store, api } = build(); fill(store);
+  const r = POST(api, '/api/ontology/tools/ontology.no_such_tool', root, {});
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+  const t = GET(api, '/api/ontology/tools', nobody);
+  if (t.status === 200) assert.equal(t.body.tools.filter((x) => x.kind === 'action').length, 0);
+  else assert.ok(t.status >= 400 && t.status < 500);
+});

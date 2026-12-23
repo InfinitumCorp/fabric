@@ -610,3 +610,12 @@ test('api: audit limit is clamped to at least 1 and never errors on extreme valu
   assert.equal(huge.status, 200);
   assert.equal(huge.body.entries.length, 2);
 });
+
+test('api: audit log is denied to non-admin actors and unreadable without roles', () => {
+  const { store, api } = build(); fill(store);
+  for (const who of [alice, ops, nobody]) {
+    const r = GET(api, '/api/ontology/audit', who);
+    assert.ok(r.status === 403 || r.status === 401, `status ${r.status} for ${who.id}`);
+  }
+  assert.equal(GET(api, '/api/ontology/audit', root).status, 200);
+});

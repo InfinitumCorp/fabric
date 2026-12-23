@@ -186,3 +186,12 @@ test('store: replaceRegistry refuses a schema the stored rows do not fit', () =>
   assert.equal(s.registry.getObjectType('Tenant').version, 2);
   s.close();
 });
+
+test('store: exists/in operators and unknown where property', () => {
+  const s = fresh();
+  fill(s);
+  const ids = (rows) => rows.map((r) => r.jobId);
+  assert.deepEqual(ids(s.findObjects('ComputeJob', { where: { finishedAt: { exists: false } } })), ['j6']);
+  assert.deepEqual(ids(s.findObjects('ComputeJob', { where: { status: { in: ['failed', 'running'] } } })), ['j2', 'j6']);
+  assert.throws(() => s.findObjects('ComputeJob', { where: { nope: 1 } }), OntologyError);
+});

@@ -159,3 +159,14 @@ test('parseNodeId error lists valid kinds; registryLineage is deterministic', ()
   const b = JSON.stringify(registryLineage(registry()));
   assert.equal(a, b);
 });
+
+test('lineage: impact at maxDepth=1 is a subset of full impact', () => {
+  const g = seeded();
+  const start = g.listNodes()[0].id;
+  const shallow = g.impact(start, { maxDepth: 1 });
+  const deep = g.impact(start);
+  const ids = (x) => (Array.isArray(x) ? x : x.nodes || x.impacted || []).map((n) => n.id || n);
+  const d = new Set(ids(deep));
+  for (const id of ids(shallow)) assert.ok(d.has(id), id);
+  g.close();
+});

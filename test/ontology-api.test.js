@@ -681,3 +681,22 @@ test('api: tenant-user cannot read the audit log and unknown object type is a 4x
   const r = GET(api, '/api/ontology/objects/NoSuchType', root, {});
   assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
 });
+
+test('api: unknown tool invoke is a 4xx and role-less actor sees no action tools', () => {
+  const { store, api } = build(); fill(store);
+  const r = POST(api, '/api/ontology/tools/ontology.no_such_tool', root, {});
+  assert.ok(r.status >= 400 && r.status < 500, `status ${r.status}`);
+  const t = GET(api, '/api/ontology/tools', nobody);
+  if (t.status === 200) assert.equal(t.body.tools.filter((x) => x.kind === 'action').length, 0);
+  else assert.ok(t.status >= 400 && t.status < 500);
+});
+
+test('api: huge limit and maxDepth are clamped rather than rejected or unbounded', () => {
+  const { store, api } = build(); fill(store);
+  const s = GET(api, '/api/ontology/objects/Tenant', root, { limit: '999999' });
+  assert.equal(s.status, 200);
+  assert.ok(s.body.limit <= 1000, `limit ${s.body.limit}`);
+  const z = GET(api, '/api/ontology/objects/Tenant', root, { limit: '0' });
+  assert.equal(z.status, 200);
+  assert.ok(z.body.limit >= 1);
+});

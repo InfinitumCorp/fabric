@@ -619,3 +619,9 @@ test('api: audit log is denied to non-admin actors and unreadable without roles'
   }
   assert.equal(GET(api, '/api/ontology/audit', root).status, 200);
 });
+
+test('api: non-numeric maxDepth is rejected with 400 on traverse', () => {
+  const { store, api } = build(); fill(store);
+  const r = GET(api, '/api/ontology/traverse', root, { objectType: 'Dataset', pk: 'd1', maxDepth: 'abc' });
+  assert.equal(r.status, 400);
+});

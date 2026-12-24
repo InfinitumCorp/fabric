@@ -234,3 +234,12 @@ test('listLinkTypes: objectType filter matches source or target only', () => {
   assert.deepEqual(r.listLinkTypes({ objectType: 'ComputeJob' }).map((l) => l.apiName).sort(), ['reads', 'runs_on']);
   assert.equal(r.listLinkTypes({ objectType: 'Nope' }).length, 0);
 });
+
+test('listMetrics: unknown objectType yields empty and returned copies are detached', () => {
+  const r = reg();
+  r.registerMetric({ apiName: 'avgGpu', objectType: 'ComputeJob', aggregation: 'avg', property: 'gpuSeconds' });
+  assert.equal(r.listMetrics().length, 1);
+  assert.equal(r.listMetrics({ objectType: 'Nope' }).length, 0);
+  r.listMetrics()[0].apiName = 'tampered';
+  assert.equal(r.listMetrics()[0].apiName, 'avgGpu');
+});

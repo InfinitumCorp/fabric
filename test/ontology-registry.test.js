@@ -223,3 +223,23 @@ test('deprecateObjectType requires a reason and records replacedBy', () => {
   assert.equal(t.deprecated.replacedBy, 'ComputeJob');
   assert.equal(t.history.at(-1).change, 'deprecate');
 });
+
+test('listLinkTypes: objectType filter matches source or target only', () => {
+  const r = reg();
+  r.registerObjectType({ apiName: 'Dataset', primaryKey: 'dsId', properties: { dsId: 'string' } });
+  r.registerLinkType({ apiName: 'runs_on', source: 'ComputeJob', target: 'Node', cardinality: 'many-to-one' });
+  r.registerLinkType({ apiName: 'reads', source: 'ComputeJob', target: 'Dataset', cardinality: 'many-to-many' });
+  assert.equal(r.listLinkTypes().length, 2);
+  assert.deepEqual(r.listLinkTypes({ objectType: 'Node' }).map((l) => l.apiName), ['runs_on']);
+  assert.deepEqual(r.listLinkTypes({ objectType: 'ComputeJob' }).map((l) => l.apiName).sort(), ['reads', 'runs_on']);
+  assert.equal(r.listLinkTypes({ objectType: 'Nope' }).length, 0);
+});
+
+test('listMetrics: unknown objectType yields empty and returned copies are detached', () => {
+  const r = reg();
+  r.registerMetric({ apiName: 'avgGpu', objectType: 'ComputeJob', aggregation: 'avg', property: 'gpuSeconds' });
+  assert.equal(r.listMetrics().length, 1);
+  assert.equal(r.listMetrics({ objectType: 'Nope' }).length, 0);
+  r.listMetrics()[0].apiName = 'tampered';
+  assert.equal(r.listMetrics()[0].apiName, 'avgGpu');
+});

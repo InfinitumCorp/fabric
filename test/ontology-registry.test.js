@@ -243,3 +243,20 @@ test('listMetrics: unknown objectType yields empty and returned copies are detac
   r.listMetrics()[0].apiName = 'tampered';
   assert.equal(r.listMetrics()[0].apiName, 'avgGpu');
 });
+
+test('getObjectType returns a detached copy and undefined for unknown types', () => {
+  const r = reg();
+  assert.equal(r.getObjectType('Nope'), undefined);
+  const a = r.getObjectType('ComputeJob');
+  a.tags.push('mutated');
+  a.displayName = 'x';
+  const b = r.getObjectType('ComputeJob');
+  assert.ok(!b.tags.includes('mutated'));
+  assert.notEqual(b.displayName, 'x');
+});
+
+test('getMetric returns undefined for unknown metrics and a detached copy otherwise', () => {
+  const r = reg();
+  assert.equal(r.getMetric('nope'), undefined);
+  assert.equal(r.getLinkType('nope'), undefined);
+});

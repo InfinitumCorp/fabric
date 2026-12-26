@@ -52,3 +52,10 @@ test('redact drops unreadable columns, keeps the primary key and lists hidden on
   assert.equal(p.redact({ id: 'a', roles: ['admin'] }, 'ComputeJob', row).status, 'running');
   assert.equal(p.redact({ id: 'a', roles: ['u'] }, 'ComputeJob', null), null);
 });
+
+test('policy denies read/write for object types without a rule', () => {
+  const p = mk({});
+  const actor = { id: 'u', roles: ['admin'] };
+  assert.equal(p.canRead(actor, 'NoSuchType'), false);
+  assert.equal(p.canWrite(actor, 'NoSuchType'), false);
+});

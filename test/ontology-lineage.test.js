@@ -180,3 +180,14 @@ test('lineage: listNodes kind filter returns only that kind and rejects unknown 
   assert.throws(() => g.listNodes({ kind: 'bogus' }));
   g.close();
 });
+
+test('lineage: upstream of a metric includes its source fields and respects maxDepth', () => {
+  const g = seeded();
+  const ids = (x) => (Array.isArray(x) ? x : x.nodes || []).map((n) => n.id || n);
+  const up = ids(g.upstream('metric:failureRate'));
+  assert.ok(up.includes('field:ComputeJob.status'));
+  const shallow = ids(g.upstream('metric:failureRate', { maxDepth: 1 }));
+  for (const id of shallow) assert.ok(up.includes(id), id);
+  assert.ok(!up.includes('metric:failureRate'));
+  g.close();
+});

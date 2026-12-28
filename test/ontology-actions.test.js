@@ -465,3 +465,16 @@ test('reassign_node is denied for tenant users and agents, leaving slots and lin
   assert.equal(store.auditLog().length, before + 2);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('submit_job refuses a node without free slots and a duplicate jobId, leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  const full = engine.run('submit_job', { tenant: 't1', jobId: 'jfull', slots: 3, datasets: ['d1'], node: 'n1' }, { actor: alice });
+  assert.notEqual(full.outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jfull'), null);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jok', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const dup = engine.run('submit_job', { tenant: 't1', jobId: 'jok', slots: 1, node: 'n2' }, { actor: alice });
+  assert.notEqual(dup.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+});

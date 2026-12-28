@@ -389,3 +389,16 @@ test('cancel_job on a queued job with no node sets finishedAt, touches no node a
   assert.deepEqual(['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots), before);
   assert.equal(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn', direction: 'out' }).length, 0);
 });
+
+test('reassign_node on a queued job starts it on the target with startedAt stamped and one runsOn link', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jq', slots: 3 }, { actor: alice });
+  assert.equal(store.getObject('ComputeJob', 'jq').status, 'queued');
+  const r = engine.run('reassign_node', { job: 'jq', node: 'n2' }, { actor: ops });
+  assert.equal(r.outcome, 'applied', r.errors.join());
+  const job = store.getObject('ComputeJob', 'jq');
+  assert.equal(job.status, 'running');
+  assert.equal(job.startedAt, 50_000);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+});

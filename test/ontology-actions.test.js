@@ -361,3 +361,16 @@ test('reassign_node refuses cancelled jobs and full target nodes, leaving slots 
   assert.equal(dead.errors[0].split(':')[0], 'jobActive');
   assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
 });
+
+test('submit_job refuses an offline node and another tenant\'s dataset, creating nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  const offline = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, node: 'n3' }, { actor: alice });
+  assert.notEqual(offline.outcome, 'applied');
+  assert.ok(offline.errors.some((e) => e.split(':')[0] === 'nodeOnline'));
+  const foreign = engine.run('submit_job', { tenant: 't1', jobId: 'jy', slots: 1, datasets: ['d2'] }, { actor: alice });
+  assert.notEqual(foreign.outcome, 'applied');
+  assert.match(foreign.errors[0], /may not act on Dataset d2/);
+  assert.equal(store.getObject('ComputeJob', 'jx'), undefined);
+  assert.equal(store.getObject('ComputeJob', 'jy'), undefined);
+  assert.equal(store.getObject('Node', 'n3').usedSlots, 0);
+});

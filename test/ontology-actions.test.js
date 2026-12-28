@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -219,6 +220,38 @@ test('audit verify detects a deleted middle entry as a sequence gap', () => {
     raw.close();
     ({ store } = setup(file));
     assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 2, reason: 'sequence gap' });
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('audit verify reports an unparseable body and a re-hashed entry with a broken prev link', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-aud2-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    let { store } = setup(file);
+    for (const t of ['a', 'b', 'c']) store.appendAudit({ kind: 'note', text: t });
+    store.close();
+
+    let raw = new DatabaseSync(file);
+    raw.exec('DROP TRIGGER IF EXISTS ont_audit_no_update');
+    raw.prepare("UPDATE ont_audit SET body = 'not json' WHERE seq = 2").run();
+    raw.close();
+    ({ store } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 2, reason: 'unparseable body' });
+    store.close();
+
+    // forger rewrites entry 1 with a wrong prev and recomputes its own hash: only the prev link betrays it
+    raw = new DatabaseSync(file);
+    raw.exec('DROP TRIGGER IF EXISTS ont_audit_no_update');
+    const body = JSON.parse(raw.prepare('SELECT body FROM ont_audit WHERE seq = 1').get().body);
+    body.prev = '0'.repeat(64);
+    const text = JSON.stringify(body);
+    raw.prepare('UPDATE ont_audit SET body = ?, hash = ? WHERE seq = 1').run(text, createHash('sha256').update(text).digest('hex'));
+    raw.close();
+    ({ store } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 1, reason: 'prev hash mismatch' });
     store.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

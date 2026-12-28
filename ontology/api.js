@@ -515,6 +515,10 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
 
   // ---------- routing ----------
 
+  function dec(v) {
+    try { return decodeURIComponent(v); } catch { throw Object.assign(new Error('malformed percent-encoding in path'), { status: 400 }); }
+  }
+
   function route(actor, method, pathname, query, body) {
     const q = query || {};
     const m = method.toUpperCase();
@@ -527,19 +531,19 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     let mm;
     if ((mm = /^\/objects\/([^/]+)\/([^/]+)\/links$/.exec(pathname))) {
       if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-      const type = decodeURIComponent(mm[1]);
-      const pk = decodeURIComponent(mm[2]);
+      const type = dec(mm[1]);
+      const pk = dec(mm[2]);
       return { status: 200, body: listNeighbours(actor, type, pk, q) };
     }
     if ((mm = /^\/objects\/([^/]+)\/([^/]+)$/.exec(pathname))) {
       if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-      const type = decodeURIComponent(mm[1]);
-      const pk = decodeURIComponent(mm[2]);
+      const type = dec(mm[1]);
+      const pk = dec(mm[2]);
       return { status: 200, body: getObject(actor, { objectType: type, pk }) };
     }
     if ((mm = /^\/objects\/([^/]+)$/.exec(pathname))) {
       if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-      const type = decodeURIComponent(mm[1]);
+      const type = dec(mm[1]);
       return { status: 200, body: searchObjects(actor, { ...q, objectType: type }) };
     }
     if (pathname === '/traverse') {
@@ -556,7 +560,7 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     }
     if ((mm = /^\/metrics\/([^/]+)$/.exec(pathname))) {
       if (m !== 'GET') return { status: 405, body: { error: 'method not allowed' } };
-      const name = decodeURIComponent(mm[1]);
+      const name = dec(mm[1]);
       return { status: 200, body: evaluateMetric(actor, { ...q, metric: name }) };
     }
     if (pathname === '/lineage/impact' || pathname === '/lineage/upstream') {
@@ -578,12 +582,12 @@ export function createOntologyApi({ store, graph = null, policy = null, engine =
     }
     if ((mm = /^\/tools\/(.+)$/.exec(pathname))) {
       if (m !== 'POST') return { status: 405, body: { error: 'method not allowed' } };
-      const name = decodeURIComponent(mm[1]);
+      const name = dec(mm[1]);
       return invokeTool(actor, name, body === undefined ? {} : body);
     }
     if ((mm = /^\/actions\/([^/]+)$/.exec(pathname))) {
       if (m !== 'POST') return { status: 405, body: { error: 'method not allowed' } };
-      const name = decodeURIComponent(mm[1]);
+      const name = dec(mm[1]);
       if (!act.actions.has(name)) return { status: 404, body: { error: `unknown action ${name}` } };
       return runAction(actor, name, body === undefined ? {} : body);
     }

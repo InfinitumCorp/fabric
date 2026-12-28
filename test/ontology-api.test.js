@@ -717,3 +717,12 @@ test('api: audit rejects malformed verify and limit parameters', () => {
   assert.equal(GET(api, '/api/ontology/audit', root, { limit: 'abc' }).status, 400);
   assert.equal(GET(api, '/api/ontology/audit', root, { verify: 'false' }).status, 200);
 });
+
+test('api: malformed percent-encoding in a path is a 400, never an uncaught throw', () => {
+  const { api } = build();
+  for (const p of ['/api/ontology/objects/%E0%A4%A/x', '/api/ontology/objects/ComputeJob/%zz', '/api/ontology/objects/ComputeJob/%E0%A4%A/links', '/api/ontology/tools/%', '/api/ontology/actions/%E0%A4%A']) {
+    const method = p.includes('/tools/') || p.includes('/actions/') ? 'POST' : 'GET';
+    const r = api.request({ method, path: p, actor: alice, body: method === 'POST' ? {} : undefined });
+    assert.equal(r.status, 400, p);
+  }
+});

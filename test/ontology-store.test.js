@@ -223,3 +223,30 @@ test('store: groupBy and contains inputs are validated before any query runs', (
   assert.throws(() => s.findObjects('ComputeJob', { where: { gpuSeconds: { contains: 'x' } } }), /contains needs a string/);
   assert.throws(() => s.findObjects('Tenant', { where: { plan: { bogus: 1 } } }), /unknown operator bogus/);
 });
+
+test('store: transaction() is atomic, nested failures roll back only the inner unit, outer failure rolls back all', () => {
+  const s = fresh();
+  s.createObject('Tenant', { tenantId: 't1', name: 'Acme', plan: 'plus' });
+  // inner failure caught by outer: outer writes survive, inner writes vanish
+  s.transaction(() => {
+    s.createObject('Tenant', { tenantId: 't2', name: 'Beta', plan: 'free' });
+    assert.throws(() => s.transaction(() => {
+      s.createObject('Tenant', { tenantId: 't3', name: 'Gamma', plan: 'free' });
+      throw new Error('inner boom');
+    }), /inner boom/);
+  });
+  assert.ok(s.getObject('Tenant', 't2'));
+  assert.equal(s.getObject('Tenant', 't3'), null);
+  // outer failure discards everything it wrote, including committed inner savepoints
+  assert.throws(() => s.transaction(() => {
+    s.transaction(() => s.createObject('Tenant', { tenantId: 't4', name: 'Delta', plan: 'free' }));
+    s.updateObject('Tenant', 't1', { name: 'Changed' });
+    throw new Error('outer boom');
+  }), /outer boom/);
+  assert.equal(s.getObject('Tenant', 't4'), null);
+  assert.equal(s.getObject('Tenant', 't1').name, 'Acme');
+  // store still usable after rollbacks
+  s.createObject('Tenant', { tenantId: 't5', name: 'Eps', plan: 'free' });
+  assert.ok(s.getObject('Tenant', 't5'));
+  s.close();
+});

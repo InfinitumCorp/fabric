@@ -347,3 +347,17 @@ test('cancel_job records the reason, and a second cancel is refused without touc
   assert.equal(second.errors[0].split(':')[0], 'jobActive');
   assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
 });
+
+test('reassign_node refuses cancelled jobs and full target nodes, leaving slots untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n1' }, { actor: alice });
+  engine.run('submit_job', { tenant: 't1', jobId: 'j9', slots: 9 }, { actor: alice });
+  const full = engine.run('reassign_node', { job: 'j9', node: 'n2' }, { actor: ops });
+  assert.notEqual(full.outcome, 'applied');
+  assert.equal(full.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(engine.run('cancel_job', { job: 'j1' }, { actor: alice }).outcome, 'applied');
+  const dead = engine.run('reassign_node', { job: 'j1', node: 'n2' }, { actor: ops });
+  assert.equal(dead.errors[0].split(':')[0], 'jobActive');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+});

@@ -59,3 +59,17 @@ test('policy denies read/write for object types without a rule', () => {
   assert.equal(p.canRead(actor, 'NoSuchType'), false);
   assert.equal(p.canWrite(actor, 'NoSuchType'), false);
 });
+
+test('column overrides beat the sensitive default and canWriteColumn is independent of read', () => {
+  const t = new OntologyRegistry();
+  seedFabricOntology(t);
+  const sensitive = Object.entries(t.objectTypes.get('ComputeJob').properties).find(([, s]) => s.sensitive)?.[0];
+  const prop = Object.keys(t.objectTypes.get('ComputeJob').properties).find((k) => k !== t.objectTypes.get('ComputeJob').primaryKey && k !== sensitive);
+  const p = mk({ ComputeJob: { read: ['u'], write: ['u'], columns: { [prop]: { read: ['u'], write: ['admin'] } } } });
+  const u = { id: 'u1', roles: ['u'] };
+  assert.equal(p.canReadColumn(u, 'ComputeJob', prop), true);
+  assert.equal(p.canWriteColumn(u, 'ComputeJob', prop), false);
+  assert.equal(p.canWriteColumn({ id: 'a', roles: ['admin'] }, 'ComputeJob', prop), true);
+  assert.equal(p.canReadColumn(u, 'ComputeJob', 'nonexistent'), false);
+  assert.equal(p.redact(u, 'ComputeJob', null), null);
+});

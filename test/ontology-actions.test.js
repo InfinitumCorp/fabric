@@ -333,3 +333,17 @@ test('audit log paging and filters: sinceSeq, kind, actor, limit; empty chain ve
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cancel_job records the reason, and a second cancel is refused without touching slots', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'j9', slots: 2, node: 'n2' }, { actor: alice });
+  const first = engine.run('cancel_job', { job: 'j9', reason: 'no longer needed' }, { actor: alice });
+  assert.equal(first.outcome, 'applied', (first.errors || []).join());
+  assert.equal(store.getObject('ComputeJob', 'j9').status, 'cancelled');
+  assert.equal(store.getObject('ComputeJob', 'j9').error, 'cancelled: no longer needed');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  const second = engine.run('cancel_job', { job: 'j9' }, { actor: alice });
+  assert.notEqual(second.outcome, 'applied');
+  assert.equal(second.errors[0].split(':')[0], 'jobActive');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+});

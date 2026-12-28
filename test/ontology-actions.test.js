@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -225,6 +226,38 @@ test('audit verify detects a deleted middle entry as a sequence gap', () => {
   }
 });
 
+test('audit verify reports an unparseable body and a re-hashed entry with a broken prev link', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ont-aud2-'));
+  const file = path.join(dir, 'ont.db');
+  try {
+    let { store } = setup(file);
+    for (const t of ['a', 'b', 'c']) store.appendAudit({ kind: 'note', text: t });
+    store.close();
+
+    let raw = new DatabaseSync(file);
+    raw.exec('DROP TRIGGER IF EXISTS ont_audit_no_update');
+    raw.prepare("UPDATE ont_audit SET body = 'not json' WHERE seq = 2").run();
+    raw.close();
+    ({ store } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 2, reason: 'unparseable body' });
+    store.close();
+
+    // forger rewrites entry 1 with a wrong prev and recomputes its own hash: only the prev link betrays it
+    raw = new DatabaseSync(file);
+    raw.exec('DROP TRIGGER IF EXISTS ont_audit_no_update');
+    const body = JSON.parse(raw.prepare('SELECT body FROM ont_audit WHERE seq = 1').get().body);
+    body.prev = '0'.repeat(64);
+    const text = JSON.stringify(body);
+    raw.prepare('UPDATE ont_audit SET body = ?, hash = ? WHERE seq = 1').run(text, createHash('sha256').update(text).digest('hex'));
+    raw.close();
+    ({ store } = setup(file));
+    assert.deepEqual(store.verifyAudit(), { ok: false, brokenAt: 1, reason: 'prev hash mismatch' });
+    store.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('policy: default deny, redaction of sensitive columns, row filters; agent tool descriptors', () => {
   const { store, engine, policy } = setup(); fill(store);
   const d1 = store.getObject('Dataset', 'd1');
@@ -346,4 +379,73 @@ test('cancel_job records the reason, and a second cancel is refused without touc
   assert.notEqual(second.outcome, 'applied');
   assert.equal(second.errors[0].split(':')[0], 'jobActive');
   assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+});
+
+test('reassign_node refuses cancelled jobs and full target nodes, leaving slots untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'j1', slots: 2, node: 'n1' }, { actor: alice });
+  engine.run('submit_job', { tenant: 't1', jobId: 'j9', slots: 9 }, { actor: alice });
+  const full = engine.run('reassign_node', { job: 'j9', node: 'n2' }, { actor: ops });
+  assert.notEqual(full.outcome, 'applied');
+  assert.equal(full.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(engine.run('cancel_job', { job: 'j1' }, { actor: alice }).outcome, 'applied');
+  const dead = engine.run('reassign_node', { job: 'j1', node: 'n2' }, { actor: ops });
+  assert.equal(dead.errors[0].split(':')[0], 'jobActive');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+});
+
+test('submit_job refuses an offline node and another tenant\'s dataset, creating nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  const offline = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, node: 'n3' }, { actor: alice });
+  assert.notEqual(offline.outcome, 'applied');
+  assert.ok(offline.errors.some((e) => e.split(':')[0] === 'nodeOnline'));
+  const foreign = engine.run('submit_job', { tenant: 't1', jobId: 'jy', slots: 1, datasets: ['d2'] }, { actor: alice });
+  assert.notEqual(foreign.outcome, 'applied');
+  assert.match(foreign.errors[0], /may not act on Dataset d2/);
+  assert.equal(store.getObject('ComputeJob', 'jx') ?? null, null);
+  assert.equal(store.getObject('ComputeJob', 'jy') ?? null, null);
+  assert.equal(store.getObject('Node', 'n3').usedSlots, 0);
+});
+
+test('cancel_job on a queued job with no node sets finishedAt, touches no node and leaves no runsOn link', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jq', slots: 3 }, { actor: alice }).outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jq').status, 'queued');
+  const before = ['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots);
+  const r = engine.run('cancel_job', { job: 'jq' }, { actor: alice });
+  assert.equal(r.outcome, 'applied', (r.errors || []).join());
+  const job = store.getObject('ComputeJob', 'jq');
+  assert.equal(job.status, 'cancelled');
+  assert.equal(job.finishedAt, 50_000);
+  assert.equal(job.error ?? undefined, undefined);
+  assert.deepEqual(['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots), before);
+  assert.equal(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn', direction: 'out' }).length, 0);
+});
+
+test('reassign_node on a queued job starts it on the target with startedAt stamped and one runsOn link', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jq', slots: 3 }, { actor: alice });
+  assert.equal(store.getObject('ComputeJob', 'jq').status, 'queued');
+  const r = engine.run('reassign_node', { job: 'jq', node: 'n2' }, { actor: ops });
+  assert.equal(r.outcome, 'applied', r.errors.join());
+  const job = store.getObject('ComputeJob', 'jq');
+  assert.equal(job.status, 'running');
+  assert.equal(job.startedAt, 50_000);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+});
+
+test('unknown action and missing actor are refused, each leaving one verifiable audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.auditLog().length;
+  const unknown = engine.run('drop_tables', {}, { actor: root });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.outcome, 'invalid');
+  const anon = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1 }, {});
+  assert.equal(anon.ok, false);
+  assert.equal(anon.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.equal(store.auditLog().length, before + 2);
+  assert.equal(store.verifyAudit().ok, true);
 });

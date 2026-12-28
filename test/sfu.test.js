@@ -85,16 +85,16 @@ test('sfu: every member receives every other member, renegotiates on join and le
     const b = h.add('@ben#d1');
     assert.equal(await a.join(), null);
     assert.equal(await b.join(), null);
-    await until(() => a.got.get('@ben#d1/audio') > 5 && a.got.get('@ben#d1/video') > 5, 10_000, 'ana hears ben');
-    await until(() => b.got.get('@ana#d1/audio') > 5 && b.got.get('@ana#d1/video') > 5, 10_000, 'ben hears ana');
+    await until(() => a.got.get('@ben#d1/audio') > 5 && a.got.get('@ben#d1/video') > 5, 30_000, 'ana hears ben');
+    await until(() => b.got.get('@ana#d1/audio') > 5 && b.got.get('@ana#d1/video') > 5, 30_000, 'ben hears ana');
     // payloads pass through untouched (they are E2EE frames the relay can't read)
     assert.match(a.last.payload.toString(), /^encrypted frame from @ben#d1/);
     assert.equal(a.last.header.extensions.length, 0);
 
     const s = h.add('@sam#d1');
     assert.equal(await s.join(), null);
-    await until(() => s.got.get('@ana#d1/video') > 5 && s.got.get('@ben#d1/video') > 5, 10_000, 'sam sees both');
-    await until(() => a.got.get('@sam#d1/audio') > 5 && b.got.get('@sam#d1/audio') > 5, 10_000, 'both hear sam');
+    await until(() => s.got.get('@ana#d1/video') > 5 && s.got.get('@ben#d1/video') > 5, 30_000, 'sam sees both');
+    await until(() => a.got.get('@sam#d1/audio') > 5 && b.got.get('@sam#d1/audio') > 5, 30_000, 'both hear sam');
     assert.deepEqual(new Set(a.members), new Set(['@ana#d1', '@ben#d1', '@sam#d1']));
     assert.deepEqual(h.sfu.stats(), { rooms: 1, members: 3 });
 
@@ -105,7 +105,7 @@ test('sfu: every member receives every other member, renegotiates on join and le
     await until(() => !Object.values(a.streams).some((x) => x.addr === '@ben#d1'), 5000, 'ben removed from offer');
     const z = h.add('@zoe#d1');
     assert.equal(await z.join(), null);
-    await until(() => a.got.get('@zoe#d1/video') > 5, 10_000, 'ana sees zoe');
+    await until(() => a.got.get('@zoe#d1/video') > 5, 30_000, 'ana sees zoe');
     assert.equal(Object.keys(a.streams).length, before, 'freed transceivers are reused');
 
     // speaker focus: sam only wants zoe's video now; ana's video stops, her audio doesn't

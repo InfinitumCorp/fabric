@@ -142,3 +142,12 @@ test('query engine: traversal and grouped metrics survive a reopen from disk', (
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('metric: where narrows rows and an unknown metric is refused', () => {
+  const s = open(); fill(s);
+  const t1 = s.metric('gpuSecondsTotal', { where: { tenantId: 't1' } });
+  assert.equal(t1.value, 170);
+  assert.equal(s.metric('failureRate', { where: { tenantId: 't2' } }).value, 0);
+  assert.throws(() => s.metric('noSuchMetric'));
+  s.close();
+});

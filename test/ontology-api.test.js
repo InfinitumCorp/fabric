@@ -710,3 +710,35 @@ test('api: negative and fractional offset are normalised to a non-negative integ
   assert.equal(f.status, 200);
   assert.equal(f.body.offset, 1);
 });
+
+test('api: audit rejects malformed verify and limit parameters', () => {
+  const { store, api } = build(); fill(store);
+  assert.equal(GET(api, '/api/ontology/audit', root, { verify: 'maybe' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/audit', root, { limit: 'abc' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/audit', root, { verify: 'false' }).status, 200);
+});
+
+test('api: malformed percent-encoding in a path is a 400, never an uncaught throw', () => {
+  const { api } = build();
+  for (const p of ['/api/ontology/objects/%E0%A4%A/x', '/api/ontology/objects/ComputeJob/%zz', '/api/ontology/objects/ComputeJob/%E0%A4%A/links', '/api/ontology/tools/%', '/api/ontology/actions/%E0%A4%A']) {
+    const method = p.includes('/tools/') || p.includes('/actions/') ? 'POST' : 'GET';
+    const r = api.request({ method, path: p, actor: alice, body: method === 'POST' ? {} : undefined });
+    assert.equal(r.status, 400, p);
+  }
+});
+
+test('api: limit/offset pages over a search are disjoint, ordered and cover every row', () => {
+  const { store, api } = build(); fill(store);
+  const all = GET(api, '/api/ontology/objects/Node', root, { orderBy: 'nodeId' });
+  assert.equal(all.status, 200);
+  const ids = all.body.objects.map((o) => o.nodeId);
+  assert.deepEqual(ids, [...ids].sort());
+  const seen = [];
+  for (let off = 0; off < ids.length; off += 2) {
+    const page = GET(api, '/api/ontology/objects/Node', root, { orderBy: 'nodeId', limit: '2', offset: String(off) });
+    assert.equal(page.status, 200);
+    assert.equal(page.body.offset, off);
+    seen.push(...page.body.objects.map((o) => o.nodeId));
+  }
+  assert.deepEqual(seen, ids);
+});

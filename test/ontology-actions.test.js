@@ -370,7 +370,7 @@ test('submit_job refuses an offline node and another tenant\'s dataset, creating
   const foreign = engine.run('submit_job', { tenant: 't1', jobId: 'jy', slots: 1, datasets: ['d2'] }, { actor: alice });
   assert.notEqual(foreign.outcome, 'applied');
   assert.match(foreign.errors[0], /may not act on Dataset d2/);
-  assert.equal(store.getObject('ComputeJob', 'jx'), undefined);
-  assert.equal(store.getObject('ComputeJob', 'jy'), undefined);
+  assert.equal(store.getObject('ComputeJob', 'jx') ?? null, null);
+  assert.equal(store.getObject('ComputeJob', 'jy') ?? null, null);
   assert.equal(store.getObject('Node', 'n3').usedSlots, 0);
 });

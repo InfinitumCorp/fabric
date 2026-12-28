@@ -449,3 +449,19 @@ test('unknown action and missing actor are refused, each leaving one verifiable 
   assert.equal(store.auditLog().length, before + 2);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node is denied for tenant users and agents, leaving slots and links untouched and one audit entry each', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jd', slots: 2, node: 'n1' }, { actor: alice });
+  const before = store.auditLog().length;
+  for (const actor of [alice, planner]) {
+    const r = engine.run('reassign_node', { job: 'jd', node: 'n2' }, { actor });
+    assert.equal(r.outcome, 'denied');
+    assert.match(r.errors[0], /lacks a role allowed to run reassign_node/);
+  }
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jd', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n1']);
+  assert.equal(store.auditLog().length, before + 2);
+  assert.equal(store.verifyAudit().ok, true);
+});

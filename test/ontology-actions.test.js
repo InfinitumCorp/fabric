@@ -402,3 +402,17 @@ test('reassign_node on a queued job starts it on the target with startedAt stamp
   assert.deepEqual(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
   assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
 });
+
+test('unknown action and missing actor are refused, each leaving one verifiable audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.auditLog().length;
+  const unknown = engine.run('drop_tables', {}, { actor: root });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.outcome, 'invalid');
+  const anon = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1 }, {});
+  assert.equal(anon.ok, false);
+  assert.equal(anon.outcome, 'denied');
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.equal(store.auditLog().length, before + 2);
+  assert.equal(store.verifyAudit().ok, true);
+});

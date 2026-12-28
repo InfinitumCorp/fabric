@@ -726,3 +726,19 @@ test('api: malformed percent-encoding in a path is a 400, never an uncaught thro
     assert.equal(r.status, 400, p);
   }
 });
+
+test('api: limit/offset pages over a search are disjoint, ordered and cover every row', () => {
+  const { store, api } = build(); fill(store);
+  const all = GET(api, '/api/ontology/objects/Node', root, { orderBy: 'nodeId' });
+  assert.equal(all.status, 200);
+  const ids = all.body.objects.map((o) => o.nodeId);
+  assert.deepEqual(ids, [...ids].sort());
+  const seen = [];
+  for (let off = 0; off < ids.length; off += 2) {
+    const page = GET(api, '/api/ontology/objects/Node', root, { orderBy: 'nodeId', limit: '2', offset: String(off) });
+    assert.equal(page.status, 200);
+    assert.equal(page.body.offset, off);
+    seen.push(...page.body.objects.map((o) => o.nodeId));
+  }
+  assert.deepEqual(seen, ids);
+});

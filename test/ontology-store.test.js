@@ -195,3 +195,18 @@ test('store: exists/in operators and unknown where property', () => {
   assert.deepEqual(ids(s.findObjects('ComputeJob', { where: { status: { in: ['failed', 'running'] } } })), ['j2', 'j6']);
   assert.throws(() => s.findObjects('ComputeJob', { where: { nope: 1 } }), OntologyError);
 });
+
+test('store: traverse respects depth limits, rejects bad depth and reports shallowest hops', () => {
+  const s = fresh();
+  fill(s);
+  const one = s.traverse('Tenant', 't1', { maxDepth: 1, direction: 'out' });
+  assert.deepEqual(one.results.map((r) => r.pk).sort(), ['j1', 'j2', 'j3']);
+  assert.ok(one.results.every((r) => r.depth === 1));
+  const two = s.traverse('Tenant', 't1', { maxDepth: 2, direction: 'out' });
+  const n1 = two.results.find((r) => r.pk === 'n1');
+  assert.equal(n1.depth, 2);
+  assert.ok(two.results.length > one.results.length);
+  assert.throws(() => s.traverse('Tenant', 't1', { maxDepth: 0 }), /maxDepth/);
+  assert.throws(() => s.traverse('Tenant', 't1', { maxDepth: 'x' }), /maxDepth/);
+  s.close();
+});

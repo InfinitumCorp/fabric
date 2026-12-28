@@ -260,3 +260,16 @@ test('getMetric returns undefined for unknown metrics and a detached copy otherw
   assert.equal(r.getMetric('nope'), undefined);
   assert.equal(r.getLinkType('nope'), undefined);
 });
+
+test('registerLinkType: bad inverseName, bad cardinality and duplicates are refused with reasons', () => {
+  const r = reg();
+  const base = { apiName: 'runsOn', source: 'ComputeJob', target: 'Node', cardinality: 'many-to-one' };
+  assert.throws(
+    () => r.registerLinkType({ ...base, inverseName: 'Bad Name', cardinality: 'some-to-some' }),
+    (e) => e instanceof OntologyError && e.errors.some((m) => /inverseName/.test(m)) && e.errors.some((m) => /cardinality/.test(m)),
+  );
+  assert.equal(r.listLinkTypes().length, 0, 'nothing registered after a refused definition');
+  r.registerLinkType(base);
+  assert.throws(() => r.registerLinkType(base), /already exists/);
+  assert.equal(r.listLinkTypes().length, 1);
+});

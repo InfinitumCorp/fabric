@@ -210,3 +210,16 @@ test('store: traverse respects depth limits, rejects bad depth and reports shall
   assert.throws(() => s.traverse('Tenant', 't1', { maxDepth: 'x' }), /maxDepth/);
   s.close();
 });
+
+test('store: groupBy and contains inputs are validated before any query runs', () => {
+  const s = fresh();
+  fill(s);
+  assert.throws(() => s.metricGroupBy('jobThroughput', { groupBy: [] }), /1 to 4 properties/);
+  assert.throws(() => s.metricGroupBy('jobThroughput', { groupBy: ['a', 'b', 'c', 'd', 'e'] }), /1 to 4 properties/);
+  assert.throws(() => s.metricGroupBy('jobThroughput', { groupBy: 'nope' }), /has no property nope/);
+  assert.throws(() => s.metricGroupBy('jobThroughput', { groupBy: 7 }), /has no property 7/);
+  assert.throws(() => s.metricGroupBy('noSuchMetric', { groupBy: 'tenantId' }), /unknown metric/);
+  assert.throws(() => s.findObjects('Tenant', { where: { plan: { contains: 5 } } }), /contains needs a string/);
+  assert.throws(() => s.findObjects('ComputeJob', { where: { gpuSeconds: { contains: 'x' } } }), /contains needs a string/);
+  assert.throws(() => s.findObjects('Tenant', { where: { plan: { bogus: 1 } } }), /unknown operator bogus/);
+});

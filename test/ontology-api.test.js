@@ -710,3 +710,10 @@ test('api: negative and fractional offset are normalised to a non-negative integ
   assert.equal(f.status, 200);
   assert.equal(f.body.offset, 1);
 });
+
+test('api: audit rejects malformed verify and limit parameters', () => {
+  const { store, api } = build(); fill(store);
+  assert.equal(GET(api, '/api/ontology/audit', root, { verify: 'maybe' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/audit', root, { limit: 'abc' }).status, 400);
+  assert.equal(GET(api, '/api/ontology/audit', root, { verify: 'false' }).status, 200);
+});

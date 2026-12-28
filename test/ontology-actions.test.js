@@ -374,3 +374,18 @@ test('submit_job refuses an offline node and another tenant\'s dataset, creating
   assert.equal(store.getObject('ComputeJob', 'jy') ?? null, null);
   assert.equal(store.getObject('Node', 'n3').usedSlots, 0);
 });
+
+test('cancel_job on a queued job with no node sets finishedAt, touches no node and leaves no runsOn link', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jq', slots: 3 }, { actor: alice }).outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jq').status, 'queued');
+  const before = ['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots);
+  const r = engine.run('cancel_job', { job: 'jq' }, { actor: alice });
+  assert.equal(r.outcome, 'applied', (r.errors || []).join());
+  const job = store.getObject('ComputeJob', 'jq');
+  assert.equal(job.status, 'cancelled');
+  assert.equal(job.finishedAt, 50_000);
+  assert.equal(job.error ?? undefined, undefined);
+  assert.deepEqual(['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots), before);
+  assert.equal(store.neighbours('ComputeJob', 'jq', { linkType: 'runsOn', direction: 'out' }).length, 0);
+});

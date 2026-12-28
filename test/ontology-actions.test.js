@@ -478,3 +478,19 @@ test('submit_job refuses a node without free slots and a duplicate jobId, leavin
   assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
   assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
 });
+
+test('reassign_node refuses an offline target and the node the job already runs on, leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const snap = () => ['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots);
+  const before = snap();
+  const offline = engine.run('reassign_node', { job: 'jr', node: 'n3' }, { actor: ops });
+  assert.notEqual(offline.outcome, 'applied');
+  assert.match(offline.errors.join(), /not online/);
+  const same = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops });
+  assert.notEqual(same.outcome, 'applied');
+  assert.match(same.errors.join(), /already on that node/);
+  assert.deepEqual(snap(), before);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jr', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n1']);
+  assert.equal(store.verifyAudit().ok, true);
+});

@@ -191,3 +191,26 @@ test('lineage: upstream of a metric includes its source fields and respects maxD
   assert.ok(!up.includes('metric:failureRate'));
   g.close();
 });
+
+test('lineage: events page by sinceSeq/limit, impact kinds filter, duplicate edges are idempotent', () => {
+  const g = seeded();
+  const all = g.events({ limit: 5000 });
+  assert.ok(all.length > 3);
+  const page = g.events({ sinceSeq: all[1].seq, limit: 2 });
+  assert.deepEqual(page.map((e) => e.seq), [all[2].seq, all[3].seq]);
+  assert.equal(g.events({ sinceSeq: all[all.length - 1].seq }).length, 0);
+  assert.equal(g.events({ limit: 0 }).length > 0, true);
+
+  const full = g.impact('field:ComputeJob.status');
+  const kind = full.nodes[0].kind;
+  const only = g.impact('field:ComputeJob.status', { kinds: [kind] });
+  assert.ok(only.count > 0 && only.count <= full.count);
+  assert.ok(only.nodes.every((n) => n.kind === kind));
+  assert.deepEqual(Object.keys(only.byKind), [kind]);
+
+  const [e] = g.edges();
+  const before = g.events({ limit: 5000 }).length;
+  assert.equal(g.addEdge({ from: e.from, to: e.to, relation: e.relation }), false);
+  assert.equal(g.events({ limit: 5000 }).length, before);
+  g.close();
+});

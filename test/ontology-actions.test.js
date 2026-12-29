@@ -524,3 +524,16 @@ test('cancel_job by another tenant is denied, leaving job, node slots and links 
   assert.equal(store.getObject('Node', 'n2').usedSlots, before);
   assert.deepEqual(store.neighbours('ComputeJob', 'jc', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
 });
+
+test('submit_job for another tenant is denied, creating nothing and leaving one verifiable audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('submit_job', { tenant: 't2', jobId: 'jt', slots: 1, node: 'n2' }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jt'), null);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.auditLog({ kind: 'action' }).length, 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

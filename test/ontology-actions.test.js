@@ -564,3 +564,17 @@ test('reassign_node onto a node without enough free slots is rejected and change
   assert.deepEqual(store.stats(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node dry-run onto a node without capacity reports the same refusal and changes nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 3, node: 'n2' }, { actor: alice });
+  const before = store.stats();
+  const r = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops, dryRun: true });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});

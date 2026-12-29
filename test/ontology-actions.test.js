@@ -627,3 +627,16 @@ test('reassign_node without a node parameter is rejected, changing nothing and k
   assert.equal(store.getObject('ComputeJob', 'jm').status, 'running');
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('submit_job rejects out-of-range slots and priority, creating nothing and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  const bad = [{ slots: 0 }, { slots: 65 }, { slots: 1, priority: 10 }, { slots: 1, priority: -1 }];
+  bad.forEach((extra, i) => {
+    const r = engine.run('submit_job', { tenant: 't1', jobId: `jr${i}`, node: 'n2', ...extra }, { actor: alice });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.outcome, 'applied');
+    assert.ok(!store.getObject("ComputeJob", `jr${i}`));
+  });
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(store.verifyAudit().ok, true);
+});

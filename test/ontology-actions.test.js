@@ -616,3 +616,14 @@ test('cancel_job twice frees node slots only once and keeps the chain valid', ()
   assert.ok(used >= 0);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node without a node parameter is rejected, changing nothing and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jm', slots: 1, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const r = engine.run('reassign_node', { job: 'jm' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.getObject('ComputeJob', 'jm').status, 'running');
+  assert.equal(store.verifyAudit().ok, true);
+});

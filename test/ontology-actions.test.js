@@ -494,3 +494,21 @@ test('reassign_node refuses an offline target and the node the job already runs 
   assert.deepEqual(store.neighbours('ComputeJob', 'jr', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n1']);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('submit_job refuses an unknown dataset and an unknown node, creating nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  for (const params of [
+    { tenant: 't1', jobId: 'jx1', slots: 1, datasets: ['nope'] },
+    { tenant: 't1', jobId: 'jx2', slots: 1, node: 'ghost' },
+  ]) {
+    const r = engine.run('submit_job', params, { actor: alice });
+    assert.notEqual(r.outcome, 'applied', params.jobId);
+    assert.equal(r.ok, false);
+    assert.equal(store.getObject('ComputeJob', params.jobId), null);
+  }
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.auditLog({ kind: 'action' }).length, 2);
+  assert.equal(store.verifyAudit().ok, true);
+});

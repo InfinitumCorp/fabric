@@ -537,3 +537,15 @@ test('submit_job for another tenant is denied, creating nothing and leaving one 
   assert.equal(store.auditLog({ kind: 'action' }).length, 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('submit_job reading another tenant dataset is refused, creating nothing and leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, datasets: ['d2'], node: 'n2' }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});

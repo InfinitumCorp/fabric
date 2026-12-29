@@ -640,3 +640,14 @@ test('submit_job rejects out-of-range slots and priority, creating nothing and k
   assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('cancel_job on an unknown job is refused, changes nothing and keeps the audit chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('cancel_job', { job: 'ghost' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.getObject('ComputeJob', 'ghost') ?? null, null);
+  assert.equal(store.verifyAudit().ok, true);
+});

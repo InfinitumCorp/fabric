@@ -549,3 +549,18 @@ test('submit_job reading another tenant dataset is refused, creating nothing and
   assert.deepEqual(store.stats(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node onto a node without enough free slots is rejected and changes nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 3, node: 'n2' }, { actor: alice });
+  // n1 has 6/8 used, so only 2 slots are free: a 3-slot job does not fit.
+  const before = store.stats();
+  const r = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});

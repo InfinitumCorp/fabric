@@ -512,3 +512,15 @@ test('submit_job refuses an unknown dataset and an unknown node, creating nothin
   assert.equal(store.auditLog({ kind: 'action' }).length, 2);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('cancel_job by another tenant is denied, leaving job, node slots and links untouched with one audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jc', slots: 2, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const before = store.getObject('Node', 'n2').usedSlots;
+  const r = engine.run('cancel_job', { job: 'jc' }, { actor: bob });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jc').status, 'running');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, before);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jc', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
+});

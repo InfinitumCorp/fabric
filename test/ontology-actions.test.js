@@ -578,3 +578,19 @@ test('reassign_node dry-run onto a node without capacity reports the same refusa
   assert.deepEqual(store.stats(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node refuses an unknown job and an unknown node, changing nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 1, node: 'n2' }, { actor: alice });
+  const before = store.stats();
+  const noJob = engine.run('reassign_node', { job: 'ghost', node: 'n1' }, { actor: ops });
+  const noNode = engine.run('reassign_node', { job: 'jr', node: 'ghost' }, { actor: ops });
+  for (const r of [noJob, noNode]) {
+    assert.equal(r.ok, false);
+    assert.notEqual(r.outcome, 'applied');
+  }
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});

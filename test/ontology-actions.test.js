@@ -604,3 +604,15 @@ test('cancel_job rejects an over-long reason, changing neither job nor node and 
   assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('cancel_job twice frees node slots only once and keeps the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jc2', slots: 2, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  assert.equal(engine.run('cancel_job', { job: 'jc2', reason: 'first' }, { actor: alice }).outcome, 'applied');
+  const used = store.getObject('Node', 'n2').usedSlots;
+  const again = engine.run('cancel_job', { job: 'jc2', reason: 'second' }, { actor: alice });
+  assert.notEqual(again.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, used);
+  assert.ok(used >= 0);
+  assert.equal(store.verifyAudit().ok, true);
+});

@@ -594,3 +594,13 @@ test('reassign_node refuses an unknown job and an unknown node, changing nothing
   assert.deepEqual(store.stats(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('cancel_job rejects an over-long reason, changing neither job nor node and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jl', slots: 1, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const r = engine.run('cancel_job', { job: 'jl', reason: 'x'.repeat(501) }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jl').status, 'running');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

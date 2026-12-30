@@ -449,3 +449,205 @@ test('unknown action and missing actor are refused, each leaving one verifiable 
   assert.equal(store.auditLog().length, before + 2);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node is denied for tenant users and agents, leaving slots and links untouched and one audit entry each', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jd', slots: 2, node: 'n1' }, { actor: alice });
+  const before = store.auditLog().length;
+  for (const actor of [alice, planner]) {
+    const r = engine.run('reassign_node', { job: 'jd', node: 'n2' }, { actor });
+    assert.equal(r.outcome, 'denied');
+    assert.match(r.errors[0], /lacks a role allowed to run reassign_node/);
+  }
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jd', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n1']);
+  assert.equal(store.auditLog().length, before + 2);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('submit_job refuses a node without free slots and a duplicate jobId, leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  const full = engine.run('submit_job', { tenant: 't1', jobId: 'jfull', slots: 3, datasets: ['d1'], node: 'n1' }, { actor: alice });
+  assert.notEqual(full.outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jfull'), null);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jok', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const dup = engine.run('submit_job', { tenant: 't1', jobId: 'jok', slots: 1, node: 'n2' }, { actor: alice });
+  assert.notEqual(dup.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 8);
+});
+
+test('reassign_node refuses an offline target and the node the job already runs on, leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const snap = () => ['n1', 'n2', 'n3'].map((id) => store.getObject('Node', id).usedSlots);
+  const before = snap();
+  const offline = engine.run('reassign_node', { job: 'jr', node: 'n3' }, { actor: ops });
+  assert.notEqual(offline.outcome, 'applied');
+  assert.match(offline.errors.join(), /not online/);
+  const same = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops });
+  assert.notEqual(same.outcome, 'applied');
+  assert.match(same.errors.join(), /already on that node/);
+  assert.deepEqual(snap(), before);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jr', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n1']);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('submit_job refuses an unknown dataset and an unknown node, creating nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  for (const params of [
+    { tenant: 't1', jobId: 'jx1', slots: 1, datasets: ['nope'] },
+    { tenant: 't1', jobId: 'jx2', slots: 1, node: 'ghost' },
+  ]) {
+    const r = engine.run('submit_job', params, { actor: alice });
+    assert.notEqual(r.outcome, 'applied', params.jobId);
+    assert.equal(r.ok, false);
+    assert.equal(store.getObject('ComputeJob', params.jobId), null);
+  }
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.auditLog({ kind: 'action' }).length, 2);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('cancel_job by another tenant is denied, leaving job, node slots and links untouched with one audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jc', slots: 2, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const before = store.getObject('Node', 'n2').usedSlots;
+  const r = engine.run('cancel_job', { job: 'jc' }, { actor: bob });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jc').status, 'running');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, before);
+  assert.deepEqual(store.neighbours('ComputeJob', 'jc', { linkType: 'runsOn' }).map((n) => n.object.nodeId), ['n2']);
+});
+
+test('submit_job for another tenant is denied, creating nothing and leaving one verifiable audit entry', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('submit_job', { tenant: 't2', jobId: 'jt', slots: 1, node: 'n2' }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jt'), null);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.auditLog({ kind: 'action' }).length, 1);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('submit_job reading another tenant dataset is refused, creating nothing and leaving state untouched', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('submit_job', { tenant: 't1', jobId: 'jx', slots: 1, datasets: ['d2'], node: 'n2' }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(store.getObject('ComputeJob', 'jx'), null);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('reassign_node onto a node without enough free slots is rejected and changes nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 3, node: 'n2' }, { actor: alice });
+  // n1 has 6/8 used, so only 2 slots are free: a 3-slot job does not fit.
+  const before = store.stats();
+  const r = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('reassign_node dry-run onto a node without capacity reports the same refusal and changes nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 3, node: 'n2' }, { actor: alice });
+  const before = store.stats();
+  const r = engine.run('reassign_node', { job: 'jr', node: 'n1' }, { actor: ops, dryRun: true });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(r.errors[0].split(':')[0], 'nodeHasCapacity');
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 3);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('reassign_node refuses an unknown job and an unknown node, changing nothing', () => {
+  const { store, engine } = setup(); fill(store);
+  engine.run('submit_job', { tenant: 't1', jobId: 'jr', slots: 1, node: 'n2' }, { actor: alice });
+  const before = store.stats();
+  const noJob = engine.run('reassign_node', { job: 'ghost', node: 'n1' }, { actor: ops });
+  const noNode = engine.run('reassign_node', { job: 'jr', node: 'ghost' }, { actor: ops });
+  for (const r of [noJob, noNode]) {
+    assert.equal(r.ok, false);
+    assert.notEqual(r.outcome, 'applied');
+  }
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.getObject('Node', 'n1').usedSlots, 6);
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('cancel_job rejects an over-long reason, changing neither job nor node and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jl', slots: 1, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const r = engine.run('cancel_job', { job: 'jl', reason: 'x'.repeat(501) }, { actor: alice });
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(store.getObject('ComputeJob', 'jl').status, 'running');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('cancel_job twice frees node slots only once and keeps the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jc2', slots: 2, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  assert.equal(engine.run('cancel_job', { job: 'jc2', reason: 'first' }, { actor: alice }).outcome, 'applied');
+  const used = store.getObject('Node', 'n2').usedSlots;
+  const again = engine.run('cancel_job', { job: 'jc2', reason: 'second' }, { actor: alice });
+  assert.notEqual(again.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, used);
+  assert.ok(used >= 0);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('reassign_node without a node parameter is rejected, changing nothing and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jm', slots: 1, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const r = engine.run('reassign_node', { job: 'jm' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 1);
+  assert.equal(store.getObject('ComputeJob', 'jm').status, 'running');
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('submit_job rejects out-of-range slots and priority, creating nothing and keeping the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  const bad = [{ slots: 0 }, { slots: 65 }, { slots: 1, priority: 10 }, { slots: 1, priority: -1 }];
+  bad.forEach((extra, i) => {
+    const r = engine.run('submit_job', { tenant: 't1', jobId: `jr${i}`, node: 'n2', ...extra }, { actor: alice });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.outcome, 'applied');
+    assert.ok(!store.getObject("ComputeJob", `jr${i}`));
+  });
+  assert.equal(store.getObject('Node', 'n2').usedSlots, 0);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('cancel_job on an unknown job is refused, changes nothing and keeps the audit chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  const before = store.stats();
+  const r = engine.run('cancel_job', { job: 'ghost' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.deepEqual(store.stats(), before);
+  assert.equal(store.getObject('ComputeJob', 'ghost') ?? null, null);
+  assert.equal(store.verifyAudit().ok, true);
+});

@@ -678,3 +678,17 @@ test('cancel_job dry-run on a running job plans the cancel, leaves job and node 
   assert.equal(store.auditLog().length, n + 1);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node dry-run plans the move, leaves job and both nodes untouched and audits once', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jrd', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const snap = () => JSON.stringify([store.getObject('Node', 'n1'), store.getObject('Node', 'n2'), store.getObject('ComputeJob', 'jrd')]);
+  const before = snap();
+  const n = store.auditLog().length;
+  const r = engine.run('reassign_node', { job: 'jrd', node: 'n2' }, { actor: ops, dryRun: true });
+  assert.equal(r.ok, true, r.errors.join());
+  assert.equal(r.dryRun, true);
+  assert.equal(snap(), before);
+  assert.equal(store.auditLog().length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

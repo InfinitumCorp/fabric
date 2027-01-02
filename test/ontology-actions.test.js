@@ -651,3 +651,30 @@ test('cancel_job on an unknown job is refused, changes nothing and keeps the aud
   assert.equal(store.getObject('ComputeJob', 'ghost') ?? null, null);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node onto an offline node is refused, leaves job and nodes untouched and keeps the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  const sub = engine.run('submit_job', { tenant: 't1', jobId: 'jo', slots: 2, node: 'n1' }, { actor: alice });
+  assert.equal(sub.outcome, 'applied', sub.errors.join());
+  const snap = () => JSON.stringify([store.getObject('Node', 'n1'), store.getObject('Node', 'n3'), store.getObject('ComputeJob', 'jo')]);
+  const before = snap();
+  const r = engine.run('reassign_node', { job: 'jo', node: 'n3' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(snap(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
+
+test('cancel_job dry-run on a running job plans the cancel, leaves job and node slots untouched and audits once', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jdr', slots: 2, node: 'n2' }, { actor: alice }).outcome, 'applied');
+  const snap = () => JSON.stringify([store.getObject('Node', 'n2'), store.getObject('ComputeJob', 'jdr')]);
+  const before = snap();
+  const n = store.auditLog().length;
+  const r = engine.run('cancel_job', { job: 'jdr', reason: 'plan' }, { actor: alice, dryRun: true });
+  assert.equal(r.ok, true);
+  assert.equal(r.dryRun, true);
+  assert.equal(snap(), before);
+  assert.equal(store.auditLog().length, n + 1);
+  assert.equal(store.verifyAudit().ok, true);
+});

@@ -728,3 +728,15 @@ test('reassign_node dry-run onto the current node is refused with differentNode,
   assert.equal(snap(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node to an unknown node is refused, changes nothing and keeps the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jru', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const snap = () => JSON.stringify([store.getObject('Node', 'n1'), store.getObject('ComputeJob', 'jru')]);
+  const before = snap();
+  const r = engine.run('reassign_node', { job: 'jru', node: 'nope' }, { actor: ops });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(snap(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});

@@ -704,3 +704,15 @@ test('cancel_job dry-run on an already cancelled job is refused, changes nothing
   assert.equal(snap(), before);
   assert.equal(store.verifyAudit().ok, true);
 });
+
+test('reassign_node dry-run onto an offline node is refused, changes nothing and keeps the chain valid', () => {
+  const { store, engine } = setup(); fill(store);
+  assert.equal(engine.run('submit_job', { tenant: 't1', jobId: 'jro', slots: 2, node: 'n1' }, { actor: alice }).outcome, 'applied');
+  const snap = () => JSON.stringify([store.getObject('Node', 'n1'), store.getObject('Node', 'n3'), store.getObject('ComputeJob', 'jro')]);
+  const before = snap();
+  const r = engine.run('reassign_node', { job: 'jro', node: 'n3' }, { actor: ops, dryRun: true });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.outcome, 'applied');
+  assert.equal(snap(), before);
+  assert.equal(store.verifyAudit().ok, true);
+});
